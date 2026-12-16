@@ -1,206 +1,208 @@
-<p align="center"><img src="assets/app-icon-tile.png" width="88" height="88" alt="DSHarness Go"></p>
-
-# DSHarness Go
-
-**DSHarness Go 是 DeepSeek Harness 的移动端生态项目** —— 为 DeepSeek Harness 提供原生 Android 客户端。
-
-> Android 预览版已发布 · iOS 版本开发中（暂不提供下载）。
-
-它让你在手机上连接电脑端 Harness 继续对话，也可以脱离电脑，直接使用自有 API 供应商、离线 GGUF 模型 /
-本机生图独立运行；同时提供手机自动化、插件扩展，并且**不需要在 Android 上安装 Ubuntu/Linux 模拟器，也不需要 root**。
-
-<p>
-  <b>原生 Kotlin + Jetpack Compose</b> ·
-  <b>Android 8.0+ · arm64-v8a</b> ·
-  <b>预览版</b> ·
-  <b>DeepSeek Harness 移动端生态</b>
+<p align="center">
+  <b>简体中文</b> · <a href="README.en.md">English</a>
 </p>
 
-> 本仓库提供 Android 源码、项目介绍、构建文档与正式 APK 下载。
-> [下载 v1.0.12](https://github.com/mionio233-collab/dsharness-go/releases/tag/v1.0.12) · [浏览源码](./app/src/main) · [构建说明](./docs/BUILDING.md) · [AGPL-3.0](./LICENSE)
+<p align="center">
+  <img src="assets/app-icon-tile.png" width="84" height="84" alt="DSHarness Go">
+</p>
 
-## 目录
+<h1 align="center">DSHarness Go</h1>
 
-- [项目介绍](#项目介绍)
-- [两种使用方式](#两种使用方式)
-- [功能](#功能)
-- [截图](#截图)
-- [快速开始](#快速开始)
-- [手机自动化与隐私](#手机自动化与隐私)
-- [常见问题](#常见问题)
-- [关于 DeepSeek Harness 的权利声明](#关于-deepseek-harness-的权利声明)
-- [下载与链接](#下载与链接)
-- [许可](#许可)
+<p align="center">
+  <b>把 DeepSeek Harness 装进口袋</b> —— Apple Liquid Glass 液态玻璃原生体验 · 无需 Root · 无需 Linux 模拟器
+</p>
 
-## 项目介绍
+<p align="center">
+  <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B%20(arm64)-0EA5E9?style=flat-square&logo=android&logoColor=white&labelColor=1E293B"></a>
+  <a href="#开源计划与路线图"><img alt="iOS 开发中" src="https://img.shields.io/badge/iOS-SwiftUI%20%E5%BC%80%E5%8F%91%E4%B8%AD-6366F1?style=flat-square&logo=apple&logoColor=white&labelColor=1E293B"></a>
+  <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="最新版本 v1.1.0" src="https://img.shields.io/badge/%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC-v1.1.0-2563EB?style=flat-square&labelColor=1E293B"></a>
+  <a href="https://github.com/mionio233-collab/dsh-go-plugins"><img alt="插件广场 Schema v2" src="https://img.shields.io/badge/%E6%8F%92%E4%BB%B6%E5%B9%BF%E5%9C%BA-Schema%20v2%20Liquid%20Glass-0284C7?style=flat-square&labelColor=1E293B"></a>
+  <a href="https://github.com/Xiamen-Menggenda-Technology-Co-Ltd/DSH-Go-workspace-site"><img alt="桌面互联插件" src="https://img.shields.io/badge/%E6%A1%8C%E9%9D%A2%E6%8F%92%E4%BB%B6-0.6.4--desktop.15-0F766E?style=flat-square&labelColor=1E293B"></a>
+</p>
 
-DeepSeek Harness（DSH）把模型、工具、插件与工作区串成一套可编程的 AI Agent 工作环境。DSHarness Go
-把这种能力延伸到手机端，解决两类需求：
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/showcase/hero-dark.jpg">
+    <img src="assets/showcase/hero-light.jpg" alt="DSHarness Go：Apple Liquid Glass 原生客户端、星光推理条与插件广场" width="100%">
+  </picture>
+</p>
 
-1. **人不在电脑前，也想继续电脑上的会话**：通过局域网或同账号中继连接电脑端 DSH，手机端继续对话、
-   查看任务进度，模型与项目上下文保持一致；
-2. **没有电脑，或想完全在手机上运行**：直接接入自有 API 供应商，或下载离线 GGUF 模型、本机生图模型，
-   在手机本地完成推理与生成。
+<br>
 
-DSHarness Go 是移动端生态客户端，**不是 DeepSeek 官方产品**；DeepSeek Harness 的权利归 DeepSeek 公司所有
-（见下方权利声明）。
+<a id="download"></a>
+<h3 align="center">下载 DSHarness Go v1.1.0</h3>
 
-## 两种使用方式
+<p align="center">
+  <b>原生 Kotlin + Jetpack Compose 构建，单包约 25 MB，内置端侧推理与生图引擎，支持应用内一键更新。</b><br>
+  在 GitHub Releases 获取正式签名 APK，或配合电脑端 <code>dsh-go-workspace</code> 互联插件实现跨端无缝协同。
+</p>
+
+<p align="center">
+  <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="从 GitHub Releases 下载 APK" src="https://img.shields.io/badge/GitHub%20Releases-%E4%B8%8B%E8%BD%BD%E7%AD%BE%E5%90%8D%20APK-0EA5E9?style=for-the-badge&logo=github&logoColor=white&labelColor=1E293B"></a>&emsp;<a href="https://dsharnessgo.top/"><img alt="访问官方网站" src="https://img.shields.io/badge/dsharnessgo.top-%E5%AE%98%E7%BD%91%E4%B8%8B%E8%BD%BD-2563EB?style=for-the-badge&labelColor=1E293B"></a>&emsp;<a href="https://github.com/Xiamen-Menggenda-Technology-Co-Ltd/DSH-Go-workspace-site"><img alt="获取桌面互联插件" src="https://img.shields.io/badge/%E7%94%B5%E8%84%91%E7%AB%AF-%E4%BA%92%E8%81%94%E6%8F%92%E4%BB%B6-0F766E?style=for-the-badge&labelColor=1E293B"></a>
+</p>
+
+<p align="center">
+  <sub>Android 8.0+ · arm64-v8a 正式签名包 · 允许「安装未知来源应用」即可覆盖升级；iOS SwiftUI 版本同步架构中。</sub><br>
+  <sub>本仓库提供公开介绍、构建文档、AGPL-3.0 开源代码与正式签名 APK 发布 · <a href="./docs/BUILDING.md">构建说明</a> · <a href="./LICENSE">AGPL-3.0</a></sub>
+</p>
+
+<br>
+
+<h3 align="center">内置交付查看器套件 & 液态玻璃分享卡</h3>
+
+<p align="center">模型交付的 HTML 网页、源码、图片、视频与数据表，全部在 App 内点开即看、支持源码切换，无需跳转外部应用；整段对话一键生成液态玻璃分享卡。</p>
+
+<p align="center">
+  <img src="assets/showcase/f-viewer-share.jpg" alt="内置浏览器渲染、源码查看与液态玻璃分享卡" width="100%">
+</p>
+
+<br>
+
+<h3 align="center">手机操控 2.0：三态悬浮控制岛 & 免录屏弹窗原生截屏</h3>
+
+<p align="center">胶囊 / 展开卡片 / 贴边小球三态自由切换，支持暂停、长按急停与中途插话；Android 11+ 免反复弹出录屏授权框，自动点掉开屏干扰弹窗，密码与支付强制交还本人。</p>
+
+<p align="center">
+  <img src="assets/showcase/f-phone-control.jpg" alt="手机控制设置、免无障碍直达动作与侧载解除限制引导" width="100%">
+</p>
+
+<br>
+
+<h3 align="center">液态玻璃主题、4 款官方桌面图标、工作区文件与自动化</h3>
+
+<p align="center">默认 Apple Liquid Glass（极光琉璃 / 暗夜深海）并保留经典极简随时切换；四款跃鲸桌面图标、磨砂工作区文件浏览、定时自动化任务与 Deepy / 鲸娘四态桌宠插件。</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/showcase/f-themes-files-dark.jpg">
+    <img src="assets/showcase/f-themes-files-light.jpg" alt="主题桌面图标、工作区文件浏览器与自动化任务" width="100%">
+  </picture>
+</p>
+
+<br>
+
+<h3 align="center">内置版本更新 & 一键安装</h3>
+
+<p align="center">打开软件自动检测 GitHub Releases 新版本（可开关），也可在「设置 → 关于」随时检查并一键下载覆盖升级。</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/showcase/f-update-settings-dark.jpg">
+    <img src="assets/showcase/f-update-settings-light.jpg" alt="关于页、一键更新弹窗与液态玻璃设置首页" width="100%">
+  </picture>
+</p>
+
+<br>
+
+---
+
+## 两种使用方式：手机独立运行，也能遥控电脑
 
 ```text
-方式一：连接电脑端 Harness
-┌──────────────┐   局域网扫码 / 同账号中继   ┌──────────────────┐
-│ 电脑端 DSH   │ ─────────────────────────▶ │ DSHarness Go     │
-│ 模型/工具/项目│ ◀───────────────────────── │ （Android 手机） │
-└──────────────┘        会话与任务同步       └──────────────────┘
+方式一：连接电脑端 DeepSeek Harness（配合 dsh-go-workspace 插件）
+┌──────────────┐   局域网 HTTPS 扫码 / 同账号加密中继   ┌──────────────────┐
+│ 电脑端 DSH   │ ─────────────────────────────────────▶ │ DSHarness Go     │
+│ 模型/工具/项目│ ◀───────────────────────────────────── │ （Android 手机） │
+└──────────────┘     会话历史 / 交互提问 / 插件与任务    └──────────────────┘
 
-方式二：手机独立运行（本地 API 模式）
-┌──────────────────┐    自有 API 供应商 / 离线 GGUF / 本机生图
-│ DSHarness Go     │ ──────────────────────────────────────────▶ 手机本地或云端
-│ （Android 手机） │     无需电脑、无需 Ubuntu 模拟器、无需 root
+方式二：手机独立运行（免电脑、免 Ubuntu 模拟器、免 Root）
+┌──────────────────┐    自有 API 供应商 / 离线 llama.cpp / 本机 SD 生图
+│ DSHarness Go     │ ─────────────────────────────────────────────────▶ 手机本地或云端
+│ （Android 手机） │       三态悬浮手机操控 · 工作区沙箱 · 内置查看器
 └──────────────────┘
 ```
 
-| | 连接电脑端 Harness | 手机独立运行 |
+| 对比项 | 连接电脑端 Harness | 手机独立运行 |
 | --- | --- | --- |
-| 需要电脑 | 需要（局域网或同账号中继） | 不需要 |
-| 模型来源 | 电脑端配置的模型 | 手机端 API 供应商 / 离线 GGUF |
-| 适合场景 | 继续桌面对话、使用电脑端工具与项目上下文 | 随身使用、离线使用、隐私敏感场景 |
-| 网络 | 局域网或中继 | 可完全离线 |
+| 是否需要电脑 | 需要（局域网或同账号中继，无需公网 IP） | 不需要 |
+| 模型来源 | 电脑端全部模型、工具与项目上下文 | 手机端多 API 供应商 / 离线 GGUF / 本机生图 |
+| 交互能力 | 实时流式同步、工具审批、交互提问卡片（`questions`）、电脑插件与自动化管理 | 手机操控 2.0、工作区文件沙箱、内置浏览器/看图/视频、定时自动化 |
+| 适用场景 | 离开电脑继续桌面工程任务 | 随身 AI 助手、完全离线推理、手机自动化代操 |
 
-## 功能
+---
 
-### 连接与同步
+## 核心功能一览
 
-- 局域网扫码配对，或同账号中继连接，无需公网 IP；
-- 断线重连、增量同步；打开会话优先使用本地缓存，超大会话不再一次性加载；
-- 电脑端问答卡片（AskUserQuestion）可在手机端直接回答。
+- **Apple Liquid Glass 光学渲染引擎**：Android 13+ 采用自定义 AGSL `RuntimeShader`（圆角 SDF 法线、折射、菲涅尔高光与按压微光），Android 12 采用 `RenderEffect` 模糊，低版本与减少透明度模式自动平滑降级；提供「极光琉璃 / 经典极简」多主题、4 款官方跃鲸桌面图标及 Slim Mode 极简开发模式。
+- **高效对话与工作台**：去冗余极简顶栏、厂商图标模型选择器、星光推理等级滑条（含闪电加速态）、原生长按语音输入、生成中消息队列/插话（Queue / Chime-in）、任务执行时间线、自适应三栏工作台、多标签内置终端、官方 DeepSeek 聊天记录导入（JSON/ZIP）与液态玻璃分享卡。
+- **内置交付查看器套件**：模型交付的 HTML 网页（支持渲染/源码一键切换与防空自愈）、高清图片、视频、音频、代码、Markdown、CSV 与纯文本均可在 App 内直接预览。
+- **本地模型与本机生图**：内置 **llama.cpp**（GGUF 端侧大语言 & 视觉模型）与 **stable-diffusion.cpp**（本机离线文生图），支持模型下载、导入与存储管理，无需安装 Linux 模拟器。
+- **手机操控 2.0**：基于 Android 无障碍服务的三态悬浮控制岛（胶囊 ↔ 卡片 ↔ 小球）、Android 11+ 免录屏弹窗原生截屏、自动点掉开屏/更新等良性弹窗、完成后自动返回 App、首次隐私声明与侧载 3 步引导、结构化「试读屏幕」及免无障碍系统直达动作（闹钟、倒计时、日程、导航、系统分享）。
+- **插件广场（`schemaVersion = 2`）**：内置 [dsh-go-plugins](https://github.com/mionio233-collab/dsh-go-plugins) 生态，支持 **Deepy 小鲸鱼 & 鲸娘四态像素桌宠**（可悬浮到桌面）、**Liquid Aurora 液态玻璃材质预设**、思考动效、动态视频/Web 壁纸、小鲸鱼余额挂件与自定义 `SKILL.md` 技能。
 
-### 对话与模型
-
-- 流式回复、工具调用、推理等级（低 / 中 / 高）与任务模式切换；
-- 多供应商支持：DeepSeek、OpenAI、Anthropic 兼容接口，自定义 Base URL 与模型列表；
-- 模型能力标记（上下文长度、视觉、推理），会话内快速切换。
-
-### 本地模型与本机生图
-
-- 内置 **llama.cpp** 端侧推理，可下载或导入 GGUF 模型，支持视觉模型与多模态输入；
-- 内置 **stable-diffusion.cpp**，本机文生图无需云端；也支持 OpenAI Images 兼容接口；
-- 本地模型管理：下载任务、存储占用、导入与删除。
-
-### 手机自动化
-
-- 基于 Android 无障碍服务的手机 Agent：观察界面、点击、输入、长按、拖动、坐标手势与截图；
-- 支持后台自动化任务与执行计划（受 Android 调度限制，计划时间为近似值）；
-- 可选的视觉兜底，需单独授权屏幕捕获，临时图片不会保存到对话或导出。
-
-### 插件、工作区与文件
-
-- DSH Go 插件商城：安装/启用/禁用插件，支持自定义 HTTPS 商城目录；
-- 工作区管理与文件浏览/编辑；
-- 手机端技能（SKILL.md）导入与使用。
-
-## 截图
-
-> 截图使用测试环境，界面可能随版本变化。
-
-| 对话 | 新建会话 | 模型选择 |
-| --- | --- | --- |
-| ![对话](assets/screenshots/chat.jpg) | ![新建会话](assets/screenshots/home.jpg) | ![模型选择](assets/screenshots/models.jpg) |
-
-| 本地模型 | 多模态 · 本机生图 | 插件商城 |
-| --- | --- | --- |
-| ![本地模型](assets/screenshots/local-models.jpg) | ![多模态](assets/screenshots/multimodal.jpg) | ![插件商城](assets/screenshots/plugins.jpg) |
-
-| 自动化任务 | 手机控制 |
-| --- | --- |
-| ![自动化任务](assets/screenshots/automation.jpg) | ![手机控制](assets/screenshots/phone-control.jpg) |
+---
 
 ## 快速开始
 
-1. **安装 App（Android）**：从 [Releases](https://github.com/mionio233-collab/dsharness-go/releases) 下载签名 APK
-   （arm64-v8a，Android 8.0+），允许「安装未知来源应用」后安装。iOS 版本开发中，暂不提供下载；
-2. **选择使用方式**：
-   - 远程连接：电脑端启用 DSH Go 互联插件，手机扫码或同账号配对；
-   - 独立使用：设置 → 手机端 API 服务 配置供应商，或设置 → 本地模型 下载模型；
-3. **开始使用**：新建会话即可聊天、调用工具、生图，或在会话中启用手机控制。
+### 1. 安装手机端（Android）
+前往 [GitHub Releases](https://github.com/mionio233-collab/dsharness-go/releases/latest) 下载最新正式签名包 `DSHarness-Go-v1.1.0-arm64-v8a.apk`，安装后可选择：
+- **手机独立使用**：进入「设置 → 手机端 API 服务」配置 DeepSeek / OpenAI / Anthropic 兼容供应商，或进入「设置 → 本地模型」下载离线 GGUF 模型；
+- **连接电脑端 DSH**：在电脑端安装配套插件 `dsh-go-workspace` 后扫码或同账号配对。
 
-## 手机自动化与隐私
+### 2. 安装电脑端互联插件（可选）
+桌面端插件最新版本为 **`dsh-go-workspace@0.6.4-desktop.15`**（新增液态玻璃控制面板与 `questions` 交互提问协议）：
 
-- 手机控制默认关闭，需要在会话中的「手机控制」面板显式启用，并授予无障碍服务；
-- 默认只读取无障碍节点；视觉兜底需额外授权屏幕捕获，仅在请求视觉观察时临时截图；
-- 登录、密码、验证码、支付及受保护页面不会上传；图片不保存到对话或导出，任务结束/撤销授权后关闭；
-- 本机模型、本机生图与本地缓存都在设备上处理；账号与配对令牌保存在本机加密存储中。
+```sh
+dsh plugin --profile web add dsh-go-workspace
+```
+
+或前往 [DSH Go-workspace 发布页](https://github.com/Xiamen-Menggenda-Technology-Co-Ltd/DSH-Go-workspace-site/releases/latest) 下载插件包与说明文档。
+
+---
+
+## 手机自动化与隐私边界
+
+- 手机操控默认关闭，首次开启前需阅读并同意独立隐私披露声明，再手动授予 Android 无障碍服务；
+- Android 11+ 视觉辅助默认使用系统无障碍原生截屏，低版本需单独授权屏幕捕获，截图仅用于当次任务定位，**绝不持久化到对话或导出**；
+- 密码输入框、验证码、支付/结账/转账及系统受保护界面强制拦截脱敏，所有敏感操作始终交还本人手动完成，熄屏自动中止任务；
+- 本机 API 密钥、账号凭据与配对令牌均保存在设备本地加密存储中。
+
+---
 
 ## 常见问题
 
 <details>
-<summary>需要电脑才能用吗？</summary>
+<summary>需要电脑才能使用吗？</summary>
 
-不需要。手机端可以独立使用自有 API 供应商，也可以下载本地 GGUF 模型离线推理；想继续电脑上的会话时再连接电脑端 Harness。
+不需要。DSHarness Go 既可以直接配置自有 API 供应商或在手机本地运行 GGUF / Stable Diffusion 离线模型，也可以随时连接电脑端 DeepSeek Harness 继续桌面任务。
 </details>
 
 <details>
-<summary>需要在 Android 上安装 Ubuntu / 模拟器吗？</summary>
+<summary>Android 13–15 侧载安装后无障碍开关灰色点不动怎么办？</summary>
 
-不需要。DSHarness Go 是原生 Android 应用，直接调用系统能力，无需 Linux 模拟器、无需 root。
+这是 Android 13+ 对非应用商店安装应用的「受限设置」保护。在 App「设置 → 手机控制」中点击 **「无障碍开关点不动？查看侧载解除限制步骤」**，按 3 步指引在系统应用信息右上角允许受限设置即可。
 </details>
 
 <details>
-<summary>iOS 版本什么时候发布？</summary>
+<summary>为什么 v1.1.0 安装包只有约 25 MB（比 v1.0.12 更小）？</summary>
 
-iOS 版本仍在开发中，暂不提供下载。发布后会在下载页和 GitHub Releases 公布。
+v1.1.0 Release 包启用了 R8 代码压缩、资源裁剪与原生符号剥离（`stripReleaseDebugSymbols`），同时完整保留了 `arm64-v8a` 端侧 `llama.cpp` 与 `stable-diffusion.cpp` 核心库，下载和安装速度大幅提升。
 </details>
 
 <details>
-<summary>为什么只提供 arm64-v8a？</summary>
+<summary>旧版本（如 v1.0.12）可以直接覆盖升级吗？</summary>
 
-端侧大模型与生图引擎依赖 arm64 原生库，当前仅打包 arm64-v8a；绝大多数近几年的 Android 手机都支持。
+可以。v1.1.0 使用完全一致的官方正式签名证书（`CN=DSHarness Go, OU=Release`），直接覆盖安装即可保留全部本地会话、工作区、模型与 API 配置。
 </details>
 
-<details>
-<summary>源码是否公开？</summary>
+---
 
-Android 源码已在本仓库公开，参阅 [app](./app)、[构建说明](./docs/BUILDING.md) 和 [LICENSE](./LICENSE)。iOS 版本仍在开发中。
-</details>
+## 开源计划与路线图
 
-<details>
-<summary>安装包为什么比 Android Studio 的 Debug 包小？</summary>
+- **Android 端**：已完成 `:shared-core` 跨平台无依赖共享内核、`design-tokens/glass-tokens.json` 单一设计真源及 C-ABI 推理桥接准备；
+- **iOS 端**：基于同一套 Liquid Glass 设计令牌与 SwiftUI 开发中，暂未开放下载；
+- **开源协议**：本仓库公开代码采用 [AGPL-3.0](./LICENSE) 协议，可查阅 [构建说明](./docs/BUILDING.md) 与 [Android 源码目录](./app/src/main)；正式签名密钥与桌面伴侣插件构建单独维护。
 
-Release 包开启 R8 代码压缩与资源裁剪，并裁剪调试符号。当前 v1.0.12 正式安装包约 96 MB，具体大小与 SHA-256 见发布页。
-</details>
+---
 
-## 关于 DeepSeek Harness 的权利声明
+## 关于 DeepSeek Harness 的权利声明与许可
 
 **DeepSeek Harness（DSH）及其相关名称、标识、商标与版权归 DeepSeek 公司所有。**
-
-DSHarness Go 是第三方开发的移动端生态客户端，**不是 DeepSeek 官方发布的产品**，与 DeepSeek 公司
-没有隶属、代理、合作或背书关系。本项目仅用于连接、兼容和扩展 DeepSeek Harness 的使用体验；
-“DeepSeek”及相关名称仅用于说明兼容对象与生态关系，相关权利归其权利人所有。
-
-## 下载与链接
+DSHarness Go 是第三方开发的移动端生态客户端，**不是 DeepSeek 官方产品**，与 DeepSeek 公司没有隶属、代理、合作或背书关系。
 
 - 下载页：<https://github.com/mionio233-collab/dsharness-go/releases>
-- 官网 / 介绍页：<https://dsharnessgo.top/>
-- 使用条款与第三方组件声明：<https://dsharnessgo.top/terms.html>
-- 更新日志：[CHANGELOG.md](./CHANGELOG.md)
-- 问题反馈：<https://github.com/mionio233-collab/dsharness-go/issues>
-
-## 开发
-
-源码使用 Kotlin 与 Jetpack Compose，依赖通过 Gradle 管理。环境准备和本地构建步骤见 [docs/BUILDING.md](./docs/BUILDING.md)。
-
-```bash
-./gradlew :app:assembleDebug
-./gradlew :app:testDebugUnitTest
-```
-
-欢迎通过 Issues 报告问题，或提交 Pull Request 参与改进。请勿在 Issue、日志或代码中提交 API Key、令牌或个人数据。
-
-## 许可
-
-本仓库代码采用 **GNU AGPL-3.0**，见 [LICENSE](./LICENSE)。版权与第三方声明见 [NOTICE](./NOTICE)。商标、名称及第三方素材的权利归各自权利人所有。
-
-
-第三方组件（llama.cpp、stable-diffusion.cpp、multiplatform-markdown-renderer、DeepSeek Harness 相关素材等）
-分别适用其自身许可证，相关声明见使用条款与安装包内声明。
+- 官方网站：<https://dsharnessgo.top/>
+- 插件广场：<https://github.com/mionio233-collab/dsh-go-plugins>
+- 桌面插件：<https://github.com/Xiamen-Menggenda-Technology-Co-Ltd/DSH-Go-workspace-site>
+- 更新日志：[CHANGELOG.md](CHANGELOG.md) · 问题反馈：[Issues](https://github.com/mionio233-collab/dsharness-go/issues)
+- 第三方组件（`llama.cpp`、`stable-diffusion.cpp`、`multiplatform-markdown-renderer` 等）与社区插件素材均保留原作者归属并适用各自开源协议，详见 [使用条款](https://dsharnessgo.top/terms.html)。
