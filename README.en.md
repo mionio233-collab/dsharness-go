@@ -16,7 +16,7 @@
   <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B%20(arm64)-0EA5E9?style=flat-square&logo=android&logoColor=white&labelColor=1E293B"></a>
   <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="Latest v1.1.0" src="https://img.shields.io/badge/Release-v1.1.0-2563EB?style=flat-square&labelColor=1E293B"></a>
   <a href="https://github.com/mionio233-collab/dsh-go-plugins"><img alt="Plugin Hub" src="https://img.shields.io/badge/Plugins-Schema%20v2%20Liquid%20Glass-0284C7?style=flat-square&labelColor=1E293B"></a>
-  <a href="https://github.com/Xiamen-Menggenda-Technology-Co-Ltd/DSH-Go-workspace-site"><img alt="Desktop Plugin" src="https://img.shields.io/badge/Desktop%20Plugin-0.6.4--desktop.15-0F766E?style=flat-square&labelColor=1E293B"></a>
+  <a href="https://github.com/Xiamen-Menggenda-Technology-Co-Ltd/DSH-Go-workspace-site/releases/tag/plugin-v0.6.4-desktop.16"><img alt="Desktop Plugin" src="https://img.shields.io/badge/Desktop%20Plugin-0.6.4--desktop.16-0F766E?style=flat-square&labelColor=1E293B"></a>
 </p>
 
 <p align="center">
@@ -45,7 +45,7 @@
 - **Apple Liquid Glass Design System**: Adaptive 3-tier optical pipeline (AGSL `RuntimeShader` on Android 13+, `RenderEffect` blur on Android 12, graceful fallback on older devices) with Light/Dark themes, Classic Minimal switch, 4 official launcher icons, and Slim Mode.
 - **Built-in File & Media Viewer Suite**: Open delivered HTML pages (with live render / source toggle), images, videos, audio, code, Markdown, and tables directly inside the app — plus one-tap Liquid Glass share cards.
 - **Phone Control 2.0**: 3-state floating Liquid Glass Control Island (`Capsule ↔ Card ↔ Edge Ball`) with pause/resume, long-press emergency stop, live step timeline, mid-task interjection, Android 11+ zero-prompt accessibility screenshots, benign popup auto-dismiss, and accessibility-free system intents (alarms, timers, calendar, navigation, share). Passwords, OTPs, and payments are always blocked and handed back to the user.
-- **Standalone On-Device + Desktop Remote**: Run your own OpenAI/Anthropic/DeepSeek-compatible providers or fully offline `llama.cpp` / `stable-diffusion.cpp` models on-device, or pair seamlessly with desktop DeepSeek Harness via [`dsh-go-workspace`](https://github.com/Xiamen-Menggenda-Technology-Co-Ltd/DSH-Go-workspace-site) (`0.6.4-desktop.15` with interactive `questions` sync and Liquid Glass control panels).
+- **Standalone On-Device + Desktop Remote**: Run your own OpenAI/Anthropic/DeepSeek-compatible providers or fully offline `llama.cpp` / `stable-diffusion.cpp` models on-device, or pair seamlessly with desktop DeepSeek Harness via [`dsh-go-workspace`](https://github.com/Xiamen-Menggenda-Technology-Co-Ltd/DSH-Go-workspace-site/releases/tag/plugin-v0.6.4-desktop.16) (`0.6.4-desktop.16` with DSH 0.3 / React 19 support, interactive `questions` sync, and Liquid Glass control panels).
 - **Plugin Hub (`schemaVersion = 2`) & In-App Updates**: Install Liquid Glass material presets, Deepy & Whale Girl 4-state desktop pets (with optional system overlay), thinking animations, and dynamic themes from [`dsh-go-plugins`](https://github.com/mionio233-collab/dsh-go-plugins), plus automatic GitHub Releases update checks.
 
 ## Legal Notice

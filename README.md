@@ -17,7 +17,7 @@
   <a href="#开源计划与路线图"><img alt="iOS 开发中" src="https://img.shields.io/badge/iOS-SwiftUI%20%E5%BC%80%E5%8F%91%E4%B8%AD-6366F1?style=flat-square&logo=apple&logoColor=white&labelColor=1E293B"></a>
   <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="最新版本 v1.1.0" src="https://img.shields.io/badge/%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC-v1.1.0-2563EB?style=flat-square&labelColor=1E293B"></a>
   <a href="https://github.com/mionio233-collab/dsh-go-plugins"><img alt="插件广场 Schema v2" src="https://img.shields.io/badge/%E6%8F%92%E4%BB%B6%E5%B9%BF%E5%9C%BA-Schema%20v2%20Liquid%20Glass-0284C7?style=flat-square&labelColor=1E293B"></a>
-  <a href="https://github.com/Xiamen-Menggenda-Technology-Co-Ltd/DSH-Go-workspace-site"><img alt="桌面互联插件" src="https://img.shields.io/badge/%E6%A1%8C%E9%9D%A2%E6%8F%92%E4%BB%B6-0.6.4--desktop.15-0F766E?style=flat-square&labelColor=1E293B"></a>
+  <a href="https://github.com/Xiamen-Menggenda-Technology-Co-Ltd/DSH-Go-workspace-site/releases/tag/plugin-v0.6.4-desktop.16"><img alt="桌面互联插件" src="https://img.shields.io/badge/%E6%A1%8C%E9%9D%A2%E6%8F%92%E4%BB%B6-0.6.4--desktop.16-0F766E?style=flat-square&labelColor=1E293B"></a>
 </p>
 
 <p align="center">
@@ -140,13 +140,13 @@
 - **连接电脑端 DSH**：在电脑端安装配套插件 `dsh-go-workspace` 后扫码或同账号配对。
 
 ### 2. 安装电脑端互联插件（可选）
-桌面端插件最新版本为 **`dsh-go-workspace@0.6.4-desktop.15`**（新增液态玻璃控制面板与 `questions` 交互提问协议）：
+桌面端插件最新版本为 **`dsh-go-workspace@0.6.4-desktop.16`**（已适配 **DSH 0.3 / React 19**，支持液态玻璃控制面板与 `questions` 交互提问协议）：
 
 ```sh
-dsh plugin --profile web add dsh-go-workspace
+dsh plugin --profile web add https://github.com/Xiamen-Menggenda-Technology-Co-Ltd/DSH-Go-workspace-site/releases/download/plugin-v0.6.4-desktop.16/dsh-go-workspace-0.6.4-desktop.16.tgz
 ```
 
-或前往 [DSH Go-workspace 发布页](https://github.com/Xiamen-Menggenda-Technology-Co-Ltd/DSH-Go-workspace-site/releases/latest) 下载插件包与说明文档。
+或前往 [DSH Go-workspace 发布页 (`plugin-v0.6.4-desktop.16`)](https://github.com/Xiamen-Menggenda-Technology-Co-Ltd/DSH-Go-workspace-site/releases/tag/plugin-v0.6.4-desktop.16) 下载插件包与说明文档。
 
 ---
 
