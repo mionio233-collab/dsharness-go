@@ -36,7 +36,7 @@
 </p>
 
 <p align="center">
-  <sub>Android 8.0+ (arm64-v8a) · iOS 18+ / iOS 26 (Swift 6 + SwiftUI Liquid Glass, TestFlight Public Beta &amp; International App Store US$3.00) · <a href="./iosApp/README.md">iOS Build Guide</a> · <a href="https://dsharnessgo.top/privacy.html">Privacy Policy</a></sub>
+  <sub>Android 8.0+ (arm64-v8a) · iOS 18+ / iOS 26 (Swift 6 + SwiftUI Liquid Glass, TestFlight Public Beta &amp; International App Store US$2.99) · <a href="./iosApp/README.md">iOS Build Guide</a> · <a href="https://dsharnessgo.top/privacy.html">Privacy Policy</a></sub>
 </p>
 
 <p align="center">

@@ -34,7 +34,7 @@
 
 <p align="center">
   <b>Android（Kotlin + Jetpack Compose）与 iOS（Swift 6 + SwiftUI 原生 Liquid Glass）现已同步开源！</b><br>
-  Android 提供 GitHub Releases 免费签名 APK；iOS 提供 <b>TestFlight 公开测试</b>、<b>非中国大陆区 App Store 买断版（US$3.00）</b> 以及开源 <a href="./iosApp"><code>iosApp/</code></a> 工程与未签名 IPA。
+  Android 提供 GitHub Releases 免费签名 APK；iOS 提供 <b>TestFlight 公开测试</b>、<b>非中国大陆区 App Store 买断版（US$2.99）</b> 以及开源 <a href="./iosApp"><code>iosApp/</code></a> 工程与未签名 IPA。
 </p>
 
 <p align="center">

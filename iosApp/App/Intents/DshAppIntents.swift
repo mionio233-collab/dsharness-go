@@ -30,7 +30,7 @@ public enum DshIntentInbox {
 /// Native iOS Siri & Shortcuts integration replacing Android Accessibility automation.
 struct AskDSHarnessIntent: AppIntent {
     static let title: LocalizedStringResource = "向 DSHarness 提问"
-    static let description = IntentDescription("通过 Siri 或快捷指令立即向 DSHarness Go 发送指令，支持冷启动安全入队。")
+    static let description = IntentDescription("通过语音或快捷指令立即向 DSHarness Go 发送指令，支持冷启动安全入队。")
     static let openAppWhenRun: Bool = true
 
     @Parameter(title: "问题或指令")
