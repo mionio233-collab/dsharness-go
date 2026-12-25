@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>DSHarness Go — DeepSeek Harness 的移动端生态</title>
-  <meta name="description" content="DSHarness Go 是 DeepSeek Harness 的移动端生态客户端：在手机上连接电脑端 Harness 继续对话，或用本地 API、离线 GGUF 大模型与本机生图独立运行。原生 Android，无需 Ubuntu 模拟器，无需 root。">
+  <meta name="description" content="DSHarness Go 是 DeepSeek Harness 的双端移动端生态客户端（Android & iOS）：采用 Apple Liquid Glass 液态玻璃原生设计，连接电脑端继续对话，或以自有 API / 本地模型独立运行。双端源码完全开源。">
   <meta name="theme-color" content="#0a0a0a">
   <link rel="canonical" href="https://dsharnessgo.top/">
   <meta property="og:type" content="website">
@@ -60,6 +60,8 @@
         <a href="#plugins">插件</a>
         <a href="#download">下载</a>
         <a href="#faq">FAQ</a>
+        <a href="./privacy.html">隐私政策</a>
+        <a href="./support.html">技术支持</a>
         <a class="mobile-download" href="https://github.com/mionio233-collab/dsharness-go/releases/download/v1.1.0/DSHarness-Go-v1.1.0-arm64-v8a.apk" data-apk-download>下载 Android APK</a>
       </nav>
       <div class="mobile-lang">
@@ -77,17 +79,22 @@
       <div class="hero-glow" aria-hidden="true"></div>
       <div class="ds-container hero-inner">
         <div class="hero-head">
-          <span class="hero-eyebrow"><span class="spark" aria-hidden="true">✦</span>预览版</span>
+          <span class="hero-eyebrow"><span class="spark" aria-hidden="true">✦</span>v1.2.0 · Android &amp; iOS 双端上线</span>
           <h1 class="hero-title"><span class="latin">DeepSeek Harness</span><br>现在，装进手机</h1>
           <div class="hero-desc">
             <p>不用开电脑，也能继续桌面上未完成的工作。</p>
-            <p>DSHarness Go 是 DeepSeek Harness 的原生 Android 客户端：连接电脑继续对话，或直接在手机上运行本地模型、生图与手机 Agent。</p>
+            <p>DSHarness Go 是 DeepSeek Harness 的原生 Android &amp; iOS（SwiftUI Apple Liquid Glass）客户端：连接电脑继续对话，或在手机上直接调用多厂商 API、工具沙箱、内置交付查看器与自动化工作流。</p>
           </div>
-          <a class="btn btn-primary btn-hero" href="https://github.com/mionio233-collab/dsharness-go/releases/download/v1.1.0/DSHarness-Go-v1.1.0-arm64-v8a.apk" data-apk-download>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-            下载 Android 版
-          </a>
-          <p class="hero-note">Android 预览版已发布 · iOS 开发中</p>
+          <div class="join-actions" style="justify-content:center;margin-top:16px;">
+            <a class="btn btn-primary btn-hero" href="https://github.com/mionio233-collab/dsharness-go/releases/download/v1.1.0/DSHarness-Go-v1.1.0-arm64-v8a.apk" data-apk-download>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+              下载 Android 版
+            </a>
+            <a class="btn btn-secondary btn-hero" href="#download">
+              获取 iOS 版 (v1.2.0)
+            </a>
+          </div>
+          <p class="hero-note">Android 正式签名 APK · iOS TestFlight 公开测试 &amp; 海外区 App Store ($3.00) · 双端 AGPL-3.0 开源</p>
         </div>
 
         <div class="hero-preview">
@@ -456,16 +463,22 @@
       <div class="ds-container">
         <div class="os-card">
           <div class="os-head">
-            <p class="eyebrow">OPEN SOURCE</p>
-            <h2 class="heading1">开源项目</h2>
-            <p class="body-desc">Android 源码已在 GitHub 公开，采用 <strong>AGPL-3.0</strong>。欢迎浏览代码、提交问题和参与改进。</p>
+            <p class="eyebrow">IOS NATIVE &amp; OPEN SOURCE</p>
+            <h2 class="heading1">iOS 原生液态玻璃 · 双端完全开源</h2>
+            <p class="body-desc">全新 Swift 6 + SwiftUI 原生 iOS 客户端（<code>iosApp/</code>）现已与 Android 同步开源，采用 <strong>AGPL-3.0</strong>。原生适配 iOS 26 <code>.glassEffect()</code> 与 iOS 18+ 光学折射回退，支持多轮 Agent 工具、星光 5 档推理条、5+N 主题工坊与内置交付查看器。</p>
+          </div>
+          <div style="margin:24px 0;border-radius:20px;overflow:hidden;border:1px solid rgba(148,163,184,0.22);">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="assets/showcase/ios-showcase-dark.jpg?v=1.2.0">
+              <img src="assets/showcase/ios-showcase-light.jpg?v=1.2.0" alt="DSHarness Go iOS 原生 Apple Liquid Glass 界面、星光推理滑块、5+N 主题工坊与暗色终端" style="width:100%;display:block;" loading="lazy">
+            </picture>
           </div>
           <ol class="os-timeline">
-            <li class="is-done"><span>01</span><b>Android 预览版</b><em>已发布</em></li>
-            <li class="is-now"><span>02</span><b>iOS 版本</b><em>开发中</em></li>
-            <li><span>03</span><b>Android 源码</b><em>已公开</em></li>
+            <li class="is-done"><span>01</span><b>Android 正式版</b><em>已发布</em></li>
+            <li class="is-done"><span>02</span><b>iOS SwiftUI 原生版</b><em>v1.2.0 上线</em></li>
+            <li class="is-done"><span>03</span><b>Android &amp; iOS 双端源码</b><em>已全量开源</em></li>
           </ol>
-          <p class="os-note"><a href="https://github.com/mionio233-collab/dsharness-go" target="_blank" rel="noopener">浏览 GitHub 仓库</a> · <a href="https://github.com/mionio233-collab/dsharness-go/blob/main/LICENSE">查看许可证</a></p>
+          <p class="os-note"><a href="https://github.com/mionio233-collab/dsharness-go" target="_blank" rel="noopener">浏览 GitHub 双端仓库</a> · <a href="https://github.com/mionio233-collab/dsharness-go/tree/main/iosApp" target="_blank" rel="noopener">查看 iosApp 源码</a> · <a href="https://github.com/mionio233-collab/dsharness-go/blob/main/LICENSE">AGPL-3.0</a></p>
         </div>
       </div>
     </section>
@@ -476,17 +489,17 @@
       <div class="join-glow" aria-hidden="true"></div>
       <div class="ds-container join-inner">
         <h2 class="heading1">加入 DSH 移动端生态</h2>
-        <p class="body-desc join-desc">下载 Android 预览版 APK，连接电脑端 Harness 或独立运行。iOS 版本开发中，暂不提供下载。</p>
+        <p class="body-desc join-desc">Android 提供 GitHub Releases 免费签名 APK；iOS v1.2.0 提供 TestFlight 公开测试、非中国大陆区 App Store 买断版（US$3.00）以及 GitHub 全量开源源码与自签 IPA。</p>
         <div class="join-actions">
           <a class="btn btn-primary btn-lg" href="https://github.com/mionio233-collab/dsharness-go/releases/download/v1.1.0/DSHarness-Go-v1.1.0-arm64-v8a.apk" data-apk-download>下载 Android APK</a>
-          <a class="btn btn-secondary btn-lg" href="https://github.com/mionio233-collab/dsharness-go/releases" target="_blank" rel="noopener">全部版本</a>
-          <a class="btn btn-ghost btn-lg" href="./terms.html">使用条款</a>
+          <a class="btn btn-secondary btn-lg" href="https://github.com/mionio233-collab/dsharness-go/releases/latest" target="_blank" rel="noopener" data-ios-release>iOS TestFlight / IPA / App Store</a>
+          <a class="btn btn-ghost btn-lg" href="./support.html">安装与支持</a>
         </div>
         <div class="join-platforms">
-          <div class="platform"><span class="platform-k">ANDROID</span><b>预览版已发布</b><span>arm64-v8a · Android 8.0+</span></div>
-          <div class="platform platform-soon"><span class="platform-k">IOS</span><b>开发中 · 敬请期待</b><span>暂不提供下载</span></div>
+          <div class="platform"><span class="platform-k">ANDROID</span><b>正式签名 APK</b><span>arm64-v8a · Android 8.0+ · 免费开源</span></div>
+          <div class="platform"><span class="platform-k">IOS · v1.2.0</span><b>TestFlight 公开测试 / 海外区 App Store ($3.00)</b><span>iOS 18+ / iOS 26 液态玻璃 · Swift 6 源码已开源</span></div>
         </div>
-        <p class="join-meta">v1.1.0 · 约 25.0 MB · SHA256 57d2e8e2…3639 · AGPL-3.0</p>
+        <p class="join-meta">v1.2.0 · Android APK ~25.0 MB · iOS IPA ~11.0 MB · AGPL-3.0</p>
       </div>
     </section>
 
@@ -499,19 +512,19 @@
         <div class="faq-list">
           <details open>
             <summary>需要电脑才能用吗？</summary>
-            <p>不需要。手机端可以独立使用自有 API 供应商，也可以下载本地 GGUF 模型离线推理；想继续电脑上的会话时，再连接电脑端 Harness。</p>
+            <p>不需要。Android 与 iOS 均支持独立配置自有 API 供应商（DeepSeek、OpenAI、Anthropic 及任意兼容中转站），随时执行工具链与预览交付文件；想继续电脑上的会话时，再通过局域网或同账号中继连接电脑端 Harness。</p>
+          </details>
+          <details>
+            <summary>iOS 版本如何获取？为什么 App Store 定价 US$3.00？</summary>
+            <p>iOS v1.2.0 面向全球开放 TestFlight 公开测试，并在非中国大陆区 App Store 以 US$3.00 一次买断上架（无广告、无订阅、无追踪，用于覆盖 Apple 开发者年费与持续维护）。同时完整 <code>iosApp/</code> Swift 6 源码已在 GitHub 开源，开发者也可自由编译体验。</p>
           </details>
           <details>
             <summary>需要在 Android 上安装 Ubuntu / 模拟器吗？</summary>
-            <p>不需要。DSHarness Go 是原生 Android 应用，直接调用系统能力，无需 Linux 模拟器、无需 root。</p>
+            <p>不需要。DSHarness Go 是原生客户端，直接调用系统能力，无需 Linux 模拟器、无需 root。</p>
           </details>
           <details>
-            <summary>iOS 版本什么时候发布？</summary>
-            <p>iOS 版本仍在开发中，暂不提供下载。发布后会在下载页和 GitHub Releases 公布。</p>
-          </details>
-          <details>
-            <summary>源码是否公开？</summary>
-            <p>Android 源码已在 GitHub 公开，采用 AGPL-3.0；可在仓库中浏览代码和构建文档。</p>
+            <summary>源码是否公开？隐私如何保障？</summary>
+            <p>Android 与 iOS 双端源码均已在 GitHub 按 AGPL-3.0 公开。API Key 仅保存在本机 Keychain / 加密存储中，零广告与零追踪；详情可查阅 <a href="./privacy.html">隐私政策</a>。</p>
           </details>
         </div>
       </div>
@@ -528,8 +541,8 @@
             <span class="brand-name">DSHarness</span>
             <span class="brand-chip">GO</span>
           </a>
-          <p class="body-desc">DeepSeek Harness 的移动端生态。</p>
-          <p class="footer-copy">© 2026 DSHarness Go. 保留所有权利。</p>
+          <p class="body-desc">DeepSeek Harness 的双端移动端生态（Android &amp; iOS）。</p>
+          <p class="footer-copy">© 2026 DSHarness Go · 厦门梦更达科技有限公司</p>
         </div>
         <div class="footer-links">
           <div class="footer-col">
@@ -540,16 +553,17 @@
             <a href="#download">下载</a>
           </div>
           <div class="footer-col">
-            <h4>资源</h4>
+            <h4>资源与合规</h4>
             <a href="#open-source">开源项目</a>
-            <a href="./CHANGELOG.md">更新日志</a>
-            <a href="https://github.com/mionio233-collab/dsharness-go/releases" target="_blank" rel="noopener">Releases</a>
+            <a href="./privacy.html">隐私政策</a>
+            <a href="./support.html">技术支持</a>
             <a href="./terms.html">使用条款</a>
           </div>
           <div class="footer-col">
             <h4>问题反馈</h4>
             <a href="https://github.com/mionio233-collab/dsharness-go/issues/new" target="_blank" rel="noopener">在 GitHub 提交问题</a>
-            <a href="https://github.com/mionio233-collab/dsharness-go/issues" target="_blank" rel="noopener">查看已有问题</a>
+            <a href="https://github.com/mionio233-collab/dsharness-go/releases" target="_blank" rel="noopener">GitHub Releases</a>
+            <a href="mailto:contact@xmmgd.top">contact@xmmgd.top</a>
             <span class="footer-note">第三方生态客户端，非 DeepSeek 官方产品</span>
           </div>
         </div>

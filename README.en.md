@@ -9,12 +9,13 @@
 <h1 align="center">DSHarness Go</h1>
 
 <p align="center">
-  <b>Carry DeepSeek Harness in your pocket</b> — Native Android client crafted with Apple Liquid Glass · No Root · No Linux Emulator
+  <b>Carry DeepSeek Harness in your pocket</b> — Native Android &amp; iOS (SwiftUI Apple Liquid Glass) clients · No Root · No Linux Emulator
 </p>
 
 <p align="center">
   <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B%20(arm64)-0EA5E9?style=flat-square&logo=android&logoColor=white&labelColor=1E293B"></a>
-  <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="Latest v1.1.0" src="https://img.shields.io/badge/Release-v1.1.0-2563EB?style=flat-square&labelColor=1E293B"></a>
+  <a href="./iosApp"><img alt="iOS 18+ SwiftUI" src="https://img.shields.io/badge/iOS-18%2B%20SwiftUI%20Liquid%20Glass-6366F1?style=flat-square&logo=apple&logoColor=white&labelColor=1E293B"></a>
+  <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="Latest v1.2.0" src="https://img.shields.io/badge/Release-v1.2.0-2563EB?style=flat-square&labelColor=1E293B"></a>
   <a href="https://github.com/mionio233-collab/dsh-go-plugins"><img alt="Plugin Hub" src="https://img.shields.io/badge/Plugins-Schema%20v2%20Liquid%20Glass-0284C7?style=flat-square&labelColor=1E293B"></a>
   <a href="https://github.com/Xiamen-Menggenda-Technology-Co-Ltd/DSH-Go-workspace-site/releases/tag/plugin-v0.6.4-desktop.16"><img alt="Desktop Plugin" src="https://img.shields.io/badge/Desktop%20Plugin-0.6.4--desktop.16-0F766E?style=flat-square&labelColor=1E293B"></a>
 </p>
@@ -28,19 +29,28 @@
 
 <br>
 
-<h3 align="center">Download DSHarness Go v1.1.0</h3>
+<h3 align="center">Download DSHarness Go v1.2.0 (Android &amp; iOS)</h3>
 
 <p align="center">
-  <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="Download APK on GitHub Releases" src="https://img.shields.io/badge/GitHub%20Releases-Download%20Signed%20APK-0EA5E9?style=for-the-badge&logo=github&logoColor=white&labelColor=1E293B"></a>&emsp;<a href="https://dsharnessgo.top/en.html"><img alt="Official Website" src="https://img.shields.io/badge/dsharnessgo.top-Official%20Site-2563EB?style=for-the-badge&labelColor=1E293B"></a>
+  <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="Download on GitHub Releases" src="https://img.shields.io/badge/GitHub%20Releases-Android%20APK%20%2F%20iOS%20IPA-0EA5E9?style=for-the-badge&logo=github&logoColor=white&labelColor=1E293B"></a>&emsp;<a href="https://dsharnessgo.top/en.html"><img alt="Official Website" src="https://img.shields.io/badge/dsharnessgo.top-Official%20Site-2563EB?style=for-the-badge&labelColor=1E293B"></a>
 </p>
 
 <p align="center">
-  <sub>Native Kotlin + Jetpack Compose · Android 8.0+ (arm64-v8a, ~25 MB) · Built-in one-click APK updater · iOS SwiftUI in development.</sub>
+  <sub>Android 8.0+ (arm64-v8a) · iOS 18+ / iOS 26 (Swift 6 + SwiftUI Liquid Glass, TestFlight Public Beta &amp; International App Store US$3.00) · <a href="./iosApp/README.md">iOS Build Guide</a> · <a href="https://dsharnessgo.top/privacy.html">Privacy Policy</a></sub>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/showcase/ios-showcase-dark.jpg">
+    <img src="assets/showcase/ios-showcase-light.jpg" alt="DSHarness Go iOS native Apple Liquid Glass UI, Starlight model picker, 5+N theme workshop, and dark terminal" width="100%">
+  </picture>
 </p>
 
 ---
 
-## Highlights in v1.1.0
+## Highlights in v1.2.0
+
+- **Native iOS SwiftUI Client (`iosApp/` — Now Open Source)**: Built with Swift 6 strict concurrency, native iOS 26 `.glassEffect()` + iOS 18+ optical fallback, 5-tier Starlight reasoning slider (`Off / Low / Medium / High / Ultra`), multi-turn OpenAI & Anthropic tool-calling loop with bottom-docked approval cards, 5+N Liquid Glass theme gallery with 3-tier density, built-in HTML/SVG/PDF/Office/ZIP viewers & in-app browser, `PrivacyInfo.xcprivacy`, App Intents, and full desktop pairing parity.
 
 - **Apple Liquid Glass Design System**: Adaptive 3-tier optical pipeline (AGSL `RuntimeShader` on Android 13+, `RenderEffect` blur on Android 12, graceful fallback on older devices) with Light/Dark themes, Classic Minimal switch, 4 official launcher icons, and Slim Mode.
 - **Built-in File & Media Viewer Suite**: Open delivered HTML pages (with live render / source toggle), images, videos, audio, code, Markdown, and tables directly inside the app — plus one-tap Liquid Glass share cards.

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>隐私政策 · Privacy Policy · DSHarness Go</title>
+  <meta name="description" content="DSHarness Go 移动端（iOS 与 Android）隐私政策：无广告追踪、API 密钥本地 Keychain 硬件加密、权限用途与账号注销说明。">
+  <link rel="canonical" href="https://dsharnessgo.top/privacy.html">
+  <link rel="icon" href="assets/app-icon-tile.png" type="image/png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="legal-page">
+  <header class="site-header">
+    <div class="header-bar is-scrolled">
+      <div class="header-left">
+        <a class="brand" href="./index.html" aria-label="DSHarness Go 首页">
+          <img class="brand-icon" src="assets/app-icon-tile.png" alt="" width="26" height="26">
+          <span class="brand-name">DSHarness</span>
+          <span class="brand-chip">GO</span>
+        </a>
+      </div>
+      <div class="header-actions">
+        <a class="btn btn-secondary" href="./support.html">技术支持</a>
+        <a class="btn btn-secondary" href="./index.html">返回首页</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="legal">
+    <div class="ds-container legal-inner">
+      <h1>隐私政策 / Privacy Policy</h1>
+      <p class="updated">生效与更新日期 / Last Updated: 2026-12-25 · 开发者 / Developer: 厦门梦更达科技有限公司 (Xiamen Menggenda Technology Co., Ltd.)</p>
+
+      <h2>1. 核心承诺 / Zero Tracking Commitment</h2>
+      <p>DSHarness Go（包含 iOS 与 Android 客户端）<strong>不包含任何第三方广告 SDK、行为分析或跨应用追踪（NSPrivacyTracking = false）</strong>。我们不出售、不出租、也不向广告网络共享你的任何个人数据。</p>
+      <p>DSHarness Go contains <strong>no third-party advertising SDKs, analytics trackers, or cross-app tracking</strong>. We never sell or share user data with data brokers or ad networks.</p>
+
+      <h2>2. 本地优先与自带密钥（BYOK）架构 / Local-First & BYOK Data Flow</h2>
+      <ul class="bullets">
+        <li><strong>API 密钥（API Keys）</strong>：你在应用中填入的 DeepSeek / OpenAI / Anthropic 或自定义中转站 API Key 仅加密保存在你本机的 Apple Keychain（或 Android 加密存储）中，不会上传至开发者服务器；对话内容直接由你的设备发往你所选择的模型服务商。</li>
+        <li><strong>聊天记录与工作区文件</strong>：本地对话记录、生成的 HTML/代码/PDF/媒体文件、GGUF 本地模型权重均存储在你本机应用沙箱内，你可随时在应用内删除或卸载清空。</li>
+        <li><strong>连接电脑端（Desktop Pairing）</strong>：局域网配对直接通过 HTTPS 在你的手机与电脑间通信；同账号加密中继仅用于跨网转发你本人设备的受保护会话流量。</li>
+      </ul>
+
+      <h2>3. 可选账号数据 / Optional Account Data</h2>
+      <p>使用本地 API 模式<strong>无需注册账号</strong>。仅当你主动注册并登录 DSHarness Go 账号以使用「同账号中继连电脑」功能时，账号服务会收集并保存以下最小必要信息（仅用于 App 核心功能，不用于追踪）：</p>
+      <ul class="bullets">
+        <li>用户名与电子邮箱（用于登录验证、找回密码与同账号设备发现）；</li>
+        <li>你主动上传的可选头像与昵称；</li>
+        <li>已登录设备名称、平台类型与在线状态（可在「账号与我的电脑」随时移除单个设备）。</li>
+      </ul>
+
+      <h2>4. 账号注销与数据删除 / Account Deletion (App Store Guideline 5.1.1(v))</h2>
+      <p>你可以随时在 App 内前往<strong>「设置 → 账号与我的电脑 → 账号安全与数据管理 → 注销账号」</strong>，输入登录密码后直接提交永久注销并清除本机全部 Keychain 凭证。你也可发送邮件至 <a href="mailto:contact@xmmgd.top">contact@xmmgd.top</a> 申请人工核验删除，我们将在 7 个工作日内处理完毕。</p>
+      <p>You can permanently delete your account directly inside the app via <strong>Settings → Account &amp; My Computers → Delete Account</strong>, or email <a href="mailto:contact@xmmgd.top">contact@xmmgd.top</a> for assistance.</p>
+
+      <h2>5. 系统权限用途说明 / System Permissions</h2>
+      <ul class="bullets">
+        <li><strong>相机（Camera）</strong>：仅用于扫描电脑端配对二维码或批准桌面账号登录二维码，不拍摄或上传其他影像。</li>
+        <li><strong>麦克风与语音识别（Microphone &amp; Speech Recognition）</strong>：仅在你主动长按输入栏语音按钮时采集并转写文字。</li>
+        <li><strong>本地网络（Local Network）</strong>：仅用于局域网连接你本人的电脑端 DeepSeek Harness 工作区。</li>
+        <li><strong>通知（Notifications）</strong>：仅用于后台长回复完成提醒与你自行配置的自动化定时任务提醒。</li>
+        <li><strong>日历与提醒事项（Calendars &amp; Reminders）</strong>：仅在你主动启用「手机能力」并要求 AI 创建日程或提醒时写入，关闭后完全不对模型暴露该能力。</li>
+        <li><strong>相册写入（Photos Add Only）</strong>：仅在你点击「保存分享卡」或「保存图片到相册」时写入图片。</li>
+      </ul>
+
+      <h2>6. 开源插件安全 / Declarative Plugins</h2>
+      <p>DSHarness Go 插件（<code>.dshgo.json</code>）为纯声明式 JSON 数据（配色、壁纸图片、像素精灵帧与提示词模板），经严格白名单 Schema 校验，不下载也不执行任何动态脚本代码。</p>
+
+      <h2>7. 联系我们 / Contact</h2>
+      <p>如对本隐私政策或数据权利有任何疑问，请联系：<a href="mailto:contact@xmmgd.top">contact@xmmgd.top</a> · 官方网站：<a href="https://dsharnessgo.top/">dsharnessgo.top</a> · <a href="https://xmmgd.top/">xmmgd.top</a>。</p>
+
+      <p class="back"><a class="btn btn-primary" href="./index.html">返回首页</a></p>
+    </div>
+  </main>
+
+  <footer class="legal-footer">
+    <div class="ds-container" style="display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;">
+      <span>© 2026 DSHarness Go · 厦门梦更达科技有限公司</span>
+      <span><a href="./terms.html">使用条款</a> · <a href="./support.html">技术支持</a></span>
+    </div>
+  </footer>
+</body>
+</html>

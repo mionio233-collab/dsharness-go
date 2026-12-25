@@ -1,5 +1,14 @@
 # 更新日志
 
+## v1.2.0 — 2026-12-25（iOS 原生 SwiftUI 液态玻璃正式版上线 & `iosApp/` 同步开源）
+
+- **全新原生 iOS 客户端（`iosApp/`，Swift 6 + SwiftUI，iOS 18+ / iOS 26+）**：
+  - 原生适配 iOS 26 `.glassEffect()` / `GlassEffectContainer` 与 iOS 18–25 菲涅尔光学磨砂回退，内置 5 套主题（液态玻璃·澄澈 / 极光琉璃 / 黑曜光学 / 冰川磨砂 / 经典极简）+ 插件 `schemaVersion = 2` 材质预设 + 3 档磨砂浓度（轻透 / 均衡 / 浓雾磨砂）与 4 款全出血官方桌面图标。
+  - **完整多轮 Agent 工具链**：原生支持 OpenAI `tool_calls` 与 Anthropic `tool_use` 最多 16 轮闭环、4 级任务模式与 4 级权限审批卡片、本地沙箱终端（`ls / cd / grep / find / cat / write / rm`）与 iOS 系统直达动作（日历、提醒事项、Apple 地图、分享、快捷指令）。
+  - **1:1 交互对齐 Android v1.1.0**：5 档星光推理等级条（关闭/低/中/高/Ultra + 闪电加速流星粒子）、自定义液态玻璃 `+` 面板、原生长按语音（上滑取消 + 5 柱波形）、内置交付查看器（HTML/SVG/PDF/QuickLook Office/ZIP/代码/音频/内置浏览器）、液态玻璃分享卡、对话回放、同账号中继连电脑、多模态生图/音乐/视频与中英文实时切换。
+  - **App Store 合规就绪**：内置 `PrivacyInfo.xcprivacy` 隐私清单、`ITSAppUsesNonExemptEncryption = NO`、应用内自助注销账号（Guideline 5.1.1(v)）、`APPSTORE` 构建隔离与官网 `privacy.html` / `support.html`。
+- **双端开源与分发**：同步开源完整 `iosApp/` 源码（AGPL-3.0），提供 iOS TestFlight 公开测试、非中国大陆区 App Store 买断版（US$3.00）及 GitHub Releases 未签名 IPA（`~11 MB`）。
+
 ## v1.1.0 — 2026-12-16（Liquid Glass 全新视觉 + 手机操控 & 内置交付套件大版本）
 
 - **Apple Liquid Glass 液态玻璃原生体验**：Android 13+ 自研 AGSL `RuntimeShader` 光学折射管线（保留经典极简随时切换），全应用（对话、工作区文件、插件广场、自动化、设置、登录、电脑插件页）视觉统一，新增 4 款官方跃鲸桌面图标。

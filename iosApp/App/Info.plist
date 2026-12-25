@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>top.dsharnessgo.ios.automation</string>
+	</array>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>zh_CN</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>zh-Hans</string>
+		<string>en</string>
+	</array>
+	<key>CFBundleDisplayName</key>
+	<string>DSHarness Go</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>DSHarness Go</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.2.0</string>
+	<key>CFBundleVersion</key>
+	<string>10200</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>用于通过 AI 系统动作工具在你的日历中创建日程事件。</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>用于通过 AI 系统动作工具在你的日历中创建日程事件。</string>
+	<key>NSCameraUsageDescription</key>
+	<string>用于扫描电脑端 DSHarness Go 互联插件的配对二维码或账号登录二维码。</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>用于局域网连接电脑端 DeepSeek Harness 工作区。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>用于在对话输入栏中长按录制原生语音输入。</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>用于将分享快照卡与内置看图器中的图片保存到系统相册。</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>用于通过 AI 系统动作工具创建系统提醒事项。</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>用于通过 AI 系统动作工具创建系统提醒事项。</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>用于将你的语音实时转写为对话文字。</string>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<true/>
+	</dict>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+		<string>processing</string>
+	</array>
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+</dict>
+</plist>

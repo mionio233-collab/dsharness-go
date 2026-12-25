@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 2,
+  "id": "go.official.liquid.aurora",
+  "name": "极光液态玻璃 · Liquid Aurora",
+  "version": 1,
+  "author": "DSHarness Go",
+  "description": "官方 schemaVersion 2 示例主题：自定义液态玻璃折射率、冰川磨砂度、青蓝/星辰边缘高光，并在输入栏上方注入常用开发快捷胶囊。",
+  "minAppVersion": 10011,
+  "theme": {
+    "lightAccent": "#1E6BFF",
+    "darkAccent": "#6CB4FF"
+  },
+  "glassPreset": {
+    "variant": "clear",
+    "ior": 1.48,
+    "refraction": 0.72,
+    "frost": 0.42,
+    "blurDp": 26.0,
+    "bevelDp": 13.0,
+    "dispersion": 0.022,
+    "specular": 0.74,
+    "rimLight": "#FFFFFF",
+    "rimDark": "#9ED3FF",
+    "rimOpacity": 0.68,
+    "tintLight": "#F2F8FF",
+    "tintDark": "#122038",
+    "tintAlpha": 0.56,
+    "saturation": 1.42
+  },
+  "composerChips": [
+    {
+      "label": "代码审查",
+      "prompt": "请审查当前变更，重点指出潜在 bug、边界条件和性能问题：",
+      "icon": "code"
+    },
+    {
+      "label": "制定计划",
+      "prompt": "请先给出分步骤的实现方案与风险点，确认后再修改代码：",
+      "icon": "plan"
+    },
+    {
+      "label": "总结进展",
+      "prompt": "请用简洁要点总结目前完成的修改、验证结果和下一步计划。",
+      "icon": "summary"
+    }
+  ]
+}

@@ -2,6 +2,12 @@
 .kotlin/
 .idea/
 **/build/
+**/.build/
+**/.swiftpm/
+**/xcuserdata/
+*.xcarchive
+*.ipa
+.DS_Store
 local.properties
 *.jks
 *.keystore

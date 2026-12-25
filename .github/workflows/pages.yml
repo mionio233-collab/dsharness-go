@@ -28,7 +28,7 @@ jobs:
       - name: Stage static site
         run: |
           mkdir -p _site
-          cp index.html en.html terms.html styles.css main.js download.js CNAME robots.txt sitemap.xml _site/
+          cp index.html en.html terms.html privacy.html support.html styles.css main.js download.js CNAME robots.txt sitemap.xml _site/
           cp -R assets _site/assets
       - uses: actions/upload-pages-artifact@v3
         with:

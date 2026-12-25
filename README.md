@@ -14,8 +14,8 @@
 
 <p align="center">
   <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B%20(arm64)-0EA5E9?style=flat-square&logo=android&logoColor=white&labelColor=1E293B"></a>
-  <a href="#开源计划与路线图"><img alt="iOS 开发中" src="https://img.shields.io/badge/iOS-SwiftUI%20%E5%BC%80%E5%8F%91%E4%B8%AD-6366F1?style=flat-square&logo=apple&logoColor=white&labelColor=1E293B"></a>
-  <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="最新版本 v1.1.0" src="https://img.shields.io/badge/%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC-v1.1.0-2563EB?style=flat-square&labelColor=1E293B"></a>
+  <a href="./iosApp"><img alt="iOS 18+ SwiftUI" src="https://img.shields.io/badge/iOS-18%2B%20SwiftUI%20Liquid%20Glass-6366F1?style=flat-square&logo=apple&logoColor=white&labelColor=1E293B"></a>
+  <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="最新版本 v1.2.0" src="https://img.shields.io/badge/%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC-v1.2.0-2563EB?style=flat-square&labelColor=1E293B"></a>
   <a href="https://github.com/mionio233-collab/dsh-go-plugins"><img alt="插件广场 Schema v2" src="https://img.shields.io/badge/%E6%8F%92%E4%BB%B6%E5%B9%BF%E5%9C%BA-Schema%20v2%20Liquid%20Glass-0284C7?style=flat-square&labelColor=1E293B"></a>
   <a href="https://github.com/Xiamen-Menggenda-Technology-Co-Ltd/DSH-Go-workspace-site/releases/tag/plugin-v0.6.4-desktop.16"><img alt="桌面互联插件" src="https://img.shields.io/badge/%E6%A1%8C%E9%9D%A2%E6%8F%92%E4%BB%B6-0.6.4--desktop.16-0F766E?style=flat-square&labelColor=1E293B"></a>
 </p>
@@ -30,20 +30,32 @@
 <br>
 
 <a id="download"></a>
-<h3 align="center">下载 DSHarness Go v1.1.0</h3>
+<h3 align="center">下载 DSHarness Go v1.2.0（Android &amp; iOS 双端）</h3>
 
 <p align="center">
-  <b>原生 Kotlin + Jetpack Compose 构建，单包约 25 MB，内置端侧推理与生图引擎，支持应用内一键更新。</b><br>
-  在 GitHub Releases 获取正式签名 APK，或配合电脑端 <code>dsh-go-workspace</code> 互联插件实现跨端无缝协同。
+  <b>Android（Kotlin + Jetpack Compose）与 iOS（Swift 6 + SwiftUI 原生 Liquid Glass）现已同步开源！</b><br>
+  Android 提供 GitHub Releases 免费签名 APK；iOS 提供 <b>TestFlight 公开测试</b>、<b>非中国大陆区 App Store 买断版（US$3.00）</b> 以及开源 <a href="./iosApp"><code>iosApp/</code></a> 工程与未签名 IPA。
 </p>
 
 <p align="center">
-  <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="从 GitHub Releases 下载 APK" src="https://img.shields.io/badge/GitHub%20Releases-%E4%B8%8B%E8%BD%BD%E7%AD%BE%E5%90%8D%20APK-0EA5E9?style=for-the-badge&logo=github&logoColor=white&labelColor=1E293B"></a>&emsp;<a href="https://dsharnessgo.top/"><img alt="访问官方网站" src="https://img.shields.io/badge/dsharnessgo.top-%E5%AE%98%E7%BD%91%E4%B8%8B%E8%BD%BD-2563EB?style=for-the-badge&labelColor=1E293B"></a>&emsp;<a href="https://github.com/Xiamen-Menggenda-Technology-Co-Ltd/DSH-Go-workspace-site"><img alt="获取桌面互联插件" src="https://img.shields.io/badge/%E7%94%B5%E8%84%91%E7%AB%AF-%E4%BA%92%E8%81%94%E6%8F%92%E4%BB%B6-0F766E?style=for-the-badge&labelColor=1E293B"></a>
+  <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="从 GitHub Releases 下载" src="https://img.shields.io/badge/GitHub%20Releases-Android%20APK%20%2F%20iOS%20IPA-0EA5E9?style=for-the-badge&logo=github&logoColor=white&labelColor=1E293B"></a>&emsp;<a href="https://dsharnessgo.top/"><img alt="访问官方网站" src="https://img.shields.io/badge/dsharnessgo.top-%E5%AE%98%E7%BD%91%E4%B8%8B%E8%BD%BD-2563EB?style=for-the-badge&labelColor=1E293B"></a>&emsp;<a href="https://github.com/Xiamen-Menggenda-Technology-Co-Ltd/DSH-Go-workspace-site"><img alt="获取桌面互联插件" src="https://img.shields.io/badge/%E7%94%B5%E8%84%91%E7%AB%AF-%E4%BA%92%E8%81%94%E6%8F%92%E4%BB%B6-0F766E?style=for-the-badge&labelColor=1E293B"></a>
 </p>
 
 <p align="center">
-  <sub>Android 8.0+ · arm64-v8a 正式签名包 · 允许「安装未知来源应用」即可覆盖升级；iOS SwiftUI 版本同步架构中。</sub><br>
-  <sub>本仓库提供公开介绍、构建文档、AGPL-3.0 开源代码与正式签名 APK 发布 · <a href="./docs/BUILDING.md">构建说明</a> · <a href="./LICENSE">AGPL-3.0</a></sub>
+  <sub>Android 8.0+ (arm64-v8a) · iOS 18+ / iOS 26 (Swift 6 + 原生 <code>.glassEffect()</code>) · <a href="./iosApp/README.md">iOS 构建指南</a> · <a href="./docs/BUILDING.md">Android 构建说明</a> · <a href="https://dsharnessgo.top/privacy.html">隐私政策</a> · <a href="./LICENSE">AGPL-3.0</a></sub>
+</p>
+
+<br>
+
+<h3 align="center">全新 iOS 原生 SwiftUI 客户端（Apple Liquid Glass）</h3>
+
+<p align="center">Swift 6 严格并发构建，原生适配 iOS 26 <code>.glassEffect()</code> 与 iOS 18+ 光学折射回退：5 档星光推理滑块、多轮 Agent 工具审批流、5+N 液态玻璃主题工坊、内置 HTML/SVG/PDF/Office 交付查看器、7 项 iOS 系统权限直达、同账号中继连电脑与暗色沙箱终端。</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/showcase/ios-showcase-dark.jpg">
+    <img src="assets/showcase/ios-showcase-light.jpg" alt="DSHarness Go iOS 原生 Apple Liquid Glass 首页、星光模型选择、5+N 主题工坊与暗色终端" width="100%">
+  </picture>
 </p>
 
 <br>

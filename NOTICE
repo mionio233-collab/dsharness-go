@@ -2,7 +2,8 @@ DSHarness Go is derived from dsh-android-app.
 Original author: Github@Hakunm (https://github.com/Hakunm)
 Upstream: https://github.com/Hakunm/dsh-android-app
 Licensed under GNU AGPL-3.0. See LICENSE.
-Modified by 厦门梦更达科技有限公司.
+Modified and extended (including the native SwiftUI iOS client `iosApp/`) by 厦门梦更达科技有限公司.
+Official Apple App Store / TestFlight binaries of `iosApp/` are distributed by the copyright holder (厦门梦更达科技有限公司).
 
 The DeepSeek fish/whale logo path originates from deepseek-ai/deepseek-harness
 apps/web/public/favicon.svg. Copyright (c) 2026 DeepSeek, MIT License.

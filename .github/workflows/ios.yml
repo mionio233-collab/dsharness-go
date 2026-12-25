@@ -1,0 +1,33 @@
+name: iOS Build & SwiftPM Tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'iosApp/**'
+      - '.github/workflows/ios.yml'
+  pull_request:
+    paths:
+      - 'iosApp/**'
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios-ci:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run DSHarnessCore SwiftPM Unit Tests
+        working-directory: iosApp
+        run: swift test
+      - name: Verify iOS arm64 Release Build (App Store Config)
+        working-directory: iosApp
+        run: |
+          xcodebuild \
+            -project DSHarnessGo.xcodeproj \
+            -scheme DSHarnessGo \
+            -destination 'generic/platform=iOS' \
+            -configuration Release \
+            build CODE_SIGNING_ALLOWED=NO
