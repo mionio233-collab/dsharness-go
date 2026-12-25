@@ -32,7 +32,7 @@
 <h3 align="center">Download DSHarness Go v1.2.0 (Android &amp; iOS)</h3>
 
 <p align="center">
-  <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="Download on GitHub Releases" src="https://img.shields.io/badge/GitHub%20Releases-Android%20APK%20%2F%20iOS%20IPA-0EA5E9?style=for-the-badge&logo=github&logoColor=white&labelColor=1E293B"></a>&emsp;<a href="https://dsharnessgo.top/en.html"><img alt="Official Website" src="https://img.shields.io/badge/dsharnessgo.top-Official%20Site-2563EB?style=for-the-badge&labelColor=1E293B"></a>
+  <a href="https://testflight.apple.com/join/v1gJrgH4"><img alt="Join iOS TestFlight Beta" src="https://img.shields.io/badge/iOS%20TestFlight-Public%20Beta-007AFF?style=for-the-badge&logo=apple&logoColor=white&labelColor=1E293B"></a>&emsp;<a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="Download on GitHub Releases" src="https://img.shields.io/badge/GitHub%20Releases-Android%20APK%20%2F%20iOS%20IPA-0EA5E9?style=for-the-badge&logo=github&logoColor=white&labelColor=1E293B"></a>&emsp;<a href="https://dsharnessgo.top/en.html"><img alt="Official Website" src="https://img.shields.io/badge/dsharnessgo.top-Official%20Site-2563EB?style=for-the-badge&labelColor=1E293B"></a>
 </p>
 
 <p align="center">
