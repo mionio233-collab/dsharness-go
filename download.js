@@ -2,7 +2,7 @@
   'use strict';
 
   const config = Object.freeze({
-    github: 'https://github.com/mionio233-collab/dsharness-go/releases/download/v1.1.0/DSHarness-Go-v1.1.0-arm64-v8a.apk',
+    github: 'https://github.com/mionio233-collab/dsharness-go/releases/download/v1.2.0/DSHarness-Go-v1.1.0-arm64-v8a.apk',
     china: '',
     countryApi: 'https://api.country.is/',
     timeoutMillis: 1800,
