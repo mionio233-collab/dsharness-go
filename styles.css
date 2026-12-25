@@ -1535,7 +1535,8 @@ html:not(.js) .sa-model, html:not(.js) .sa-toast, html:not(.js) .sa-shield { opa
 }
 .header-bar.is-scrolled .version-pill.scrolled-only { display: inline-flex; }
 @media (max-width: 767px) {
-  .header-bar.is-scrolled .version-pill { display: none; }
+  .header-bar.is-scrolled { width: 100%; padding: 6px 10px 6px 12px; gap: 8px; }
+  .header-bar.is-scrolled .version-pill.scrolled-only { display: none; }
 }
 
 /* 2. Mobile drawer: full-viewport opaque glass overlay, zero text bleed */

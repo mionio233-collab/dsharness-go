@@ -367,12 +367,13 @@
     motionCards.forEach((card) => {
       const toggle = card.querySelector('[data-motion-toggle]');
       let visible = false;
+      let revealed = false;
       let userPaused = false;
 
       const sync = () => {
-        const isVisible = visible || reduceMotion.matches;
-        card.classList.toggle('is-inview', isVisible);
-        const running = isVisible && !userPaused && !reduceMotion.matches && !document.hidden;
+        if (visible || reduceMotion.matches) revealed = true;
+        card.classList.toggle('is-inview', revealed);
+        const running = visible && !userPaused && !reduceMotion.matches && !document.hidden;
         card.classList.toggle('is-running', running);
         card.classList.toggle('is-paused', userPaused || reduceMotion.matches);
         if (toggle) {
@@ -389,7 +390,7 @@
           for (const entry of entries) visible = entry.isIntersecting;
           sync();
         },
-        { threshold: 0.2 },
+        { threshold: 0.08 },
       );
       observer.observe(card);
 
