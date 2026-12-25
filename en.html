@@ -3,32 +3,60 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>DSHarness Go — The mobile side of DeepSeek Harness</title>
-  <meta name="description" content="DSHarness Go is the native Android & iOS (Apple Liquid Glass) mobile client for DeepSeek Harness: continue desktop sessions or run standalone with BYOK multi-provider APIs, sandbox tools, and built-in deliverable viewers. Open source under AGPL-3.0.">
+  <title>DSHarness Go — The mobile side of DeepSeek Harness (Android &amp; iOS)</title>
+  <meta name="description" content="DSHarness Go is the native Android & iOS (Apple Liquid Glass) mobile client for DeepSeek Harness: continue desktop sessions or run standalone with BYOK multi-provider APIs, 5-tier Starlight reasoning, and built-in deliverable viewers. Open source under AGPL-3.0.">
   <meta name="theme-color" content="#0a0a0a">
   <link rel="canonical" href="https://dsharnessgo.top/en.html">
+  <link rel="alternate" hreflang="zh-CN" href="https://dsharnessgo.top/">
+  <link rel="alternate" hreflang="en" href="https://dsharnessgo.top/en.html">
+  <link rel="alternate" hreflang="x-default" href="https://dsharnessgo.top/">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://dsharnessgo.top/en.html">
-  <meta property="og:title" content="DSHarness Go — The mobile side of DeepSeek Harness">
-  <meta property="og:description" content="DeepSeek Harness in your pocket: continue desktop sessions, or run local API / offline GGUF / on-device image generation.">
-  <meta property="og:image" content="https://dsharnessgo.top/assets/screenshots/home.jpg">
+  <meta property="og:title" content="DSHarness Go v1.2.0 — The mobile side of DeepSeek Harness">
+  <meta property="og:description" content="Native Apple Liquid Glass for Android & iOS: pick up desktop sessions or run standalone with BYOK APIs, 5-tier Starlight reasoning, and built-in deliverable viewers.">
+  <meta property="og:image" content="https://dsharnessgo.top/assets/og-cover.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://dsharnessgo.top/assets/og-cover.jpg">
   <link rel="icon" href="assets/app-icon-tile.png" type="image/png">
   <link rel="stylesheet" href="styles.css">
   <script>document.documentElement.classList.add('js')</script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "DSHarness Go",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "Android, iOS",
+    "softwareVersion": "1.2.0",
+    "url": "https://dsharnessgo.top/en.html",
+    "downloadUrl": "https://github.com/mionio233-collab/dsharness-go/releases/tag/v1.2.0",
+    "license": "https://www.gnu.org/licenses/agpl-3.0.en.html",
+    "offers": [
+      { "@type": "Offer", "price": "0", "priceCurrency": "USD", "description": "Free signed Android APK, public iOS TestFlight beta, and open-source GitHub builds" },
+      { "@type": "Offer", "price": "2.99", "priceCurrency": "USD", "description": "One-time purchase on international App Store" }
+    ],
+    "publisher": {
+      "@type": "Organization",
+      "name": "Xiamen Menggenda Technology Co., Ltd.",
+      "url": "https://xmmgd.top/"
+    }
+  }
+  </script>
 </head>
 <body>
-  <a class="skip" href="#main">跳到主要内容</a>
+  <a class="skip" href="#main">Skip to main content</a>
 
   <header class="site-header" id="siteHeader">
     <div class="header-bar" id="headerBar">
       <div class="header-left">
-        <a class="brand" href="#top" aria-label="DSHarness Go 首页">
+        <a class="brand" href="#top" aria-label="DSHarness Go Home">
           <img class="brand-icon" src="assets/app-icon-tile.png" alt="" width="28" height="28">
           <span class="brand-name">DSHarness</span>
           <span class="brand-chip">GO</span>
         </a>
-        <span class="preview-label scrolled-only">Preview</span>
+        <span class="version-pill scrolled-only">v1.2.0</span>
       </div>
       <div class="header-actions">
         <a class="btn btn-secondary btn-github scrolled-only" href="https://github.com/mionio233-collab/dsharness-go" target="_blank" rel="noopener">
@@ -40,41 +68,45 @@
           <button type="button" class="locale-item" data-locale="zh">中文</button>
           <button type="button" class="locale-item is-active" data-locale="en">EN</button>
         </div>
-        <button class="menu-toggle" id="menuToggle" aria-label="打开菜单" aria-expanded="false" aria-controls="mobileMenu">
+        <button class="menu-toggle" id="menuToggle" aria-label="Open navigation menu" aria-expanded="false" aria-controls="mobileMenu">
           <span></span><span></span>
         </button>
       </div>
     </div>
-    <div class="mobile-menu" id="mobileMenu" aria-hidden="true">
-      <div class="mobile-menu-head">
-        <a class="brand" href="#top">
-          <img class="brand-icon" src="assets/app-icon-tile.png" alt="" width="26" height="26">
-          <span class="brand-name">DSHarness</span>
-          <span class="brand-chip">GO</span>
-        </a>
-        <button class="menu-close" id="menuClose" aria-label="关闭">×</button>
-      </div>
-      <nav class="mobile-menu-body">
-        <a href="#features">Capabilities</a>
-        <a href="#modes">How it works</a>
-        <a href="#plugins">Plugins</a>
-        <a href="#download">Download</a>
-        <a href="#faq">FAQ</a>
-        <a href="./privacy.html">Privacy</a>
-        <a href="./support.html">Support</a>
-        <a class="mobile-download" href="https://github.com/mionio233-collab/dsharness-go/releases/download/v1.2.0/DSHarness-Go-v1.1.0-arm64-v8a.apk" data-apk-download>Download Android APK</a>
-      </nav>
-      <div class="mobile-lang">
-        <button type="button" class="locale-item is-active" data-locale="zh">中文</button>
-        <button type="button" class="locale-item is-active" data-locale="en">EN</button>
-      </div>
-    </div>
   </header>
+
+  <div class="mobile-menu" id="mobileMenu" aria-hidden="true">
+    <div class="mobile-menu-head">
+      <a class="brand" href="#top">
+        <img class="brand-icon" src="assets/app-icon-tile.png" alt="" width="26" height="26">
+        <span class="brand-name">DSHarness</span>
+        <span class="brand-chip">GO</span>
+      </a>
+      <button class="menu-close" id="menuClose" aria-label="Close navigation menu">×</button>
+    </div>
+    <nav class="mobile-menu-body" aria-label="Mobile navigation">
+      <a href="#features">Capabilities</a>
+      <a href="#modes">How it works</a>
+      <a href="#plugins">Plugins</a>
+      <a href="#open-source">iOS Liquid Glass</a>
+      <a href="#platforms">Android vs iOS</a>
+      <a href="#download">Download</a>
+      <a href="#faq">FAQ</a>
+      <a href="./privacy.html">Privacy</a>
+      <a href="./support.html">Support</a>
+      <a class="mobile-download" href="https://github.com/mionio233-collab/dsharness-go/releases/download/v1.2.0/DSHarness-Go-v1.1.0-arm64-v8a.apk" data-apk-download>Download Android APK</a>
+      <a class="mobile-download-ios" href="https://testflight.apple.com/join/v1gJrgH4" target="_blank" rel="noopener">Join iOS TestFlight Beta</a>
+    </nav>
+    <div class="mobile-lang" role="group" aria-label="Switch language">
+      <button type="button" class="locale-item" data-locale="zh">中文</button>
+      <button type="button" class="locale-item is-active" data-locale="en">EN</button>
+    </div>
+  </div>
 
   <main id="main">
     <!-- HERO -->
     <section class="hero" id="top">
-      <div class="hero-bg" aria-hidden="true"></div>
+      <div class="hero-bg" aria-hidden="true"><span class="hero-beam beam-a"></span><span class="hero-beam beam-b"></span></div>
       <canvas class="hero-canvas" id="heroCanvas" aria-hidden="true"></canvas>
       <div class="hero-glow" aria-hidden="true"></div>
       <div class="ds-container hero-inner">
@@ -83,18 +115,21 @@
           <h1 class="hero-title"><span class="latin">DeepSeek Harness</span><br>Now, in your pocket</h1>
           <div class="hero-desc">
             <p>Pick up unfinished desktop work without opening your computer.</p>
-            <p>DSHarness Go is a native Android &amp; iOS (SwiftUI Apple Liquid Glass) client for DeepSeek Harness: continue desktop sessions or run standalone with your own API providers, sandbox tools, and built-in deliverable viewers.</p>
+            <p>DSHarness Go is a native Android &amp; iOS (SwiftUI Apple Liquid Glass) client for DeepSeek Harness: continue desktop sessions or run standalone with BYOK multi-provider APIs, 5-tier Starlight reasoning, and built-in deliverable viewers.</p>
           </div>
-          <div class="join-actions" style="justify-content:center;margin-top:16px;">
-            <a class="btn btn-primary btn-hero" href="https://github.com/mionio233-collab/dsharness-go/releases/download/v1.2.0/DSHarness-Go-v1.1.0-arm64-v8a.apk" data-apk-download>
+          <div class="hero-actions">
+            <a class="btn btn-primary btn-hero" href="https://github.com/mionio233-collab/dsharness-go/releases/download/v1.2.0/DSHarness-Go-v1.1.0-arm64-v8a.apk" data-apk-download data-os-target="android">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-              Download for Android
+              <span>Download for Android</span>
+              <span class="os-rec-tag">Recommended</span>
             </a>
-            <a class="btn btn-secondary btn-hero" href="#download">
-              Get iOS (v1.2.0)
+            <a class="btn btn-secondary btn-ios-glass btn-hero" href="https://testflight.apple.com/join/v1gJrgH4" target="_blank" rel="noopener" data-os-target="ios">
+              <span>Join iOS TestFlight Beta</span>
+              <span class="os-rec-tag">Recommended</span>
             </a>
+            <a class="btn btn-ghost btn-hero" href="#download">App Store / GitHub Source ↓</a>
           </div>
-          <p class="hero-note">Android Signed APK · iOS TestFlight Public Beta &amp; International App Store ($2.99) · Dual-Platform Open Source</p>
+          <p class="hero-note">Android Signed APK · Free iOS TestFlight Beta &amp; International App Store (US$2.99) · Dual-Platform AGPL-3.0</p>
         </div>
 
         <div class="hero-preview">
@@ -106,78 +141,106 @@
                   <span class="app-panel-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="9" rx="1.5"/><path d="M10 3.5v9"/></svg></span>
                 </div>
                 <div class="native-brand">
-                  <img class="native-logo" src="assets/deepseek-harness-logo.svg" alt="DeepSeek Harness">
+                  <img class="native-logo" src="assets/deepseek-harness-logo.svg" alt="DeepSeek Harness" width="160" height="24">
                 </div>
-                <button class="app-newchat" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg> 新会话</button>
+                <button class="app-newchat" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg> New session</button>
                 <div class="app-nav">
-                  <div class="app-nav-item"><span class="ai"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2.5v2M10 2.5v2M4 4.5h8v3.5a4 4 0 0 1-8 0z"/><path d="M8 12v1.5"/></svg></span>插件</div>
-                  <div class="app-nav-item"><span class="ai"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.2"/><path d="M8 5v3.3l2 1.2"/></svg></span>自动化任务</div>
+                  <div class="app-nav-item"><span class="ai"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2.5v2M10 2.5v2M4 4.5h8v3.5a4 4 0 0 1-8 0z"/><path d="M8 12v1.5"/></svg></span>Plugins</div>
+                  <div class="app-nav-item"><span class="ai"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.2"/><path d="M8 5v3.3l2 1.2"/></svg></span>Automations</div>
                 </div>
-                <div class="app-ws-head"><span>工作区</span><span class="app-ws-icons"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4"/><path d="M10 10l3 3"/></svg><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10M3 11l2 2 2-2M11 13V3M9 5l2-2 2 2"/></svg><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.5h5.8v6.5h-11z"/><path d="M8 8.2v3M6.5 9.7h3"/></svg></span></div>
-                <div class="app-ws active"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.5h5.8v6.5h-11z"/></svg></span> 默认工作区</div>
-                <div class="app-ws"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.5h5.8v6.5h-11z"/></svg></span> 认识 DeepSeek Harness</div>
-                <div class="app-ws"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.5h5.8v6.5h-11z"/></svg></span> 生成 Q3 数据汇总 PPT</div>
-                <div class="app-ws"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.5h5.8v6.5h-11z"/></svg></span> 准备明天评审会的议题清单</div>
-                <div class="app-ws"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.5h5.8v6.5h-11z"/></svg></span> 给销售报表补上同比/环比列</div>
-                <div class="app-ws"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.5h5.8v6.5h-11z"/></svg></span> 数据分析项目</div>
-                <div class="app-ws"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.5h5.8v6.5h-11z"/></svg></span> DSH 插件开发</div>
+                <div class="app-ws-head"><span>Workspaces</span><span class="app-ws-icons"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4"/><path d="M10 10l3 3"/></svg><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10M3 11l2 2 2-2M11 13V3M9 5l2-2 2 2"/></svg><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.5h5.8v6.5h-11z"/><path d="M8 8.2v3M6.5 9.7h3"/></svg></span></div>
+                <div class="app-ws active"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.5h5.8v6.5h-11z"/></svg></span> Default workspace</div>
+                <div class="app-ws"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.5h5.8v6.5h-11z"/></svg></span> Explore DeepSeek Harness</div>
+                <div class="app-ws"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.5h5.8v6.5h-11z"/></svg></span> Build Q3 summary deck</div>
+                <div class="app-ws"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.5h5.8v6.5h-11z"/></svg></span> Review agenda checklist</div>
+                <div class="app-ws"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.5h5.8v6.5h-11z"/></svg></span> Add YoY/MoM sales columns</div>
+                <div class="app-ws"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.5h5.8v6.5h-11z"/></svg></span> Data analytics project</div>
+                <div class="app-ws"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.5h5.8v6.5h-11z"/></svg></span> DSH plugin workshop</div>
                 <div class="sidebar-plugin">
-                  <img src="assets/plugin-dsh-go.png" alt="DSHarness Go 互联插件">
-                  <span class="plugin-installed"><i></i>已安装</span>
+                  <img src="assets/plugin-dsh-go.png" alt="DSHarness Go Bridge Plugin" width="188" height="44">
+                  <span class="plugin-installed"><i></i>Installed</span>
                 </div>
                 <div class="app-user"><span class="app-avatar"></span> DeepSeek</div>
               </aside>
               <div class="app-chat">
                 <div class="app-chat-head">
-                  <span>在吗你能帮我做什么?</span>
+                  <span>Hi, what can you help me with?</span>
                   <span class="app-chat-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="9" rx="1.5"/><path d="M10 3.5v9"/></svg></span>
                 </div>
                 <div class="app-chat-body native-chat">
-                  <div class="app-msg-user">在吗你能帮我做什么?</div>
-                  <div class="app-thinking">已思考 ›</div>
+                  <div class="app-msg-user">Hi, what can you help me with?</div>
+                  <div class="app-thinking">Thought ›</div>
                   <div class="app-bot">
-                    <p>在的，我说一下我能帮你做什么 👋</p>
-                    <p class="app-sec">写代码 / 做页面</p>
+                    <p>Hey! Here is what we can build together 👋</p>
+                    <p class="app-sec">Code &amp; Interactive Pages</p>
                     <ul>
-                      <li>写前端页面、HTML/CSS/JS 小组件，默认按手机屏幕尺寸来做</li>
-                      <li>写脚本、改 bug、解释代码、做小工具</li>
-                      <li>可以直接把文件写入工作区，方便你查看或拿去用</li>
+                      <li>Create mobile-ready HTML/CSS/JS widgets and single-file interactive demos</li>
+                      <li>Write scripts, fix bugs, explain architecture, and build utilities</li>
+                      <li>Save deliverables straight into your workspace for instant in-app preview</li>
                     </ul>
-                    <p class="app-sec">做 DSH Go 手机插件</p>
+                    <p class="app-sec">DSH Go Declarative Plugins</p>
                     <ul>
-                      <li>生成插件 JSON 包（主题配色、背景图、桌面宠物、自定义指令文本）</li>
-                      <li>你会拿到一个 &lt;id&gt;.dshgo.json，自己在 App 的「插件 → 创建/安装」里预览并安装</li>
-                      <li>说明一下：我只能生成文件，<strong>不会自动装上、也不会上架</strong></li>
+                      <li>Generate plugin JSON bundles (Liquid Glass presets, wallpapers, pixel pets, prompts)</li>
+                      <li>Export a <code>&lt;id&gt;.dshgo.json</code> file and preview it safely inside Plugins → Import</li>
+                      <li>Note: I only generate files and <strong>never auto-install or publish</strong> them</li>
                     </ul>
-                    <p class="app-sec">查资料 / 处理文字</p>
+                    <p class="app-sec">Research &amp; Writing</p>
                     <ul>
-                      <li>读取你给的文本文件、抓取网页内容做整理总结</li>
-                      <li>翻译、润色、写文案、列大纲、做计划</li>
+                      <li>Read your files, fetch web pages, summarize notes, translate, and plan projects</li>
                     </ul>
-                    <p class="app-sec">画图</p>
+                    <p class="app-sec">Images &amp; Deliverables</p>
                     <ul>
-                      <li>用本机图片模型生成插画/图标（提示词得用英文，我会帮你翻译）</li>
+                      <li>Generate illustrations locally or via compatible APIs and inspect every artifact in-app</li>
                     </ul>
-                    <p class="app-sec">做不了的事</p>
-                    <ul>
-                      <li>不能联网装软件、不能访问你手机里的相册/通讯录、不能替你在 App 里点安装。</li>
-                    </ul>
-                    <p>想从哪个开始？比如你可以直接说「帮我做一个Focus timer页面」或者「做个猫咪桌宠插件」，我就直接开工 🙂</p>
+                    <p>Want to start right away? Try asking for a Focus Timer page or a pixel cat pet plugin 🙂</p>
                   </div>
                 </div>
                 <div class="app-input">
                   <div class="app-input-ph">Ask anything or describe a task…</div>
                   <div class="app-input-row">
                     <span class="app-plus"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg></span>
-                    <span class="app-shield">◈ Workspaces内修改 ⌄</span>
-                    <span class="app-model">Qwen3.8-Flash High ⌄</span>
+                    <span class="app-shield"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l4 1.5V8c0 2.5-1.7 4.4-4 5.2C5.7 12.4 4 10.5 4 8V3.5L8 2z"/><path d="M6.3 8l1.3 1.3 2.3-2.4"/></svg> Edit in workspace <span class="chev-down">⌄</span></span>
+                    <span class="app-model">V4.1 Flash · High ⌄</span>
                     <span class="app-send">↑</span>
                   </div>
                 </div>
               </div>
             </div>
-            <div class="sync-phone">
-              <div class="sync-phone-frame"><img src="assets/screenshots/phone-native.jpg?v=1.1.0" alt="DSH Go phone view" loading="eager"></div>
+            <div class="sync-phone" aria-label="Mobile Liquid Glass live sync preview">
+              <div class="sync-phone-frame">
+                <div class="lg-phone">
+                  <div class="lg-phone-status">
+                    <span>9:41</span>
+                    <span class="lg-island" aria-hidden="true"></span>
+                    <span class="lg-signals">5G 100%</span>
+                  </div>
+                  <div class="lg-nav">
+                    <span class="lg-circle-btn" aria-hidden="true">≡</span>
+                    <span class="lg-model-pill"><i class="lg-model-dot"></i>V4.1 Flash · High ⌄</span>
+                    <span class="lg-circle-btn" aria-hidden="true">⚙</span>
+                  </div>
+                  <div class="lg-chat">
+                    <div class="lg-bubble-user">Hi, what can you help me with?</div>
+                    <div class="lg-think-pill">✦ Thought · Starlight</div>
+                    <div class="lg-bubble-bot">
+                      <p>Synced live with your desktop session 👋</p>
+                      <div class="lg-bot-list">
+                        <div class="lg-bot-row"><i></i><span>Code &amp; mobile-ready web pages</span></div>
+                        <div class="lg-bot-row"><i></i><span>Generate .dshgo.json glass themes</span></div>
+                        <div class="lg-bot-row"><i></i><span>Web summaries, notes &amp; writing</span></div>
+                        <div class="lg-bot-row"><i></i><span>Preview HTML/PDF/code in-app</span></div>
+                      </div>
+                      <p>Which task should we start?</p>
+                      <div class="lg-bot-meta"><span>Default workspace</span><span>Liquid Glass</span></div>
+                    </div>
+                  </div>
+                  <div class="lg-composer">
+                    <span class="lg-composer-ph">Ask or hold to speak…</span>
+                    <span class="lg-composer-send" aria-hidden="true">↑</span>
+                  </div>
+                  <div class="lg-homebar" aria-hidden="true"></div>
+                </div>
+              </div>
               <div class="sync-badge"><i></i>Messages synced</div>
             </div>
           </div>
@@ -185,11 +248,12 @@
       </div>
     </section>
 
-<section class="section" id="features">
+    <!-- CAPABILITIES -->
+    <section class="section" id="features">
       <div class="ds-container">
         <div class="section-heading center">
           <h2 class="heading1">Capabilities that keep expanding</h2>
-          <p class="body-desc">Connect, chat, run local models, generate images, extend with plugins and automate your phone — all in one app.</p>
+          <p class="body-desc">Desktop pairing, 5-tier Starlight reasoning, on-device models, image generation, built-in deliverable viewers, and automation — all in one app.</p>
         </div>
 
         <div class="cap-grid cap-grid-motion">
@@ -197,7 +261,7 @@
             <div class="cap-copy">
               <p class="cap-kicker">01 / Connect</p>
               <h3 class="subtitle">Continue desktop work</h3>
-              <p class="body-desc">Connect to Harness on your computer over LAN or the same account. Confirm model questions on your phone, keep tasks running and sync the task list in real time with the same model and project context.</p>
+              <p class="body-desc">Connect to Harness on your computer over LAN or the same account. Confirm model questions on your phone, keep tasks running, and sync the task list in real time with identical project context.</p>
             </div>
             <div class="motion-stage">
               <div class="scene scene-remote" aria-hidden="true">
@@ -212,7 +276,7 @@
                     <div class="sr-side">
                       <span class="sr-line w70"></span>
                       <span class="sr-line w50"></span>
-                      <span class="sr-ws">默认工作区</span>
+                      <span class="sr-ws">Default workspace</span>
                       <span class="sr-line w80"></span>
                       <span class="sr-line w65"></span>
                       <span class="sr-line w75"></span>
@@ -268,9 +332,9 @@
 
           <article class="cap-card cap-card-motion" data-motion-card>
             <div class="cap-copy">
-              <p class="cap-kicker">02 / Local</p>
+              <p class="cap-kicker">02 / Local · Android</p>
               <h3 class="subtitle">Offline GGUF models</h3>
-              <p class="body-desc">Built-in llama.cpp inference. Download or import GGUF models and chat without a network; vision and multimodal input supported.</p>
+              <p class="body-desc">Built-in llama.cpp on Android. Download or import GGUF models and chat without a network; vision and multimodal input supported.</p>
             </div>
             <div class="motion-stage">
               <div class="scene scene-local" aria-hidden="true">
@@ -303,8 +367,8 @@
           <article class="cap-card cap-card-motion" data-motion-card>
             <div class="cap-copy">
               <p class="cap-kicker">03 / Create</p>
-              <h3 class="subtitle">On-device image generation</h3>
-              <p class="body-desc">Built-in stable-diffusion.cpp generates images entirely on the phone; OpenAI Images-compatible endpoints are also supported, so images never need to leave the device.</p>
+              <h3 class="subtitle">On-device &amp; API image generation</h3>
+              <p class="body-desc">Built-in stable-diffusion.cpp generates images locally on Android; OpenAI Images-compatible endpoints work across both platforms and save directly to your workspace.</p>
             </div>
             <div class="motion-stage">
               <div class="scene scene-image" aria-hidden="true">
@@ -329,9 +393,9 @@
 
           <article class="cap-card cap-card-motion" data-motion-card>
             <div class="cap-copy">
-              <p class="cap-kicker">04 / Automation</p>
+              <p class="cap-kicker">04 / Automation · Android</p>
               <h3 class="subtitle">Phone Agent</h3>
-              <p class="body-desc">Android Accessibility + any LLM: observe, tap, type, gesture and capture; let the AI order food, download apps and operate your phone. Sensitive pages are never uploaded.</p>
+              <p class="body-desc">Android Accessibility + any LLM: observe, tap, type, gesture, and capture with automatic sensitive-page shielding; on iOS, use native Shortcuts, Calendar, and Reminders.</p>
             </div>
             <div class="motion-stage">
               <div class="scene scene-agent" aria-hidden="true">
@@ -344,7 +408,7 @@
                     <div class="sa-appbar">AI in control</div>
                     <div class="sa-view sa-view-food">
                       <div class="sa-app-title">Food</div>
-                      <div class="sa-food-card"><i></i><div><b>Beef noodles</b><span>¥28 · 25 min</span></div><em>Select</em></div>
+                      <div class="sa-food-card"><i></i><div><b>Beef noodles</b><span>$4.99 · 25 min</span></div><em>Select</em></div>
                       <div class="sa-order-btn">Place order</div>
                     </div>
                     <div class="sa-view sa-view-store">
@@ -361,13 +425,81 @@
                 <div class="sa-panel">
                   <div class="sa-panel-head">Agent running</div>
                   <div class="sa-step"><b>01</b><span>Open food app</span><i></i></div>
-                  <div class="sa-step"><b>02</b><span>Pick food & order</span><i></i></div>
+                  <div class="sa-step"><b>02</b><span>Pick meal &amp; order</span><i></i></div>
                   <div class="sa-step"><b>03</b><span>Install app</span><i></i></div>
                 </div>
                 <div class="sa-toast">Order placed</div>
                 <div class="sa-shield">Sensitive pages skipped</div>
-                <div class="sa-chip sa-chip-a">点Food</div>
+                <div class="sa-chip sa-chip-a">Order food</div>
                 <div class="sa-chip sa-chip-b">Install app</div>
+              </div>
+              <button class="motion-pause" type="button" data-motion-toggle aria-label="Pause motion">
+                <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.5v9M10.5 3.5v9"/></svg>
+                <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5l7 4.5-7 4.5z" fill="currentColor" stroke="none"/></svg>
+              </button>
+              <span class="motion-label">Motion demo</span>
+            </div>
+          </article>
+
+          <article class="cap-card cap-card-motion" data-motion-card>
+            <div class="cap-copy">
+              <p class="cap-kicker">05 / Reasoning &amp; BYOK · Cross-Platform</p>
+              <h3 class="subtitle">5-Tier Starlight Reasoning &amp; Multi-Provider</h3>
+              <p class="body-desc">Slide effortlessly across Off / Low / Medium / High / Ultra reasoning with turbo starlight particles. Connect DeepSeek, OpenAI, Anthropic, or custom endpoints — keys stay encrypted in device Keychain.</p>
+            </div>
+            <div class="motion-stage">
+              <div class="scene scene-starlight" aria-hidden="true">
+                <div class="ss-glow"></div>
+                <div class="ss-sheet">
+                  <div class="ss-head"><span>Model &amp; Reasoning Effort</span><span class="ss-ctx">1M Context</span></div>
+                  <div class="ss-slider-card">
+                    <div class="ss-slider-top"><span class="ss-bolt">⚡</span><span class="ss-tier">STARLIGHT · ULTRA</span><span>deepseek-v4.1</span></div>
+                    <div class="ss-track"><div class="ss-fill"><div class="ss-stars"></div><span class="ss-thumb"></span></div></div>
+                    <div class="ss-ticks"><span>Off</span><span>Low</span><span>Med</span><span>High</span><span>Ultra</span></div>
+                  </div>
+                  <div class="ss-providers">
+                    <span class="ss-prov is-on">DeepSeek</span>
+                    <span class="ss-prov">OpenAI</span>
+                    <span class="ss-prov">Anthropic</span>
+                    <span class="ss-prov">+ Custom</span>
+                  </div>
+                </div>
+              </div>
+              <button class="motion-pause" type="button" data-motion-toggle aria-label="Pause motion">
+                <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.5v9M10.5 3.5v9"/></svg>
+                <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5l7 4.5-7 4.5z" fill="currentColor" stroke="none"/></svg>
+              </button>
+              <span class="motion-label">Motion demo</span>
+            </div>
+          </article>
+
+          <article class="cap-card cap-card-motion" data-motion-card>
+            <div class="cap-copy">
+              <p class="cap-kicker">06 / Deliverables · Cross-Platform</p>
+              <h3 class="subtitle">Built-in Deliverable Viewers &amp; Share Cards</h3>
+              <p class="body-desc">Inspect interactive HTML pages, syntax-highlighted code, Markdown, PDFs, images, and media directly inside the app without switching apps — and export crisp share cards in one tap.</p>
+            </div>
+            <div class="motion-stage">
+              <div class="scene scene-viewer" aria-hidden="true">
+                <div class="sv-glow"></div>
+                <div class="sv-window">
+                  <div class="sv-tabs">
+                    <span class="sv-tab is-active">HTML Live</span>
+                    <span class="sv-tab">Code</span>
+                    <span class="sv-tab">PDF</span>
+                    <span class="sv-tab">Media</span>
+                  </div>
+                  <div class="sv-canvas">
+                    <div class="sv-preview">
+                      <div class="sv-preview-bar"><span>earth.html</span><span>LIVE</span></div>
+                      <div class="sv-planet"></div>
+                    </div>
+                    <div class="sv-code">
+                      <span></span><span></span><span></span><span></span><span></span>
+                      <div class="sv-share-pill">↗ Export Share Card</div>
+                    </div>
+                  </div>
+                </div>
               </div>
               <button class="motion-pause" type="button" data-motion-toggle aria-label="Pause motion">
                 <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.5v9M10.5 3.5v9"/></svg>
@@ -379,26 +511,27 @@
         </div>
       </div>
     </section>
+
     <!-- MODES -->
     <section class="section section-tight" id="modes">
       <div class="ds-container">
         <div class="section-heading">
           <h2 class="heading1">One app, two ways to work</h2>
-          <p class="body-desc">Connect to your computer or run everything on the phone. Switch anytime, no reinstall.</p>
+          <p class="body-desc">Connect to your computer or run everything standalone on your phone. Switch anytime, no reinstall.</p>
         </div>
         <div class="mode-grid">
           <article class="mode-card">
-            <h3 class="subtitle">Remote connection</h3>
-            <p class="body-desc">电脑端启用互联Plugins，扫码或同账号配对。手机端继续桌面对话、回答电脑端的提问卡片，模型与项目上下文保持一致。</p>
+            <h3 class="subtitle">Remote desktop pairing</h3>
+            <p class="body-desc">Enable the bridge plugin on desktop and pair by QR code or the same account. Continue desktop sessions, answer confirmation prompts from your pocket, and keep model and workspace context in sync.</p>
             <div class="mode-chips">
-              <span>局域网 / 中继</span><span>断线重连</span><span>增量同步</span>
+              <span>LAN / Account Relay</span><span>Auto-reconnect</span><span>Incremental sync</span>
             </div>
           </article>
           <article class="mode-card">
-            <h3 class="subtitle">Run on the phone</h3>
-            <p class="body-desc">No computer required. Configure your own API providers or download local models; image generation and automation run on-device. No Ubuntu emulator, no root.</p>
+            <h3 class="subtitle">Standalone on your phone (BYOK)</h3>
+            <p class="body-desc">No computer required. Bring your own API providers or run offline GGUF models on Android; use multi-turn workspace tools, hold-to-speak voice input, and built-in deliverable viewers with no emulator or root.</p>
             <div class="mode-chips">
-              <span>OpenAI / Anthropic 兼容</span><span>离线 GGUF</span><span>On-device image generation</span>
+              <span>OpenAI / Anthropic / DeepSeek</span><span>Offline GGUF (Android)</span><span>Built-in viewers</span>
             </div>
           </article>
         </div>
@@ -410,16 +543,16 @@
       <div class="ds-container">
         <article class="showcase-card">
           <div class="showcase-copy">
-            <h2 class="heading1">一切皆Plugins</h2>
-            <p class="body-desc">安装现有Plugins，或用Plugins组合自己的Workspaces、主题、技能和Screens。DSH Go Plugins商城随 App 提供示例Plugins，也可以接入自己的 HTTPS 商城目录。</p>
+            <h2 class="heading1">Everything is a plugin</h2>
+            <p class="body-desc">Install community plugins or compose your own Liquid Glass material presets, wallpapers, pixel desktop pets, and prompt skills using declarative <code>schemaVersion = 2</code> JSON bundles. Connect your own HTTPS marketplace catalog anytime.</p>
             <ul class="check-list">
-              <li>安装、启用、禁用与组合Plugins</li>
-              <li>自定义商城目录，接入团队内部Plugins</li>
-              <li>Plugins与手机Capabilities（文件、通知、自动化）打通</li>
+              <li>Install, toggle, and combine pure declarative JSON plugins safely</li>
+              <li>Customize Liquid Glass refraction, frosting, and specular rim presets</li>
+              <li>Point to custom HTTPS catalogs for internal team themes and workflows</li>
             </ul>
           </div>
           <figure class="showcase-media">
-            <div class="showcase-phone"><img src="assets/screenshots/plugins.jpg?v=1.1.0" alt="DSH Go Plugins商城" loading="lazy"></div>
+            <div class="showcase-phone"><img src="assets/screenshots/plugins.jpg?v=1.2.0" alt="DSH Go Plugin Marketplace interface" width="720" height="1512" loading="lazy"></div>
           </figure>
         </article>
       </div>
@@ -430,7 +563,7 @@
       <div class="ds-container">
         <div class="section-heading">
           <h2 class="heading1">Connect to desktop: install the DSH Go bridge</h2>
-          <p class="body-desc">Install the bridge plugin in desktop DeepSeek Harness, then continue workspaces, sessions and tasks from your phone over LAN or the same account.</p>
+          <p class="body-desc">Install the bridge plugin in desktop DeepSeek Harness, then continue workspaces, sessions, and tasks from your phone over LAN or the same account.</p>
         </div>
         <div class="connect-grid">
           <div class="connect-card">
@@ -446,7 +579,7 @@
             <h3 class="subtitle">How to connect</h3>
             <ol class="steps-list">
               <li>Install and enable <b>DSH Go-workspace</b></li>
-              <li>Open <b>DSHarness Go bridge</b> and enable LAN access</li>
+              <li>Open <b>DSHarness Go bridge</b> and enable LAN access or sign in</li>
               <li>Generate pairing information or a QR code on desktop</li>
               <li>On the phone open Settings → Connection and scan or pair</li>
             </ol>
@@ -456,27 +589,88 @@
       </div>
     </section>
 
-    <!-- OPEN SOURCE PLAN -->
+    <!-- INTERACTIVE LIQUID GLASS & OPEN SOURCE -->
     <section class="section" id="open-source">
       <div class="ds-container">
         <div class="os-card">
           <div class="os-head">
-            <p class="eyebrow">IOS NATIVE &amp; OPEN SOURCE</p>
+            <p class="eyebrow">APPLE LIQUID GLASS · OPEN SOURCE</p>
             <h2 class="heading1">Native iOS Liquid Glass · Fully Open Source</h2>
-            <p class="body-desc">The native Swift 6 + SwiftUI iOS client (<code>iosApp/</code>) is now open source alongside Android under <strong>AGPL-3.0</strong>, featuring iOS 26 native <code>.glassEffect()</code> with iOS 18+ optical fallback, multi-turn agent tools, 5-tier Starlight reasoning slider, and built-in deliverable viewers.</p>
+            <p class="body-desc">The native Swift 6 + SwiftUI iOS client (<code>iosApp/</code>) is now open source alongside Android under <strong>AGPL-3.0</strong>, featuring iOS 26 native <code>.glassEffect()</code> with iOS 18+ optical fallback. Toggle dark and light material previews below.</p>
           </div>
-          <div style="margin:24px 0;border-radius:20px;overflow:hidden;border:1px solid rgba(148,163,184,0.22);">
-            <picture>
-              <source media="(prefers-color-scheme: dark)" srcset="assets/showcase/ios-showcase-dark.jpg?v=1.2.0">
-              <img src="assets/showcase/ios-showcase-light.jpg?v=1.2.0" alt="DSHarness Go native iOS Apple Liquid Glass UI, Starlight reasoning slider, 5+N theme workshop, and dark terminal" style="width:100%;display:block;" loading="lazy">
-            </picture>
+
+          <div class="lg-showcase-bar">
+            <div class="lg-theme-tabs" role="tablist" aria-label="Toggle Liquid Glass theme preview">
+              <button type="button" class="lg-theme-btn is-active" role="tab" aria-selected="true" data-showcase-theme="dark">Deep Abyss · Dark</button>
+              <button type="button" class="lg-theme-btn" role="tab" aria-selected="false" data-showcase-theme="light">Crystal Light · Light</button>
+            </div>
+            <div class="lg-feature-pills">
+              <span>iOS 26 .glassEffect()</span>
+              <span>iOS 18+ Optical Fallback</span>
+              <span>5+N Theme Workshop</span>
+              <span>Keychain Encryption</span>
+            </div>
           </div>
+
+          <div class="lg-showcase-frame" id="lgShowcaseFrame" data-active-theme="dark">
+            <img data-theme-img="dark" src="assets/showcase/ios-showcase-dark.jpg?v=1.2.0" alt="DSHarness Go native iOS Apple Liquid Glass Dark Mode showcase: chat, 5-tier Starlight reasoning, 5+N theme workshop, and dark terminal" width="1800" height="916" loading="lazy">
+            <img data-theme-img="light" src="assets/showcase/ios-showcase-light.jpg?v=1.2.0" alt="DSHarness Go native iOS Apple Liquid Glass Light Mode showcase: chat, quick action sheet, theme workshop, and system capabilities" width="1800" height="916" loading="lazy">
+          </div>
+
           <ol class="os-timeline">
             <li class="is-done"><span>01</span><b>Android release</b><em>Published</em></li>
             <li class="is-done"><span>02</span><b>iOS SwiftUI client</b><em>v1.2.0 Released</em></li>
             <li class="is-done"><span>03</span><b>Android &amp; iOS source</b><em>Open Source</em></li>
           </ol>
-          <p class="os-note"><a href="https://github.com/mionio233-collab/dsharness-go" target="_blank" rel="noopener">Browse GitHub repository</a> · <a href="https://github.com/mionio233-collab/dsharness-go/tree/main/iosApp" target="_blank" rel="noopener">Explore iosApp source</a> · AGPL-3.0</p>
+          <p class="os-note"><a href="https://github.com/mionio233-collab/dsharness-go" target="_blank" rel="noopener">Browse GitHub repository</a> · <a href="https://github.com/mionio233-collab/dsharness-go/tree/main/iosApp" target="_blank" rel="noopener">Explore iosApp source</a> · <a href="https://github.com/mionio233-collab/dsharness-go/blob/main/LICENSE" target="_blank" rel="noopener">AGPL-3.0</a></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- PLATFORM MATRIX -->
+    <section class="section section-tight" id="platforms">
+      <div class="ds-container">
+        <div class="section-heading">
+          <h2 class="heading1">Android vs iOS comparison</h2>
+          <p class="body-desc">Unified workspace protocol and Liquid Glass visual system across both platforms, tailored to each operating system's native strengths.</p>
+        </div>
+        <div class="matrix-wrap">
+          <table class="matrix-table">
+            <thead>
+              <tr>
+                <th scope="col">Capability</th>
+                <th scope="col">Android Client</th>
+                <th scope="col">iOS Client (v1.2.0)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">UI &amp; Liquid Glass</th>
+                <td><span class="matrix-tag">Jetpack Compose</span>Optical glass refraction themes, 5+N presets, and plugin material overrides</td>
+                <td><span class="matrix-tag is-ios">SwiftUI 6</span>Native iOS 26 <code>.glassEffect()</code> with iOS 18+ optical refraction fallback</td>
+              </tr>
+              <tr>
+                <th scope="row">BYOK &amp; Reasoning</th>
+                <td><span class="matrix-tag is-shared">Shared</span>DeepSeek / OpenAI / Anthropic / custom providers + 5-tier Starlight slider</td>
+                <td><span class="matrix-tag is-shared">Shared</span>Multi-provider model discovery + Apple Keychain hardware encryption</td>
+              </tr>
+              <tr>
+                <th scope="row">Desktop Sync &amp; Viewers</th>
+                <td><span class="matrix-tag is-shared">Shared</span>LAN QR / account relay + built-in HTML, code, PDF, media viewers &amp; share cards</td>
+                <td><span class="matrix-tag is-shared">Shared</span>LAN QR / account relay + WKWebView/PDFKit viewers &amp; instant share cards</td>
+              </tr>
+              <tr>
+                <th scope="row">Native OS Extensions</th>
+                <td><span class="matrix-tag">Android Native</span>On-device llama.cpp (GGUF), stable-diffusion.cpp, Accessibility Phone Agent</td>
+                <td><span class="matrix-tag is-ios">iOS Sandbox</span>App Intents &amp; Shortcuts, Calendar/Reminders integration, hold-to-speak dictation</td>
+              </tr>
+              <tr>
+                <th scope="row">Distribution &amp; License</th>
+                <td><strong>Free signed APK on GitHub Releases</strong> · AGPL-3.0 Open Source</td>
+                <td><strong>Free TestFlight Beta</strong> · International App Store (US$2.99) · <strong>Free GitHub source &amp; IPA</strong></td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
     </section>
@@ -487,15 +681,30 @@
       <div class="join-glow" aria-hidden="true"></div>
       <div class="ds-container join-inner">
         <h2 class="heading1">Join the DSH mobile ecosystem</h2>
-        <p class="body-desc join-desc">Android is distributed free via signed GitHub Release APK. iOS v1.2.0 offers a public TestFlight beta, international App Store one-time purchase (US$2.99, no ads or subscriptions), and full open-source Swift 6 code.</p>
+        <p class="body-desc join-desc">Android is distributed free via signed GitHub Release APK. iOS v1.2.0 offers a free public TestFlight beta, international App Store one-time purchase (US$2.99), and full open-source Swift 6 code on GitHub.</p>
         <div class="join-actions">
-          <a class="btn btn-primary btn-lg" href="https://github.com/mionio233-collab/dsharness-go/releases/download/v1.2.0/DSHarness-Go-v1.1.0-arm64-v8a.apk" data-apk-download>Download Android APK</a>
-          <a class="btn btn-secondary btn-lg" href="https://testflight.apple.com/join/v1gJrgH4" target="_blank" rel="noopener" data-ios-testflight>Join iOS TestFlight Beta</a>
-          <a class="btn btn-ghost btn-lg" href="https://github.com/mionio233-collab/dsharness-go/releases/tag/v1.2.0" target="_blank" rel="noopener" data-ios-release>iOS IPA / Releases</a>
+          <a class="btn btn-primary btn-lg" href="https://github.com/mionio233-collab/dsharness-go/releases/download/v1.2.0/DSHarness-Go-v1.1.0-arm64-v8a.apk" data-apk-download data-os-target="android">
+            <span>Download Android APK</span>
+            <span class="os-rec-tag">Recommended</span>
+          </a>
+          <a class="btn btn-secondary btn-ios-glass btn-lg" href="https://testflight.apple.com/join/v1gJrgH4" target="_blank" rel="noopener" data-ios-testflight data-os-target="ios">
+            <span>Join iOS TestFlight Beta</span>
+            <span class="os-rec-tag">Recommended</span>
+          </a>
+          <a class="btn btn-secondary btn-lg" href="https://apps.apple.com/app/id6852107321" target="_blank" rel="noopener" data-ios-appstore>App Store (US$2.99)</a>
+          <a class="btn btn-ghost btn-lg" href="https://github.com/mionio233-collab/dsharness-go/releases/tag/v1.2.0" target="_blank" rel="noopener" data-ios-release>GitHub Source / IPA</a>
         </div>
         <div class="join-platforms">
-          <div class="platform"><span class="platform-k">ANDROID</span><b>Signed Release APK</b><span>arm64-v8a · Android 8.0+ · Free &amp; Open Source</span></div>
-          <div class="platform"><span class="platform-k">IOS · v1.2.0</span><b>TestFlight Beta / App Store ($2.99)</b><span>iOS 18+ / iOS 26 Liquid Glass · Non-Mainland CN App Store</span></div>
+          <div class="platform" data-os-target="android">
+            <div class="platform-head"><span class="platform-k">ANDROID</span><span class="os-rec-tag">Your device</span></div>
+            <b>Signed Release APK</b>
+            <span>arm64-v8a · Android 8.0+ · Free &amp; Open Source</span>
+          </div>
+          <div class="platform" data-os-target="ios">
+            <div class="platform-head"><span class="platform-k">IOS · v1.2.0</span><span class="os-rec-tag">Your device</span></div>
+            <b>Free TestFlight Beta / App Store (US$2.99)</b>
+            <span>iOS 18+ / iOS 26 Liquid Glass · Free to build from GitHub</span>
+          </div>
         </div>
         <p class="join-meta">v1.2.0 · Android APK ~25.0 MB · iOS IPA ~11.0 MB · AGPL-3.0</p>
       </div>
@@ -512,9 +721,9 @@
             <summary>Do I need a computer?</summary>
             <p>No. Both Android and iOS work standalone with your own OpenAI/Anthropic/DeepSeek-compatible API providers; connect to desktop Harness whenever you want to continue desktop engineering sessions.</p>
           </details>
-          <details>
-            <summary>How can I get the iOS app?</summary>
-            <p>iOS v1.2.0 is available via public TestFlight beta, as a one-time US$2.99 purchase on the international App Store (outside Mainland China, zero ads or subscriptions), or by building the open-source <code>iosApp/</code> Xcode project directly from GitHub.</p>
+          <details open>
+            <summary>How can I get the iOS app? Why is the App Store priced at US$2.99?</summary>
+            <p>Developing, signing, and distributing an iOS app on the Apple App Store involves ongoing Apple Developer Program and maintenance costs, so the international App Store release (outside Mainland China) is a one-time US$2.99 purchase with zero ads, subscriptions, or tracking. If you prefer not to pay, you can install it for free via <a href="https://github.com/mionio233-collab/dsharness-go" target="_blank" rel="noopener">GitHub</a> using the complete open-source Swift 6 codebase or unsigned IPA, or join our free <a href="https://testflight.apple.com/join/v1gJrgH4" target="_blank" rel="noopener">TestFlight public beta</a>.</p>
           </details>
           <details>
             <summary>Do I need Ubuntu or an emulator on Android?</summary>
@@ -548,11 +757,12 @@
             <a href="#features">Capabilities</a>
             <a href="#modes">How it works</a>
             <a href="#plugins">Plugins</a>
+            <a href="#platforms">Android vs iOS</a>
             <a href="#download">Download</a>
           </div>
           <div class="footer-col">
             <h4>Resources &amp; Legal</h4>
-            <a href="#open-source">Open source</a>
+            <a href="#open-source">iOS Liquid Glass</a>
             <a href="./privacy.html">Privacy Policy</a>
             <a href="./support.html">Support</a>
             <a href="./terms.html">Terms</a>
