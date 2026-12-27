@@ -1555,10 +1555,15 @@ html:not(.js) .sa-model, html:not(.js) .sa-toast, html:not(.js) .sa-shield { opa
 .mobile-menu-body a { color: rgba(255, 255, 255, .92); }
 .mobile-menu-body a.mobile-download-ios {
   margin-top: 12px; padding: 13px; text-align: center;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   border: 1px solid rgba(145, 190, 255, .36);
   border-radius: var(--radius-pill);
   background: linear-gradient(135deg, rgba(103, 153, 254, .24), rgba(145, 196, 255, .1));
   color: #edf4ff;
+}
+.icon-apple {
+  width: 16px; height: 16px; flex: none;
+  transform: translateY(-1px);
 }
 
 /* 3. Hero balance, dual CTA glass styling, OS-recommended badge */
