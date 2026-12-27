@@ -186,27 +186,6 @@
     });
   }
 
-  // Smart OS recommendation highlight (non-destructive; keeps all APK anchors intact).
-  const detectOsTarget = () => {
-    const ua = navigator.userAgent || '';
-    const platform = navigator.platform || '';
-    if (/android/i.test(ua)) return 'android';
-    if (
-      /iPhone|iPad|iPod/i.test(ua) ||
-      (platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1) ||
-      /Macintosh/i.test(ua)
-    ) {
-      return 'ios';
-    }
-    return null;
-  };
-  const osTarget = detectOsTarget();
-  if (osTarget) {
-    document.querySelectorAll(`[data-os-target="${osTarget}"]`).forEach((el) => {
-      el.setAttribute('data-os-recommended', 'true');
-    });
-  }
-
   // Join section particle field with offscreen + hidden-tab RAF pausing.
   const joinCanvas = document.getElementById('joinCanvas');
   const joinSection = joinCanvas ? joinCanvas.closest('.join') : null;

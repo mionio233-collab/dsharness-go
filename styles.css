@@ -1556,52 +1556,37 @@ html:not(.js) .sa-model, html:not(.js) .sa-toast, html:not(.js) .sa-shield { opa
 .mobile-menu-body a.mobile-download-ios {
   margin-top: 12px; padding: 13px; text-align: center;
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  border: 1px solid rgba(145, 190, 255, .36);
+  border: 1px solid rgba(255, 255, 255, .24);
   border-radius: var(--radius-pill);
-  background: linear-gradient(135deg, rgba(103, 153, 254, .24), rgba(145, 196, 255, .1));
-  color: #edf4ff;
+  background: linear-gradient(180deg, #19b5ff 0%, #007aff 58%, #0062e6 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .32), 0 8px 22px rgba(0, 122, 255, .36);
+  color: #ffffff;
 }
 .icon-apple {
   width: 16px; height: 16px; flex: none;
   transform: translateY(-1px);
 }
 
-/* 3. Hero balance, dual CTA glass styling, OS-recommended badge */
+/* 3. Hero balance & App Store blue iOS CTA */
 .hero-actions {
   display: flex; flex-wrap: wrap; justify-content: center;
   gap: 12px; margin-top: 26px;
 }
 .btn-ios-glass {
-  background: linear-gradient(135deg, rgba(103, 153, 254, .24), rgba(145, 196, 255, .12));
-  border-color: rgba(154, 193, 255, .42);
-  color: #f0f6ff;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), 0 10px 28px rgba(24, 58, 128, .28);
-  backdrop-filter: blur(20px) saturate(150%);
-  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  background: linear-gradient(180deg, #19b5ff 0%, #007aff 58%, #0062e6 100%);
+  border-color: rgba(255, 255, 255, .24);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .34), 0 8px 24px rgba(0, 122, 255, .38);
 }
 .btn-ios-glass:hover {
-  background: linear-gradient(135deg, rgba(103, 153, 254, .34), rgba(160, 206, 255, .2));
-  border-color: rgba(178, 212, 255, .62);
-  color: #fff;
+  background: linear-gradient(180deg, #2ec0ff 0%, #0a84ff 58%, #006ef2 100%);
+  border-color: rgba(255, 255, 255, .34);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), 0 10px 28px rgba(0, 122, 255, .48);
+  color: #ffffff;
 }
 .hero-note {
   text-wrap: balance; max-width: 680px; line-height: 1.75;
   color: rgba(255, 255, 255, .46);
-}
-.os-rec-tag {
-  display: none; align-items: center; padding: 2px 7px; margin-left: 2px;
-  border-radius: 999px; font-family: var(--font-mono); font-size: 9.5px;
-  letter-spacing: .04em; background: rgba(103, 214, 166, .2);
-  border: 1px solid rgba(103, 214, 166, .45); color: #9df0ce;
-}
-.btn-primary .os-rec-tag {
-  background: rgba(10, 14, 24, .1); border-color: rgba(10, 14, 24, .2); color: #0f3f2c;
-}
-[data-os-recommended="true"] .os-rec-tag { display: inline-flex; }
-.platform[data-os-recommended="true"] {
-  border-color: rgba(103, 153, 254, .65);
-  background: linear-gradient(180deg, rgba(103, 153, 254, .13), rgba(103, 153, 254, .03));
-  box-shadow: 0 0 0 1px rgba(103, 153, 254, .25), 0 14px 32px rgba(20, 48, 112, .25);
 }
 .platform-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 
