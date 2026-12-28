@@ -2744,129 +2744,398 @@ html:not(.js) .bd-file-card { opacity: 1; transform: none; }
   .app-model { font-size: 10.5px; }
 }
 
-/* 5. Hero Sync Phone: Live Apple Liquid Glass Mockup (replaces outdated phone-native.jpg) */
-.sync-phone-frame {
-  padding: 7px; border-radius: 34px;
-  border: 1px solid rgba(255, 255, 255, .24);
-  background: linear-gradient(160deg, #2d3444 0%, #111520 55%, #1d2538 100%);
+/* 5. Hero Sync Scene: Refined Desktop Window + iPhone 18 Pro Max Titanium Shell & Real App UI */
+.sync-scene {
+  position: relative;
+  display: block;
+  width: 100%;
+  max-width: 1140px;
+  padding: 0;
+}
+.sync-desktop {
+  width: calc(100% - 210px);
+  height: 616px;
+  border-radius: 18px;
+  border: 1px solid hsla(0, 0%, 100%, .11);
+  background: #111215;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, .28),
-    0 28px 70px rgba(0, 0, 0, .62),
-    0 0 0 1px rgba(103, 153, 254, .18);
+    0 0 0 .5px hsla(0, 0%, 100%, .06),
+    0 34px 92px rgba(0, 0, 0, .62);
 }
-.lg-phone {
-  position: relative; width: 100%; height: 100%;
-  border-radius: 27px; overflow: hidden;
-  display: flex; flex-direction: column;
-  background:
-    radial-gradient(120% 55% at 15% 0%, rgba(108, 162, 255, .36), transparent 62%),
-    radial-gradient(95% 55% at 92% 18%, rgba(139, 114, 255, .28), transparent 60%),
-    radial-gradient(110% 60% at 50% 100%, rgba(56, 189, 248, .22), transparent 66%),
-    linear-gradient(180deg, #0b1120 0%, #0d1527 52%, #0a101d 100%);
-  color: #edf3ff; font-family: var(--font-body);
-  user-select: none;
+.app-sidebar {
+  width: 224px;
+  background: linear-gradient(180deg, #181a1f 0%, #15171b 100%);
+  box-shadow: inset -.5px 0 hsla(0, 0%, 100%, .08);
 }
-.lg-phone-status {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 9px 16px 4px; font-size: 9.5px; font-weight: 600; color: rgba(255, 255, 255, .86);
+.app-chat { background: #111215; }
+.app-chat-head {
+  height: 48px;
+  padding: 0 88px 0 22px;
+  border-bottom: .5px solid hsla(0, 0%, 100%, .08);
+  color: rgba(255, 255, 255, .92);
+  font-size: 13px;
+  font-weight: 500;
 }
-.lg-island {
-  width: 58px; height: 15px; border-radius: 999px; background: #030508;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, .07);
+.app-chat-title { display: inline-flex; align-items: center; gap: 7px; }
+.app-live-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: #59ca84; box-shadow: 0 0 8px rgba(89, 202, 132, .85);
 }
-.lg-signals { display: inline-flex; align-items: center; gap: 3px; font-size: 8px; opacity: .82; }
-.lg-nav {
-  display: flex; align-items: center; justify-content: space-between; gap: 6px;
-  padding: 6px 10px 8px;
+.app-chat-body.native-chat {
+  padding: 20px 88px 18px 22px;
+  gap: 10px;
 }
-.lg-circle-btn {
-  width: 26px; height: 26px; border-radius: 50%; flex: none;
-  display: grid; place-items: center; font-size: 10px; color: #e9f2ff;
-  border: 1px solid rgba(255, 255, 255, .22);
-  background: linear-gradient(180deg, rgba(255, 255, 255, .18), rgba(255, 255, 255, .06));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .36), 0 4px 12px rgba(0, 0, 0, .25);
+.app-chat-body.native-chat::after {
+  right: 88px;
+  background: linear-gradient(transparent, #111215);
 }
-.lg-model-pill {
-  flex: 1; min-width: 0; height: 26px; padding: 0 9px;
-  border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-  border: 1px solid rgba(255, 255, 255, .24);
-  background: linear-gradient(180deg, rgba(255, 255, 255, .19), rgba(255, 255, 255, .07));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), 0 4px 14px rgba(10, 20, 44, .32);
-  font-size: 9.5px; font-weight: 500; color: #f4f8ff; white-space: nowrap; overflow: hidden;
+.native-chat .app-msg-user {
+  max-width: 82%;
+  padding: 9px 14px;
+  border-radius: 16px 16px 4px 16px;
+  background: #2c4a9c;
+  border: .5px solid rgba(138, 178, 255, .3);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #f4f7ff;
+  margin-bottom: 2px;
 }
-.lg-model-dot {
-  width: 6px; height: 6px; border-radius: 50%; flex: none;
-  background: linear-gradient(135deg, #60a5fa, #a78bfa);
-  box-shadow: 0 0 8px rgba(96, 165, 250, .85);
+.app-thinking {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  letter-spacing: 0;
+  color: hsla(0, 0%, 100%, .48);
 }
-.lg-chat {
-  flex: 1; min-height: 0; overflow: hidden;
-  padding: 6px 11px 8px; display: flex; flex-direction: column; gap: 8px;
+.app-thinking svg { width: 13px; height: 13px; opacity: .78; }
+.native-chat .app-bot {
+  font-size: 12.2px;
+  line-height: 1.62;
+  color: hsla(0, 0%, 100%, .82);
 }
-.lg-bubble-user {
-  align-self: flex-end; max-width: 86%; padding: 7px 10px;
-  border-radius: 14px 14px 4px 14px;
-  border: 1px solid rgba(154, 198, 255, .42);
-  background: linear-gradient(135deg, rgba(66, 118, 255, .78), rgba(99, 102, 241, .68));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .36), 0 6px 16px rgba(32, 66, 168, .35);
-  color: #fff; font-size: 10px; line-height: 1.45;
+.native-chat .app-bot p { margin: 0 0 7px; }
+.native-chat .app-sec {
+  margin: 10px 0 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #f3f5f9;
 }
-.lg-think-pill {
-  align-self: flex-start; display: inline-flex; align-items: center; gap: 4px;
-  padding: 2px 7px; border-radius: 999px;
-  border: 1px solid rgba(167, 139, 250, .34);
-  background: rgba(139, 92, 246, .16);
-  font-size: 8.5px; color: #d8c8ff;
+.native-chat .app-bot ul {
+  margin: 0 0 10px;
+  padding-left: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
-.lg-bubble-bot {
-  padding: 9px 10px; border-radius: 15px 15px 15px 4px;
-  border: 1px solid rgba(255, 255, 255, .16);
-  background: linear-gradient(180deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .04));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .24), 0 8px 20px rgba(0, 0, 0, .28);
-  font-size: 9.2px; line-height: 1.48; color: rgba(238, 244, 255, .9);
-  display: flex; flex-direction: column; gap: 5px;
+.native-chat .app-bot li {
+  position: relative;
+  font-size: 12px;
+  line-height: 1.58;
+  color: hsla(0, 0%, 100%, .78);
 }
-.lg-bubble-bot p { margin: 0; }
-.lg-bot-list { display: flex; flex-direction: column; gap: 4px; margin: 1px 0; }
-.lg-bot-row {
-  display: flex; align-items: center; gap: 5px;
-  padding: 3.5px 6px; border-radius: 7px;
-  background: rgba(255, 255, 255, .06);
-  border: 1px solid rgba(255, 255, 255, .07);
-  font-size: 8.5px; color: rgba(235, 243, 255, .92);
+.native-chat .app-bot li::before {
+  content: "";
+  position: absolute;
+  left: -10px;
+  top: .65em;
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 50%;
+  background: hsla(0, 0%, 100%, .42);
 }
-.lg-bot-row i {
-  width: 5px; height: 5px; border-radius: 50%; flex: none;
-  background: #6799fe; box-shadow: 0 0 6px rgba(103, 153, 254, .8);
+.native-chat .app-bot code {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: hsla(0, 0%, 100%, .09);
+  border: .5px solid hsla(0, 0%, 100%, .1);
+  color: #d8e5ff;
+  font-family: var(--font-mono);
+  font-size: 11px;
 }
-.lg-bot-row:nth-child(2) i { background: #a78bfa; }
-.lg-bot-row:nth-child(3) i { background: #38bdf8; }
-.lg-bot-row:nth-child(4) i { background: #67d6a6; }
-.lg-bot-meta {
-  display: flex; align-items: center; justify-content: space-between;
-  padding-top: 3px; font-family: var(--font-mono); font-size: 7.5px;
-  color: rgba(203, 218, 245, .58);
+.app-deliverable {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 13px;
+  border-radius: 12px;
+  border: .5px solid hsla(0, 0%, 100%, .12);
+  background: #181a1f;
 }
-.lg-composer {
-  margin: auto 9px 10px; padding: 6px 7px 6px 10px;
-  border-radius: 999px; display: flex; align-items: center; gap: 6px;
-  border: 1px solid rgba(255, 255, 255, .24);
-  background: linear-gradient(180deg, rgba(255, 255, 255, .17), rgba(255, 255, 255, .06));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .36), 0 8px 20px rgba(0, 0, 0, .34);
+.app-deliv-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: rgba(103, 153, 254, .14);
+  border: .5px solid rgba(103, 153, 254, .28);
+  color: #88aff2;
+  display: grid;
+  place-items: center;
+  flex: none;
 }
-.lg-composer-ph {
-  flex: 1; min-width: 0; font-size: 9px; color: rgba(232, 241, 255, .6);
+.app-deliv-icon svg { width: 17px; height: 17px; }
+.app-deliv-meta { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.app-deliv-meta strong {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #eef2fa;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-deliv-meta span { font-size: 11px; color: hsla(0, 0%, 100%, .48); }
+.app-deliv-tag {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: .5px solid rgba(89, 202, 132, .32);
+  background: rgba(89, 202, 132, .12);
+  color: #79e0a2;
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.app-input {
+  margin: 0 88px 16px 22px;
+  padding: 11px 14px;
+  border-radius: 14px;
+  border: .5px solid hsla(0, 0%, 100%, .11);
+  background: #181a1e;
+}
+.app-input-ph { font-size: 12.5px; color: hsla(0, 0%, 100%, .34); }
+.app-input-row { margin-top: 10px; font-size: 11.5px; }
+
+/* Dark native sidebar bridge plugin card */
+.sidebar-plugin.sidebar-plugin-dark {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: auto 10px 10px;
+  padding: 9px 10px;
+  border-radius: 11px;
+  border: .5px solid hsla(0, 0%, 100%, .12);
+  background: hsla(0, 0%, 100%, .045);
+  box-shadow: inset 0 1px 0 hsla(0, 0%, 100%, .06);
+}
+.sidebar-plugin-dark .sp-icon {
+  width: 26px; height: 26px; border-radius: 7px; flex: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .35);
+}
+.sidebar-plugin-dark .sp-meta { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+.sidebar-plugin-dark .sp-meta strong {
+  font-size: 11px; font-weight: 500; color: #f2f4f8;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.lg-composer-send {
-  width: 22px; height: 22px; border-radius: 50%; flex: none;
-  display: grid; place-items: center; font-size: 10px; font-weight: 700;
-  background: linear-gradient(135deg, #4f86ff, #8b5cf6); color: #fff;
-  box-shadow: 0 4px 10px rgba(79, 134, 255, .45);
+.sidebar-plugin-dark .sp-meta span { font-size: 9.5px; color: hsla(0, 0%, 100%, .45); }
+.sidebar-plugin-dark .sp-status {
+  position: absolute;
+  top: -8px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: .5px solid rgba(89, 202, 132, .38);
+  background: #13251c;
+  color: #7ee2a8;
+  font-size: 9.5px;
+  font-weight: 500;
+  white-space: nowrap;
 }
-.lg-homebar {
-  width: 72px; height: 3.5px; border-radius: 999px;
-  background: rgba(255, 255, 255, .35); margin: 0 auto 5px;
+.sidebar-plugin-dark .sp-status i { width: 5px; height: 5px; border-radius: 50%; background: #59ca84; }
+
+/* iPhone 18 Pro Max Titanium Hardware Shell + Real App UI Screen */
+.sync-phone {
+  position: absolute;
+  right: 0;
+  bottom: -20px;
+  width: 280px;
+  margin: 0;
+  z-index: 4;
+}
+.sync-badge {
+  position: absolute;
+  top: -36px;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: .5px solid hsla(0, 0%, 100%, .16);
+  background: rgba(18, 20, 26, .88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  font-size: 11px;
+  color: #e4ecff;
+  white-space: nowrap;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .4);
+}
+.sync-badge i {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: #59ca84; box-shadow: 0 0 8px rgba(89, 202, 132, .85);
+}
+
+.iphone18-shell {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 9 / 19.65;
+  padding: 3.5px;
+  border-radius: 50px;
+  background: linear-gradient(
+    148deg,
+    #777d88 0%,
+    #353942 15%,
+    #1b1d23 42%,
+    #414651 69%,
+    #1e2128 86%,
+    #636874 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .42),
+    inset 0 -1px 0 rgba(255, 255, 255, .14),
+    0 36px 96px rgba(0, 0, 0, .78),
+    0 14px 36px rgba(0, 0, 0, .56),
+    0 0 0 .5px rgba(255, 255, 255, .12);
+}
+.iphone18-btn {
+  position: absolute;
+  width: 3px;
+  background: linear-gradient(180deg, #6b707a 0%, #32363f 48%, #575c66 100%);
+  pointer-events: none;
+}
+.iphone18-action { left: -3px; top: 15.5%; height: 22px; border-radius: 2px 0 0 2px; }
+.iphone18-vol-up { left: -3px; top: 22.2%; height: 42px; border-radius: 2px 0 0 2px; }
+.iphone18-vol-dn { left: -3px; top: 31%; height: 42px; border-radius: 2px 0 0 2px; }
+.iphone18-power  { right: -3px; top: 24.5%; height: 64px; border-radius: 0 2px 2px 0; }
+.iphone18-cam-ctrl {
+  right: -2.5px; top: 64.5%; height: 34px; width: 2.5px;
+  border-radius: 0 2px 2px 0;
+  background: linear-gradient(180deg, #4b5059 0%, #24272e 50%, #4b5059 100%);
+  box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .2);
+}
+.iphone18-ant {
+  position: absolute;
+  width: 3.5px;
+  height: 2px;
+  background: rgba(255, 255, 255, .16);
+  pointer-events: none;
+}
+.iphone18-ant.ant-tl { left: 0; top: 56px; }
+.iphone18-ant.ant-tr { right: 0; top: 56px; }
+.iphone18-ant.ant-bl { left: 0; bottom: 56px; }
+.iphone18-ant.ant-br { right: 0; bottom: 56px; }
+
+.iphone18-bezel {
+  width: 100%;
+  height: 100%;
+  padding: 5.5px;
+  border-radius: 47px;
+  background: #030406;
+  box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .1);
+}
+.iphone18-screen {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 41.5px;
+  overflow: hidden;
+  background: #060912;
+}
+.iphone18-screen-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  display: block;
+}
+/* Compact iPhone 18 Pro Max Dynamic Island */
+.iphone18-island {
+  position: absolute;
+  top: 7px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 64px;
+  height: 18px;
+  border-radius: 999px;
+  background: #020305;
+  box-shadow:
+    0 0 0 .5px rgba(255, 255, 255, .1),
+    inset 0 1px 2px rgba(0, 0, 0, .95);
+  z-index: 3;
+  pointer-events: none;
+}
+.iphone18-lens {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 34%, #4f7cff 0%, #14224a 45%, #04070f 78%);
+  box-shadow: 0 0 0 1px #0b0e15, inset 0 0 2px rgba(152, 198, 255, .75);
+}
+.iphone18-glare {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    126deg,
+    rgba(255, 255, 255, .07) 0%,
+    rgba(255, 255, 255, .018) 24%,
+    transparent 44%
+  );
+  box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .13);
+  pointer-events: none;
+  z-index: 4;
+}
+
+@media (max-width: 1200px) {
+  .sync-desktop { width: calc(100% - 178px); height: 590px; }
+  .sync-phone { width: 250px; bottom: -16px; }
+  .app-chat-head { padding-right: 84px; }
+  .app-chat-body.native-chat { padding-right: 84px; }
+  .app-chat-body.native-chat::after { right: 84px; }
+  .app-input { margin-right: 84px; }
+}
+@media (max-width: 1024px) {
+  .sync-desktop { width: calc(100% - 150px); height: 560px; }
+  .app-sidebar { width: 200px; }
+  .sync-phone { width: 224px; bottom: -14px; }
+  .iphone18-shell { border-radius: 42px; }
+  .iphone18-bezel { border-radius: 39px; padding: 5px; }
+  .iphone18-screen { border-radius: 34px; }
+  .iphone18-island { width: 54px; height: 15px; top: 6px; }
+  .app-chat-head { padding-right: 82px; }
+  .app-chat-body.native-chat { padding-right: 82px; }
+  .app-chat-body.native-chat::after { right: 82px; }
+  .app-input { margin-right: 82px; }
+}
+@media (max-width: 767px) {
+  .sync-desktop { width: 100%; height: auto; min-height: 0; }
+  .app-chat-head { padding: 0 14px; }
+  .app-chat-body.native-chat { padding: 16px 14px; }
+  .app-chat-body.native-chat::after { display: none; }
+  .app-input { margin: 0 14px 14px; }
+  .sync-phone {
+    position: relative;
+    right: auto;
+    bottom: auto;
+    width: 248px;
+    margin: 52px auto 0;
+  }
+  .sync-badge { top: -34px; }
+  .iphone18-shell { border-radius: 46px; }
+  .iphone18-bezel { border-radius: 43px; padding: 5px; }
+  .iphone18-screen { border-radius: 38px; }
+  .iphone18-island { width: 58px; height: 16px; top: 6px; }
 }
 
 

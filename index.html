@@ -20,7 +20,7 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:image" content="https://dsharnessgo.top/assets/og-cover.jpg">
   <link rel="icon" href="assets/app-icon-tile.png" type="image/png">
-  <link rel="stylesheet" href="styles.css?v=1.2.4">
+  <link rel="stylesheet" href="styles.css?v=1.2.5">
   <script>document.documentElement.classList.add('js')</script>
   <script type="application/ld+json">
   {
@@ -152,46 +152,43 @@
                 <div class="app-ws"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.5h5.8v6.5h-11z"/></svg></span> 生成 Q3 数据汇总 PPT</div>
                 <div class="app-ws"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.5h5.8v6.5h-11z"/></svg></span> 准备明天评审会的议题清单</div>
                 <div class="app-ws"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.5h5.8v6.5h-11z"/></svg></span> 给销售报表补上同比/环比列</div>
-                <div class="app-ws"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.5h5.8v6.5h-11z"/></svg></span> 数据分析项目</div>
                 <div class="app-ws"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.5h5.8v6.5h-11z"/></svg></span> DSH 插件开发</div>
-                <div class="sidebar-plugin">
-                  <img src="assets/plugin-dsh-go.png" alt="DSHarness Go 互联插件" width="188" height="44">
-                  <span class="plugin-installed"><i></i>已安装</span>
+                <div class="sidebar-plugin sidebar-plugin-dark">
+                  <img class="sp-icon" src="assets/app-icon-tile.png" alt="" width="28" height="28">
+                  <div class="sp-meta">
+                    <strong>DSHarness Go 互联插件</strong>
+                    <span>局域网 · 实时同步</span>
+                  </div>
+                  <span class="sp-status"><i></i>已安装</span>
                 </div>
                 <div class="app-user"><span class="app-avatar"></span> DeepSeek</div>
               </aside>
               <div class="app-chat">
                 <div class="app-chat-head">
-                  <span>在吗你能帮我做什么?</span>
+                  <span class="app-chat-title">地球的大小 <i class="app-live-dot" aria-hidden="true"></i></span>
                   <span class="app-chat-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="9" rx="1.5"/><path d="M10 3.5v9"/></svg></span>
                 </div>
                 <div class="app-chat-body native-chat">
-                  <div class="app-msg-user">在吗你能帮我做什么?</div>
-                  <div class="app-thinking">已思考 ›</div>
+                  <div class="app-msg-user">制作一个自转的 SVG 地球动效网页，带星空背景和实时尺寸数据卡片</div>
+                  <div class="app-thinking"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.7 8.1l1.6 1.6 3.1-3.3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg> 已完成，用时 3分28秒 · 深度思考 ⌄</div>
                   <div class="app-bot">
-                    <p>在的，我说一下我能帮你做什么 👋</p>
-                    <p class="app-sec">写代码 / 做页面</p>
+                    <p>这是为您制作的一个 SVG 地球动效网页，包含自转地球、星空背景，以及实时更新的尺寸数据卡片。</p>
+                    <p class="app-sec">视觉亮点：让数据像行星一样呼吸</p>
+                    <p>深空色调与光效采用深蓝到黑色的渐变底加上随机分布的星点，地球用多层渐变叠出海洋与陆地的体积感，边缘光晕将球体从背景托出。</p>
+                    <p class="app-sec">节奏与互动</p>
                     <ul>
-                      <li>写前端页面、HTML/CSS/JS 小组件，默认按手机屏幕尺寸来做</li>
-                      <li>写脚本、改 bug、解释代码、做小工具</li>
-                      <li>可以直接把文件写入工作区，方便你查看或拿去用</li>
+                      <li>地球转一圈 26 秒，对应 40075 公里赤道周长，下方「赤道已转过」计数器同步递增</li>
+                      <li>支持随时暂停自转动画，并排对比地球、火星和月球的半径与质量</li>
+                      <li>调整自转速度可修改 SVG 动画的 <code>dur="26s"</code> 与脚本 <code>PERIOD = 26000</code></li>
                     </ul>
-                    <p class="app-sec">做 DSH Go 手机插件</p>
-                    <ul>
-                      <li>生成插件 JSON 包（主题配色、液态玻璃预设、桌面宠物、自定义指令）</li>
-                      <li>你会拿到一个 &lt;id&gt;.dshgo.json，自己在 App 的「插件 → 创建/安装」里预览并安装</li>
-                      <li>说明一下：我只能生成文件，<strong>不会自动装上、也不会上架</strong></li>
-                    </ul>
-                    <p class="app-sec">查资料 / 处理文字</p>
-                    <ul>
-                      <li>读取你给的文本文件、抓取网页内容做整理总结</li>
-                      <li>翻译、润色、写文案、列大纲、做计划</li>
-                    </ul>
-                    <p class="app-sec">画图与交付预览</p>
-                    <ul>
-                      <li>用本机或兼容图像接口生成插画，交付文件可在 App 内直接预览</li>
-                    </ul>
-                    <p>想从哪个开始？比如你可以直接说「帮我做一个番茄钟页面」或者「做个猫咪桌宠插件」，我就直接开工 🙂</p>
+                    <div class="app-deliverable">
+                      <span class="app-deliv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path fill="none" stroke="currentColor" stroke-width="1.5" d="M3.8 9h16.4M3.8 15h16.4M12 3.5a12 12 0 0 1 0 17M12 3.5a12 12 0 0 0 0 17"/></svg></span>
+                      <div class="app-deliv-meta">
+                        <strong>page-ed360d50-1ac3-4fa1-b1d1-0.html</strong>
+                        <span>HTML 交互网页 · 16.9 KB · 已同步至手机预览</span>
+                      </div>
+                      <span class="app-deliv-tag">已交付</span>
+                    </div>
                   </div>
                 </div>
                 <div class="app-input">
@@ -199,48 +196,32 @@
                   <div class="app-input-row">
                     <span class="app-plus"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg></span>
                     <span class="app-shield"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l4 1.5V8c0 2.5-1.7 4.4-4 5.2C5.7 12.4 4 10.5 4 8V3.5L8 2z"/><path d="M6.3 8l1.3 1.3 2.3-2.4"/></svg> 工作区内修改 <span class="chev-down">⌄</span></span>
-                    <span class="app-model">V4.1 Flash · 高 ⌄</span>
+                    <span class="app-model">V4.1 Flash · 中 ⌄</span>
                     <span class="app-send">↑</span>
                   </div>
                 </div>
               </div>
             </div>
-            <div class="sync-phone" aria-label="手机端液态玻璃实时同步界面预览">
-              <div class="sync-phone-frame">
-                <div class="lg-phone">
-                  <div class="lg-phone-status">
-                    <span>9:41</span>
-                    <span class="lg-island" aria-hidden="true"></span>
-                    <span class="lg-signals">5G 100%</span>
+            <div class="sync-phone" aria-label="iPhone 18 Pro Max 真实 DSHarness Go 客户端同步界面">
+              <div class="sync-badge"><i></i>消息与交付已同步</div>
+              <div class="iphone18-shell">
+                <span class="iphone18-btn iphone18-action" aria-hidden="true"></span>
+                <span class="iphone18-btn iphone18-vol-up" aria-hidden="true"></span>
+                <span class="iphone18-btn iphone18-vol-dn" aria-hidden="true"></span>
+                <span class="iphone18-btn iphone18-power" aria-hidden="true"></span>
+                <span class="iphone18-btn iphone18-cam-ctrl" aria-hidden="true"></span>
+                <span class="iphone18-ant ant-tl" aria-hidden="true"></span>
+                <span class="iphone18-ant ant-tr" aria-hidden="true"></span>
+                <span class="iphone18-ant ant-bl" aria-hidden="true"></span>
+                <span class="iphone18-ant ant-br" aria-hidden="true"></span>
+                <div class="iphone18-bezel">
+                  <div class="iphone18-screen">
+                    <img class="iphone18-screen-img" src="assets/screenshots/chat-hero.jpg" alt="DSHarness Go 真实液态玻璃暗色对话界面：地球的大小会话与已交付 HTML 交互网页卡片" width="540" height="1200">
+                    <div class="iphone18-island" aria-hidden="true"><span class="iphone18-lens"></span></div>
+                    <div class="iphone18-glare" aria-hidden="true"></div>
                   </div>
-                  <div class="lg-nav">
-                    <span class="lg-circle-btn" aria-hidden="true">≡</span>
-                    <span class="lg-model-pill"><i class="lg-model-dot"></i>V4.1 Flash · 高 ⌄</span>
-                    <span class="lg-circle-btn" aria-hidden="true">⚙</span>
-                  </div>
-                  <div class="lg-chat">
-                    <div class="lg-bubble-user">在吗你能帮我做什么?</div>
-                    <div class="lg-think-pill">✦ 已思考 · 星光推理</div>
-                    <div class="lg-bubble-bot">
-                      <p>在的，手机与电脑同一会话已同步 👋</p>
-                      <div class="lg-bot-list">
-                        <div class="lg-bot-row"><i></i><span>写代码与交互式单页</span></div>
-                        <div class="lg-bot-row"><i></i><span>生成 .dshgo.json 主题插件</span></div>
-                        <div class="lg-bot-row"><i></i><span>网页抓取、翻译与总结</span></div>
-                        <div class="lg-bot-row"><i></i><span>App 内直接预览交付文件</span></div>
-                      </div>
-                      <p>想从哪个任务开始？</p>
-                      <div class="lg-bot-meta"><span>默认工作区</span><span>Liquid Glass</span></div>
-                    </div>
-                  </div>
-                  <div class="lg-composer">
-                    <span class="lg-composer-ph">提问或长按说话…</span>
-                    <span class="lg-composer-send" aria-hidden="true">↑</span>
-                  </div>
-                  <div class="lg-homebar" aria-hidden="true"></div>
                 </div>
               </div>
-              <div class="sync-badge"><i></i>消息已同步</div>
             </div>
           </div>
         </div>
