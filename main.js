@@ -94,7 +94,7 @@
   // Gentle entrance for key blocks.
   if ('IntersectionObserver' in window) {
     const targets = document.querySelectorAll(
-      '.hero-head, .hero-preview, .section-heading, .cap-card:not(.cap-card-motion), .mode-card, .showcase-card, .os-card, .matrix-wrap, .join-inner',
+      '.hero-head, .hero-preview, .section-heading, .mode-card, .showcase-card, .os-card, .matrix-wrap, .join-inner',
     );
     targets.forEach((el) => el.classList.add('reveal'));
     const io = new IntersectionObserver(
@@ -339,39 +339,229 @@
     syncJoin();
   }
 
-  // Animated capability cards: reveal on scroll, pause offscreen/hidden, reduced-motion fallback.
-  const motionCards = Array.from(document.querySelectorAll('[data-motion-card]'));
-  if (motionCards.length) {
+  // Bento capability cards: scroll entrance, play/pause via data-running,
+  // rotating desktop-relay scenarios, and interactive Starlight state loop.
+  const bentoCards = Array.from(document.querySelectorAll('[data-bento-card]'));
+  if (bentoCards.length) {
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    motionCards.forEach((card) => {
-      const toggle = card.querySelector('[data-motion-toggle]');
+    const pauseLabel = isEnglish ? 'Pause demo' : '暂停演示';
+    const playLabel = isEnglish ? 'Resume demo' : '继续演示';
+
+    const workflowScenarios = isEnglish
+      ? [
+          {
+            prompt: "Turn last week's commits into a weekly report and sync to phone.",
+            stepTitle: 'Desktop asks to confirm',
+            stepSub: '· Write report & sync to phone',
+            json: '{\n  <span class="k">"workspace"</span>: <span class="s">"Default workspace"</span>,\n  <span class="k">"action"</span>: <span class="v">"confirm_write"</span>,\n  <span class="k">"target"</span>: <span class="s">"weekly-report.md"</span>,\n  <span class="k">"relay"</span>: <span class="s">"LAN / Account Relay"</span>\n}',
+            r1: 'LAN direct · 12ms',
+            r2: 'iPhone · DSHarness Go',
+            r3: 'Approved · Live sync',
+            doneCopy: 'Confirmed on phone. Desktop is generating the report with live sync.',
+            cardTitle: 'weekly-report.md',
+            cardSub: 'Default workspace · 3/3 synced',
+            cardBtn: 'Open',
+          },
+          {
+            prompt: 'Package the new Liquid Glass theme plugin and push it to my phone.',
+            stepTitle: 'Desktop asks to confirm',
+            stepSub: '· Export declarative plugin bundle',
+            json: '{\n  <span class="k">"workspace"</span>: <span class="s">"DSH Plugins"</span>,\n  <span class="k">"action"</span>: <span class="v">"export_plugin"</span>,\n  <span class="k">"file"</span>: <span class="s">"ocean-glass.dshgo.json"</span>,\n  <span class="k">"relay"</span>: <span class="s">"Account Relay"</span>\n}',
+            r1: 'Encrypted account relay',
+            r2: 'Android · DSHarness Go',
+            r3: 'Approved · Delivered',
+            doneCopy: 'Bundle synced via the bridge plugin — ready to preview inside Plugins.',
+            cardTitle: 'ocean-glass.dshgo.json',
+            cardSub: 'DSH Plugins · Delivered to phone',
+            cardBtn: 'Preview',
+          },
+        ]
+      : [
+          {
+            prompt: '把上周项目提交记录整理成周报，同步到手机查看。',
+            stepTitle: '桌面端请求确认',
+            stepSub: '· 写入周报并同步到手机',
+            json: '{\n  <span class="k">"workspace"</span>: <span class="s">"默认工作区"</span>,\n  <span class="k">"action"</span>: <span class="v">"confirm_write"</span>,\n  <span class="k">"target"</span>: <span class="s">"上周项目周报.md"</span>,\n  <span class="k">"relay"</span>: <span class="s">"LAN / 同账号中继"</span>\n}',
+            r1: '局域网直连 · 12ms',
+            r2: 'iPhone · DSHarness Go',
+            r3: '已确认 · 实时同步中',
+            doneCopy: '手机已确认，桌面端继续生成周报并实时同步任务进度。',
+            cardTitle: '上周项目周报.md',
+            cardSub: '默认工作区 · 3/3 已同步',
+            cardBtn: '查看',
+          },
+          {
+            prompt: '把刚写的液态玻璃主题打包成插件，发到手机预览。',
+            stepTitle: '桌面端请求确认',
+            stepSub: '· 导出声明式插件 JSON',
+            json: '{\n  <span class="k">"workspace"</span>: <span class="s">"DSH 插件开发"</span>,\n  <span class="k">"action"</span>: <span class="v">"export_plugin"</span>,\n  <span class="k">"file"</span>: <span class="s">"ocean-glass.dshgo.json"</span>,\n  <span class="k">"relay"</span>: <span class="s">"同账号加密中继"</span>\n}',
+            r1: '同账号加密中继',
+            r2: 'Android · DSHarness Go',
+            r3: '已确认 · 已送达手机',
+            doneCopy: '已通过互联插件同步至手机，可直接在插件页安全预览并安装。',
+            cardTitle: 'ocean-glass.dshgo.json',
+            cardSub: 'DSH 插件开发 · 已送达',
+            cardBtn: '打开',
+          },
+        ];
+
+    const starlightTiers = isEnglish
+      ? [
+          { label: 'Starlight · Off', telemetry: 'Instant reply · 0 reasoning tokens' },
+          { label: 'Starlight · Low', telemetry: 'Thinking budget 2k · Fast turnaround' },
+          { label: 'Starlight · Medium', telemetry: 'Thinking budget 8k · Balanced' },
+          { label: 'Starlight · High', telemetry: 'Thinking budget 24k · Deep engineering' },
+          { label: 'Starlight · Ultra', telemetry: 'Thinking budget 64k · Turbo Starlight' },
+        ]
+      : [
+          { label: '星光推理 · 关闭', telemetry: '极速直出 · 0 思考消耗' },
+          { label: '星光推理 · 低', telemetry: '思考预算 2k · 轻快响应' },
+          { label: '星光推理 · 中', telemetry: '思考预算 8k · 日常均衡' },
+          { label: '星光推理 · 高', telemetry: '思考预算 24k · 深度工程' },
+          { label: '星光推理 · Ultra', telemetry: '思考预算 64k · 星光全开' },
+        ];
+    const starlightProviders = [
+      { model: 'deepseek-v4.1' },
+      { model: 'gpt-5.2' },
+      { model: 'claude-sonnet-4' },
+      { model: 'custom-relay/v1' },
+    ];
+
+    bentoCards.forEach((card) => {
+      const toggle = card.querySelector('[data-bento-toggle]');
+      const stage = card.querySelector('[data-bento-stage]');
       let visible = false;
       let revealed = false;
       let userPaused = false;
+      let starlightTimer = 0;
+      let starlightHovered = false;
+
+      const isStarlight = card.hasAttribute('data-starlight-card');
+      const starlightSeq = [
+        { tier: 1, prov: 0 },
+        { tier: 2, prov: 1 },
+        { tier: 3, prov: 2 },
+        { tier: 4, prov: 0 },
+      ];
+      let starlightIdx = 3;
+      let currentTier = 4;
+      let currentProv = 0;
+
+      const applyStarlight = (tier, prov) => {
+        if (!stage) return;
+        currentTier = tier;
+        currentProv = prov;
+        stage.setAttribute('data-tier', String(tier));
+        const tierLabel = stage.querySelector('[data-bs="tierLabel"]');
+        const modelId = stage.querySelector('[data-bs="modelId"]');
+        const telemetry = stage.querySelector('[data-bs="telemetry"]');
+        if (tierLabel) tierLabel.textContent = starlightTiers[tier].label;
+        if (telemetry) telemetry.textContent = starlightTiers[tier].telemetry;
+        if (modelId) modelId.textContent = starlightProviders[prov].model;
+        stage.querySelectorAll('[data-bs-tier]').forEach((btn) => {
+          btn.classList.toggle('is-active', Number(btn.getAttribute('data-bs-tier')) === tier);
+        });
+        stage.querySelectorAll('[data-bs-prov]').forEach((btn) => {
+          btn.classList.toggle('is-on', Number(btn.getAttribute('data-bs-prov')) === prov);
+        });
+      };
+
+      const stopStarlightTimer = () => {
+        if (starlightTimer) {
+          clearInterval(starlightTimer);
+          starlightTimer = 0;
+        }
+      };
+
+      const syncStarlightTimer = (running) => {
+        if (!isStarlight) return;
+        if (running && !starlightHovered) {
+          if (!starlightTimer) {
+            starlightTimer = window.setInterval(() => {
+              starlightIdx = (starlightIdx + 1) % starlightSeq.length;
+              const next = starlightSeq[starlightIdx];
+              applyStarlight(next.tier, next.prov);
+            }, 2800);
+          }
+        } else {
+          stopStarlightTimer();
+        }
+      };
+
+      if (isStarlight && stage) {
+        applyStarlight(currentTier, currentProv);
+        stage.addEventListener('pointerenter', () => {
+          starlightHovered = true;
+          stopStarlightTimer();
+        });
+        stage.addEventListener('pointerleave', () => {
+          starlightHovered = false;
+          sync();
+        });
+        stage.querySelectorAll('[data-bs-tier]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            applyStarlight(Number(btn.getAttribute('data-bs-tier')), currentProv);
+          });
+        });
+        stage.querySelectorAll('[data-bs-prov]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            applyStarlight(currentTier, Number(btn.getAttribute('data-bs-prov')));
+          });
+        });
+      }
+
+      if (card.hasAttribute('data-workflow-card') && stage) {
+        let scenarioIdx = 0;
+        const promptEl = stage.querySelector('.bw-prompt');
+        const applyScenario = (s) => {
+          const setText = (key, val) => {
+            const el = stage.querySelector(`[data-bw="${key}"]`);
+            if (el) el.textContent = val;
+          };
+          setText('prompt', s.prompt);
+          setText('stepTitle', s.stepTitle);
+          setText('stepSub', s.stepSub);
+          setText('r1', s.r1);
+          setText('r2', s.r2);
+          setText('r3', s.r3);
+          setText('doneCopy', s.doneCopy);
+          setText('cardTitle', s.cardTitle);
+          setText('cardSub', s.cardSub);
+          setText('cardBtn', s.cardBtn);
+          const jsonEl = stage.querySelector('[data-bw="json"]');
+          if (jsonEl) jsonEl.innerHTML = s.json;
+        };
+        promptEl?.addEventListener('animationiteration', () => {
+          scenarioIdx = (scenarioIdx + 1) % workflowScenarios.length;
+          applyScenario(workflowScenarios[scenarioIdx]);
+        });
+      }
 
       const sync = () => {
         if (visible || reduceMotion.matches) revealed = true;
         card.classList.toggle('is-inview', revealed);
         const running = visible && !userPaused && !reduceMotion.matches && !document.hidden;
-        card.classList.toggle('is-running', running);
+        if (stage) stage.setAttribute('data-running', String(running));
         card.classList.toggle('is-paused', userPaused || reduceMotion.matches);
         if (toggle) {
-          toggle.setAttribute(
-            'aria-label',
-            userPaused ? (isEnglish ? 'Play motion' : '播放动效') : isEnglish ? 'Pause motion' : '暂停动效',
-          );
+          toggle.setAttribute('aria-label', userPaused ? playLabel : pauseLabel);
           toggle.setAttribute('aria-pressed', String(userPaused));
         }
+        syncStarlightTimer(running);
       };
 
-      const observer = new IntersectionObserver(
-        (entries) => {
-          for (const entry of entries) visible = entry.isIntersecting;
-          sync();
-        },
-        { threshold: 0.08 },
-      );
-      observer.observe(card);
+      if ('IntersectionObserver' in window) {
+        const observer = new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) visible = entry.isIntersecting;
+            sync();
+          },
+          { threshold: 0.08 },
+        );
+        observer.observe(card);
+      } else {
+        visible = true;
+      }
 
       toggle?.addEventListener('click', () => {
         userPaused = !userPaused;

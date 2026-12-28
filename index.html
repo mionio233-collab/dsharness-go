@@ -20,7 +20,7 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:image" content="https://dsharnessgo.top/assets/og-cover.jpg">
   <link rel="icon" href="assets/app-icon-tile.png" type="image/png">
-  <link rel="stylesheet" href="styles.css?v=1.2.3">
+  <link rel="stylesheet" href="styles.css?v=1.2.4">
   <script>document.documentElement.classList.add('js')</script>
   <script type="application/ld+json">
   {
@@ -56,7 +56,6 @@
           <span class="brand-name">DSHarness</span>
           <span class="brand-chip">GO</span>
         </a>
-        <span class="version-pill scrolled-only">v1.2.0</span>
       </div>
       <div class="header-actions">
         <a class="btn btn-secondary btn-github scrolled-only" href="https://github.com/mionio233-collab/dsharness-go" target="_blank" rel="noopener">
@@ -253,259 +252,372 @@
       <div class="ds-container">
         <div class="section-heading center">
           <h2 class="heading1">能力不断拓展，工作由你掌握</h2>
-          <p class="body-desc">桌面互联、星光推理、端侧模型、本机生图、全能交付查看器与手机自动化，一个 App 全部装下。</p>
+          <p class="body-desc">桌面互联、端侧推理、本机生图、手机 Agent、星光推理与全能交付查看器，一个 App 全部装下。</p>
         </div>
 
-        <div class="cap-grid cap-grid-motion">
-          <article class="cap-card cap-card-motion" data-motion-card>
-            <div class="cap-copy">
-              <p class="cap-kicker">01 / 连接</p>
-              <h3 class="subtitle">继续电脑上的工作</h3>
-              <p class="body-desc">局域网扫码或同账号中继连接电脑端 Harness。模型提问可在手机确认，任务继续执行，任务列表实时同步，模型与项目上下文保持一致。</p>
+        <div class="cap-grid-bento">
+          <!-- Card 01: Continue desktop work (Official Workflow Crossfade Pattern) -->
+          <article class="bento-card" data-bento-card data-workflow-card>
+            <div class="bento-copy">
+              <h3 class="bento-title">继续电脑上的工作</h3>
+              <p class="bento-desc">局域网扫码或同账号中继配对桌面端。手机端随时确认模型提问，任务列表与上下文实时同步。</p>
             </div>
-            <div class="motion-stage">
-              <div class="scene scene-remote" aria-hidden="true">
-                <div class="sr-glow"></div>
-                <div class="sr-desk">
-                  <div class="sr-bar">
-                    <span class="sr-dots"><i></i><i></i><i></i></span>
-                    <span class="sr-title">DeepSeek Harness</span>
-                    <span class="sr-tag">桌面端</span>
-                  </div>
-                  <div class="sr-desk-body">
-                    <div class="sr-side">
-                      <span class="sr-line w70"></span>
-                      <span class="sr-line w50"></span>
-                      <span class="sr-ws">默认工作区</span>
-                      <span class="sr-line w80"></span>
-                      <span class="sr-line w65"></span>
-                      <span class="sr-line w75"></span>
+            <div class="bento-media">
+              <button class="bento-pause" type="button" data-bento-toggle aria-label="暂停演示" aria-pressed="false">
+                <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M4.5 3h2.2v10H4.5zM9.3 3h2.2v10H9.3z"/></svg>
+                <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M5 3L12 8L5 13Z"/></svg>
+              </button>
+              <figure class="bento-stage bento-workflow" data-bento-stage data-running="true" aria-hidden="true">
+                <div class="bw-prompt" data-bw="prompt">把上周项目提交记录整理成周报，同步到手机查看。</div>
+                <div class="bw-heading">
+                  <span class="bw-heading-labels">
+                    <span class="bw-working">深度求索中</span>
+                    <span class="bw-finished">已完成同步</span>
+                  </span>
+                  <svg class="bw-chevron" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M4 6l4 4 4-4"/></svg>
+                </div>
+                <div class="bw-disclosure">
+                  <div class="bw-disclosure-inner">
+                    <div class="bw-step-head">
+                      <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M4 10l4-4 4 4"/></svg>
+                      <span data-bw="stepTitle">桌面端请求确认</span>
+                      <span class="bw-step-sub" data-bw="stepSub">· 写入周报并同步到手机</span>
                     </div>
-                    <div class="sr-chat">
-                      <div class="sr-bubble sr-user">帮我把上周的项目记录整理成周报</div>
-                      <div class="sr-bubble sr-bot"><span class="sr-lines"><i></i><i></i><i></i></span></div>
-                      <div class="sr-question">
-                        <div class="sr-qhead"><i></i>需要你确认</div>
-                        <p>继续生成周报并同步到手机？</p>
-                        <div class="sr-qbtns"><span class="sr-yes">继续</span><span>稍后</span></div>
-                        <b class="sr-answered">已确认</b>
+                    <div class="bw-tool-body">
+                      <div class="bw-layer bw-input">
+                        <div class="bw-tool-top"><span>输入</span><span class="bw-tool-name">desktop_relay</span></div>
+                        <pre class="bw-json" data-bw="json">{
+  <span class="k">"workspace"</span>: <span class="s">"默认工作区"</span>,
+  <span class="k">"action"</span>: <span class="v">"confirm_write"</span>,
+  <span class="k">"target"</span>: <span class="s">"上周项目周报.md"</span>,
+  <span class="k">"relay"</span>: <span class="s">"LAN / 同账号中继"</span>
+}</pre>
                       </div>
-                      <div class="sr-tasks">
-                        <div class="sr-trow is-done"><i></i><span>整理项目记录</span><em>完成</em></div>
-                        <div class="sr-trow is-active"><i></i><span>生成周报</span><em>进行中</em></div>
-                        <div class="sr-trow is-sync"><i></i><span>同步到手机</span><em>实时</em></div>
+                      <div class="bw-layer bw-result">
+                        <div class="bw-tool-top"><span>输出</span><span class="bw-tool-name">desktop_relay</span></div>
+                        <dl class="bw-dl">
+                          <dt>配对通道</dt><dd data-bw="r1">局域网直连 · 12ms</dd>
+                          <dt>确认来源</dt><dd data-bw="r2">iPhone · DSHarness Go</dd>
+                          <dt>任务状态</dt><dd><span class="bw-status-ok"><i></i><span data-bw="r3">已确认 · 实时同步中</span></span></dd>
+                        </dl>
                       </div>
                     </div>
                   </div>
                 </div>
-                <div class="sr-beam"><i></i></div>
-                <div class="sr-phone">
-                  <div class="sr-notch"></div>
-                  <div class="sr-pscreen">
-                    <div class="sr-phead">DSHarness Go <span class="sr-conn">已连接</span></div>
-                    <div class="sr-notify">
-                      <div class="sr-nhead">电脑端请求继续任务</div>
-                      <p>继续生成并同步周报？</p>
-                      <span class="sr-pconfirm">确认继续</span>
-                      <span class="sr-pdone">已确认</span>
+                <div class="bw-completion">
+                  <div class="bw-completion-copy" data-bw="doneCopy">手机已确认，桌面端继续生成周报并实时同步任务进度。</div>
+                  <div class="bw-task-card">
+                    <span class="bw-task-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6zm5 14h6m-3-4v4"/></svg></span>
+                    <div class="bw-task-meta">
+                      <strong data-bw="cardTitle">上周项目周报.md</strong>
+                      <span data-bw="cardSub">默认工作区 · 3/3 已同步</span>
                     </div>
-                    <div class="sr-ptasks">
-                      <div class="sr-ptrow"><i></i><span>整理记录</span><em>完成</em></div>
-                      <div class="sr-ptrow"><i></i><span>生成周报</span><em>进行中</em></div>
-                      <div class="sr-ptrow"><i></i><span>同步任务列表</span><em>实时</em></div>
-                    </div>
-                    <div class="sr-pinput">输入消息…</div>
-                    <div class="sr-syncbadge">任务实时同步</div>
+                    <span class="bw-task-open" data-bw="cardBtn">查看</span>
                   </div>
-                  <span class="sr-tap"></span>
                 </div>
-                <span class="sr-float sr-float-a">同一工作区</span>
-                <span class="sr-float sr-float-b">任务实时同步</span>
-              </div>
-              <button class="motion-pause" type="button" data-motion-toggle aria-label="暂停动效">
-                <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.5v9M10.5 3.5v9"/></svg>
-                <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5l7 4.5-7 4.5z" fill="currentColor" stroke="none"/></svg>
-              </button>
-              <span class="motion-label">示意动效</span>
+              </figure>
             </div>
           </article>
 
-          <article class="cap-card cap-card-motion" data-motion-card>
-            <div class="cap-copy">
-              <p class="cap-kicker">02 / 本地 · Android</p>
-              <h3 class="subtitle">离线 GGUF 大模型</h3>
-              <p class="body-desc">Android 端内置 llama.cpp 端侧推理，下载或导入 GGUF 模型，断网也能对话；支持视觉模型与多模态输入。</p>
+          <!-- Card 02: Offline GGUF Models (Official 22s 4-Act Morph Pattern) -->
+          <article class="bento-card" data-bento-card>
+            <div class="bento-copy">
+              <h3 class="bento-title">离线 GGUF 大模型</h3>
+              <p class="bento-desc">Android 内置 llama.cpp 端侧推理，导入 GGUF 权重即可断网对话，同时支持视觉与多模态输入。</p>
             </div>
-            <div class="motion-stage">
-              <div class="scene scene-local" aria-hidden="true">
-                <div class="sl-glow"></div>
-                <div class="sl-phone">
-                  <div class="sl-head"><span>本地模型</span><span class="sl-offline">飞行模式</span></div>
-                  <div class="sl-model">
-                    <div class="sl-model-top"><b>Llama 3.2 3B</b><span>GGUF</span></div>
-                    <div class="sl-bar"><i></i></div>
-                    <div class="sl-meta"><span>端侧推理 · 已就绪</span><b>100%</b></div>
-                  </div>
-                  <div class="sl-chat">
-                    <div class="sl-msg sl-msg-user">帮我总结这份会议记录</div>
-                    <div class="sl-msg sl-msg-bot"><i></i><i></i><i></i><i></i></div>
-                  </div>
-                  <div class="sl-foot"><span class="sl-local-badge">本地运行</span><span class="sl-speed">18 tok/s</span></div>
-                </div>
-                <div class="sl-pill">断网也能用</div>
-                <div class="sl-chip sl-chip-a">GGUF 已导入</div>
-                <div class="sl-chip sl-chip-b">无需网络</div>
-              </div>
-              <button class="motion-pause" type="button" data-motion-toggle aria-label="暂停动效">
-                <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.5v9M10.5 3.5v9"/></svg>
-                <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5l7 4.5-7 4.5z" fill="currentColor" stroke="none"/></svg>
+            <div class="bento-media">
+              <button class="bento-pause" type="button" data-bento-toggle aria-label="暂停演示" aria-pressed="false">
+                <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M4.5 3h2.2v10H4.5zM9.3 3h2.2v10H9.3z"/></svg>
+                <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M5 3L12 8L5 13Z"/></svg>
               </button>
-              <span class="motion-label">示意动效</span>
-            </div>
-          </article>
-
-          <article class="cap-card cap-card-motion" data-motion-card>
-            <div class="cap-copy">
-              <p class="cap-kicker">03 / 创作</p>
-              <h3 class="subtitle">本机与兼容生图</h3>
-              <p class="body-desc">Android 端内置 stable-diffusion.cpp 本地出图；双端均支持 OpenAI Images 兼容接口，生成结果直接写入工作区查看。</p>
-            </div>
-            <div class="motion-stage">
-              <div class="scene scene-image" aria-hidden="true">
-                <div class="si-glow"></div>
-                <div class="si-top">
-                  <span class="si-prompt"><span class="si-typing">一只宇航员猫，电影感</span><i class="si-caret"></i></span>
-                  <span class="si-btn">生成</span>
+              <figure class="bento-stage bento-local" data-bento-stage data-running="true" aria-hidden="true">
+                <div class="bl-composer-view">
+                  <div class="bl-mode"><i></i><span>飞行模式 · llama.cpp ⌄</span></div>
+                  <div class="bl-composer">
+                    <span class="bl-prompt-clip">帮我总结这份会议纪要，列出 3 条待办</span>
+                    <span class="bl-send"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M8 12.5V3.5M4 7.5l4-4 4 4"/></svg></span>
+                  </div>
                 </div>
-                <div class="si-grid">
-                  <i class="si-tile t1"></i><i class="si-tile t2"></i><i class="si-tile t3"></i><i class="si-tile t4"></i>
-                </div>
-                <div class="si-steps"><i></i><i></i><i></i><i></i></div>
-                <div class="si-badge">本地生成 · 未上传</div>
-              </div>
-              <button class="motion-pause" type="button" data-motion-toggle aria-label="暂停动效">
-                <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.5v9M10.5 3.5v9"/></svg>
-                <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5l7 4.5-7 4.5z" fill="currentColor" stroke="none"/></svg>
-              </button>
-              <span class="motion-label">示意动效</span>
-            </div>
-          </article>
-
-          <article class="cap-card cap-card-motion" data-motion-card>
-            <div class="cap-copy">
-              <p class="cap-kicker">04 / 自动化 · Android</p>
-              <h3 class="subtitle">手机 Agent</h3>
-              <p class="body-desc">Android 端基于无障碍服务接入任意大模型：观察界面、点击、输入、手势与截图，敏感页面自动跳过；iOS 端提供系统日历、提醒事项与快捷指令直达。</p>
-            </div>
-            <div class="motion-stage">
-              <div class="scene scene-agent" aria-hidden="true">
-                <div class="sa-glow"></div>
-                <div class="sa-model"><i></i>接入任意大模型 <span>⌄</span></div>
-                <div class="sa-phone">
-                  <div class="sa-notch"></div>
-                  <div class="sa-screen">
-                    <div class="sa-status"><span>9:41</span><span class="sa-authed">无障碍已授权</span></div>
-                    <div class="sa-appbar">AI 操作手机</div>
-                    <div class="sa-view sa-view-food">
-                      <div class="sa-app-title">外卖</div>
-                      <div class="sa-food-card"><i></i><div><b>牛肉面</b><span>¥28 · 预计 25 分钟</span></div><em>选择</em></div>
-                      <div class="sa-order-btn">提交订单</div>
+                <div class="bl-chat-view">
+                  <div class="bl-user-bubble">帮我总结这份会议纪要，列出 3 条待办</div>
+                  <div class="bl-process-head">
+                    <span class="bl-working-txt">本地推理中 ^</span>
+                    <span class="bl-done-txt">已完成推理 ⌄</span>
+                  </div>
+                  <div class="bl-tool-wrap">
+                    <div class="bl-tool-list">
+                      <div class="bl-tool-row"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" fill="currentColor"/></svg><strong>网络状态</strong><span>飞行模式 · 零云端上传</span></div>
+                      <div class="bl-tool-row"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" fill="currentColor"/></svg><strong>加载权重</strong><span>Llama-3.2-3B-Instruct-Q4_K_M.gguf</span></div>
+                      <div class="bl-tool-row is-accent"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" fill="currentColor"/></svg><strong>读取附件</strong><span>会议纪要.md · 2,480 tokens</span></div>
+                      <div class="bl-tool-row is-accent"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" fill="currentColor"/></svg><strong>端侧加速</strong><span>Vulkan / NNAPI · 4 线程并行</span></div>
+                      <div class="bl-tool-row is-think"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" fill="currentColor"/></svg><strong>思考</strong><span>提取关键阻塞项、责任人与交付节点…</span></div>
+                      <div class="bl-tool-row"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" fill="currentColor"/></svg><strong>输出统计</strong><span><span class="num">18.4 tok/s · 内存 2.1 GB</span></span></div>
                     </div>
-                    <div class="sa-view sa-view-store">
-                      <div class="sa-app-title">应用商店</div>
-                      <div class="sa-dl-card"><i></i><div><b>番茄钟</b><span>下载中</span></div><em>72%</em></div>
-                      <div class="sa-dlbar"><i></i></div>
-                    </div>
-                    <div class="sa-hl sa-hl-1"></div>
-                    <div class="sa-hl sa-hl-2"></div>
-                    <div class="sa-cursor"></div>
-                    <div class="sa-ripple"></div>
+                  </div>
+                  <div class="bl-reply">已提取 3 条高优先待办并写入本地工作区，全程零网络请求。</div>
+                </div>
+                <div class="bl-widget">
+                  <div class="bl-widget-exp">
+                    <div class="bl-w-top"><i></i><span>端侧推理 · GGUF</span></div>
+                    <div class="bl-w-tabs"><span class="is-on">纯离线</span><span>多模态</span></div>
+                    <div class="bl-w-num">18.4<small>tok/s</small></div>
+                    <div class="bl-w-cta">✓ 无需网络</div>
+                  </div>
+                  <div class="bl-widget-cmp">
+                    <strong>18.4</strong>
+                    <span>离线 tok/s</span>
                   </div>
                 </div>
-                <div class="sa-panel">
-                  <div class="sa-panel-head">Agent 正在执行</div>
-                  <div class="sa-step"><b>01</b><span>打开外卖 App</span><i></i></div>
-                  <div class="sa-step"><b>02</b><span>选择餐品并下单</span><i></i></div>
-                  <div class="sa-step"><b>03</b><span>下载指定软件</span><i></i></div>
-                </div>
-                <div class="sa-toast">外卖已下单</div>
-                <div class="sa-shield">敏感页面已跳过</div>
-                <div class="sa-chip sa-chip-a">点外卖</div>
-                <div class="sa-chip sa-chip-b">下载软件</div>
-              </div>
-              <button class="motion-pause" type="button" data-motion-toggle aria-label="暂停动效">
-                <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.5v9M10.5 3.5v9"/></svg>
-                <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5l7 4.5-7 4.5z" fill="currentColor" stroke="none"/></svg>
-              </button>
-              <span class="motion-label">示意动效</span>
-            </div>
-          </article>
-
-          <article class="cap-card cap-card-motion" data-motion-card>
-            <div class="cap-copy">
-              <p class="cap-kicker">05 / 推理与多厂商 · 双端</p>
-              <h3 class="subtitle">5 档星光推理 &amp; 自带密钥 BYOK</h3>
-              <p class="body-desc">滑动切换 关闭 / 低 / 中 / 高 / Ultra 推理档位与闪电加速粒子；支持 DeepSeek、OpenAI、Anthropic 及任意中转站，API Key 仅本机 Keychain 加密保存。</p>
-            </div>
-            <div class="motion-stage">
-              <div class="scene scene-starlight" aria-hidden="true">
-                <div class="ss-glow"></div>
-                <div class="ss-sheet">
-                  <div class="ss-head"><span>选择模型与推理等级</span><span class="ss-ctx">1M 上下文</span></div>
-                  <div class="ss-slider-card">
-                    <div class="ss-slider-top"><span class="ss-bolt">⚡</span><span class="ss-tier">星光推理 · ULTRA</span><span>deepseek-v4.1</span></div>
-                    <div class="ss-track"><div class="ss-fill"><div class="ss-stars"></div><span class="ss-thumb"></span></div></div>
-                    <div class="ss-ticks"><span>关闭</span><span>低</span><span>中</span><span>高</span><span>Ultra</span></div>
-                  </div>
-                  <div class="ss-providers">
-                    <span class="ss-prov is-on">DeepSeek</span>
-                    <span class="ss-prov">OpenAI</span>
-                    <span class="ss-prov">Anthropic</span>
-                    <span class="ss-prov">+ 自定义</span>
-                  </div>
-                </div>
-              </div>
-              <button class="motion-pause" type="button" data-motion-toggle aria-label="暂停动效">
-                <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.5v9M10.5 3.5v9"/></svg>
-                <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5l7 4.5-7 4.5z" fill="currentColor" stroke="none"/></svg>
-              </button>
-              <span class="motion-label">示意动效</span>
-            </div>
-          </article>
-
-          <article class="cap-card cap-card-motion" data-motion-card>
-            <div class="cap-copy">
-              <p class="cap-kicker">06 / 交付 · 双端</p>
-              <h3 class="subtitle">内置全能交付查看器 &amp; 分享卡</h3>
-              <p class="body-desc">模型生成的 HTML 交互页面、代码、Markdown、PDF、图片与音视频无需跳转外部软件，在 App 内即时预览，并支持一键生成精美长图分享卡。</p>
-            </div>
-            <div class="motion-stage">
-              <div class="scene scene-viewer" aria-hidden="true">
-                <div class="sv-glow"></div>
-                <div class="sv-window">
-                  <div class="sv-tabs">
-                    <span class="sv-tab is-active">HTML 预览</span>
-                    <span class="sv-tab">代码</span>
-                    <span class="sv-tab">PDF</span>
-                    <span class="sv-tab">音视频</span>
-                  </div>
-                  <div class="sv-canvas">
-                    <div class="sv-preview">
-                      <div class="sv-preview-bar"><span>earth.html</span><span>LIVE</span></div>
-                      <div class="sv-planet"></div>
-                    </div>
-                    <div class="sv-code">
-                      <span></span><span></span><span></span><span></span><span></span>
-                      <div class="sv-share-pill">↗ 一键生成分享卡</div>
+                <div class="bl-library">
+                  <div class="bl-lib-title">本地模型</div>
+                  <div class="bl-lib-viewport">
+                    <div class="bl-lib-track">
+                    <div class="bl-model-row"><span class="bl-model-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 8h4M8 6v4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></span><div class="bl-model-info"><strong>Qwen2.5-VL-3B.gguf</strong><span>视觉多模态 · 2.4 GB</span></div></div>
+                    <div class="bl-model-row"><span class="bl-model-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 8h4M8 6v4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></span><div class="bl-model-info"><strong>DeepSeek-R1-Distill-7B.gguf</strong><span>Q4_K_M · 推理增强</span></div></div>
+                    <div class="bl-model-row"><span class="bl-model-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 8h4M8 6v4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></span><div class="bl-model-info"><strong>Gemma-3-4B-IT.gguf</strong><span>端侧对话 · 2.6 GB</span></div></div>
+                    <div class="bl-model-row"><span class="bl-model-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 8h4M8 6v4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></span><div class="bl-model-info"><strong>Whisper-Small.bin</strong><span>离线语音转写</span></div></div>
+                      <div class="bl-lib-sub">已加载</div>
+                      <div class="bl-model-row is-active-gguf">
+                        <span class="bl-model-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M8 2.5l5 2.8v5.4L8 13.5l-5-2.8V5.3L8 2.5z"/></svg></span>
+                        <div class="bl-model-info"><strong>Llama-3.2-3B-Q4.gguf</strong><span>已就绪 · 18.4 tok/s</span></div>
+                        <span class="bl-toggle"><i></i></span>
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
-              <button class="motion-pause" type="button" data-motion-toggle aria-label="暂停动效">
-                <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.5v9M10.5 3.5v9"/></svg>
-                <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5l7 4.5-7 4.5z" fill="currentColor" stroke="none"/></svg>
+              </figure>
+            </div>
+          </article>
+
+          <!-- Card 03: On-device & API Image Generation (Real Artwork Diffusion Studio) -->
+          <article class="bento-card" data-bento-card>
+            <div class="bento-copy">
+              <h3 class="bento-title">本机与兼容生图</h3>
+              <p class="bento-desc">Android 内置 stable-diffusion.cpp 本地出图；双端均兼容 OpenAI Images 接口，成品直接写入工作区。</p>
+            </div>
+            <div class="bento-media">
+              <button class="bento-pause" type="button" data-bento-toggle aria-label="暂停演示" aria-pressed="false">
+                <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M4.5 3h2.2v10H4.5zM9.3 3h2.2v10H9.3z"/></svg>
+                <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M5 3L12 8L5 13Z"/></svg>
               </button>
-              <span class="motion-label">示意动效</span>
+              <figure class="bento-stage bento-image" data-bento-stage data-running="true" aria-hidden="true">
+                <div class="bi-composer">
+                  <span class="bi-prompt">一只宇航员猫，胶片电影光感</span>
+                  <span class="bi-gen-btn">生成</span>
+                </div>
+                <div class="bi-studio">
+                  <div class="bi-studio-head">
+                    <span class="bi-engine">stable-diffusion.cpp</span>
+                    <span class="bi-api-tag">OpenAI API 兼容</span>
+                    <span class="bi-step-stack">
+                      <span class="st1">Step 4/20</span>
+                      <span class="st2">Step 10/20</span>
+                      <span class="st3">Step 16/20</span>
+                      <span class="st4">20/20 · 2.8s</span>
+                    </span>
+                  </div>
+                  <div class="bi-canvas">
+                    <div class="bi-progress"><i></i></div>
+                    <img class="bi-artwork" src="assets/showcase/astronaut-cat.jpg" alt="" width="960" height="536" loading="lazy">
+                    <div class="bi-meta">
+                      <span class="bi-meta-file">astronaut-cat.png · 1024×1024</span>
+                      <span class="bi-meta-ok"><i></i>本地生成 · 未上传</span>
+                    </div>
+                  </div>
+                </div>
+              </figure>
+            </div>
+          </article>
+
+          <!-- Card 04: Phone Agent (Official Flush-Bottom Trace Inspector + Slide-In Drawer) -->
+          <article class="bento-card" data-bento-card>
+            <div class="bento-copy">
+              <h3 class="bento-title">手机 Agent</h3>
+              <p class="bento-desc">Android 无障碍接入任意大模型观察并操作界面，敏感页自动拦截；iOS 原生直达日历、提醒与快捷指令。</p>
+            </div>
+            <div class="bento-media bento-media-grow">
+              <button class="bento-pause" type="button" data-bento-toggle aria-label="暂停演示" aria-pressed="false">
+                <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M4.5 3h2.2v10H4.5zM9.3 3h2.2v10H9.3z"/></svg>
+                <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M5 3L12 8L5 13Z"/></svg>
+              </button>
+              <figure class="bento-stage bento-trace" data-bento-stage data-running="true" aria-hidden="true">
+                <div class="bt-shell">
+                  <div class="bt-toolbar">
+                    <span class="bt-pill is-active">耗时</span>
+                    <span class="bt-pill">步骤 ⊟</span>
+                    <span class="bt-pill">护盾 ⊟</span>
+                    <span class="bt-search">⌕ 搜索轨迹</span>
+                  </div>
+                  <div class="bt-timeline">
+                    <div class="bt-lanes-labels">
+                      <span>视觉</span>
+                      <span>模型</span>
+                      <span>动作</span>
+                    </div>
+                    <div class="bt-lanes-canvas">
+                        <span class="bt-span lane-0 is-blue" style="--l:2%;--w:4%"></span>
+                        <span class="bt-span lane-0" style="--l:10%;--w:6%"></span>
+                        <span class="bt-span lane-0" style="--l:22%;--w:5%"></span>
+                        <span class="bt-span lane-0" style="--l:34%;--w:7%"></span>
+                        <span class="bt-span lane-0 is-blue" style="--l:51%;--w:4%"></span>
+                        <span class="bt-span lane-0" style="--l:66%;--w:6%"></span>
+                        <span class="bt-span lane-0" style="--l:81%;--w:5%"></span>
+                        <span class="bt-span lane-0 is-blue" style="--l:91%;--w:5%"></span>
+                        <span class="bt-span lane-1" style="--l:6%;--w:8%"></span>
+                        <span class="bt-span lane-1" style="--l:17%;--w:11%"></span>
+                        <span class="bt-span lane-1" style="--l:30%;--w:9%"></span>
+                        <span class="bt-span lane-1" style="--l:43%;--w:12%"></span>
+                        <span class="bt-span lane-1" style="--l:58%;--w:10%"></span>
+                        <span class="bt-span lane-1" style="--l:71%;--w:11%"></span>
+                        <span class="bt-span lane-1" style="--l:84%;--w:8%"></span>
+                        <span class="bt-span lane-2" style="--l:14%;--w:5%"></span>
+                        <span class="bt-span lane-2" style="--l:27%;--w:6%"></span>
+                        <span class="bt-span lane-2" style="--l:39%;--w:5%"></span>
+                        <span class="bt-span lane-2" style="--l:48%;--w:7%"></span>
+                        <span class="bt-span lane-2" style="--l:62%;--w:5%"></span>
+                        <span class="bt-span lane-2" style="--l:75%;--w:6%"></span>
+                        <span class="bt-span lane-2" style="--l:88%;--w:4%"></span>
+                    </div>
+                  </div>
+                  <div class="bt-body">
+                    <div class="bt-list-track">
+                      <div class="bt-row has-turn"><span class=bt-turn>第 1 步</span><span class="bt-kind k-user">指令</span><span class="bt-text">打开外卖 App 选招牌牛肉面，付款页暂停确认</span></div>
+                      <div class="bt-row"><span class="bt-kind k-ctx">视觉</span><span class="bt-text is-mono">a11y_tree {"pkg": "delivery.app"} <em>→ 18 节点</em></span></div>
+                      <div class="bt-row"><span class="bt-kind k-ai">助手</span><span class="bt-text">定位到「招牌牛肉面 ¥28」，执行点击加入购物车</span></div>
+                      <div class="bt-row"><span class="bt-kind k-tool">动作</span><span class="bt-text is-mono">tap {"label": "招牌牛肉面", "bounds": [42,310]}</span></div>
+                      <div class="bt-row"><span class="bt-kind k-tool">动作</span><span class="bt-text is-mono">tap {"label": "去结算", "delay_ms": 240}</span></div>
+                      <div class="bt-row has-turn"><span class=bt-turn>第 2 步</span><span class="bt-kind k-ctx">视觉</span><span class="bt-text is-mono">screen_inspect {"activity": "PayCheckout"}</span></div>
+                      <div class="bt-row"><span class="bt-kind k-ai">护盾</span><span class="bt-text is-mono">sensitive_guard <em>→ 检测到支付页，已拦截</em></span></div>
+                      <div class="bt-row"><span class="bt-kind k-user">指令</span><span class="bt-text">顺便在 iOS 提醒事项里加个明日 10:00 评审</span></div>
+                      <div class="bt-row"><span class="bt-kind k-tool">动作</span><span class="bt-text is-mono">app_intent {"kit": "EventKit", "title": "需求评审"}</span></div>
+                      <div class="bt-row"><span class="bt-kind k-ai">助手</span><span class="bt-text is-mono">SAFE_PAUSE · 支付确认已交由用户接管</span></div>
+                    </div>
+                    <div class="bt-drawer">
+                      <div class="bt-drawer-head">
+                        <span class="bt-kind k-ai">护盾</span>
+                        <span>第 2 步 · 隐私拦截</span>
+                        <span class="bt-drawer-close">×</span>
+                      </div>
+                      <div class="bt-drawer-tabs">
+                        <span class="bt-dtab">概述</span>
+                        <span class="bt-dtab t-res">结果</span>
+                        <span class="bt-dtab t-time">耗时</span>
+                      </div>
+                      <div class="bt-drawer-panels">
+                        <div class="bt-dpanel p-res">
+                          <span class="bt-ok-code">SENSITIVE_PAGE_SKIPPED</span>
+                          <span>检测到系统支付密码页，自动暂停操作并交由人工确认。</span>
+                        </div>
+                        <div class="bt-dpanel p-time">
+                        <div class="bt-kv"><span>节点解析</span><span>18 ms</span></div>
+                        <div class="bt-kv"><span>护盾校验</span><span>2 ms</span></div>
+                        <div class="bt-kv"><span>总耗时</span><span>4.2 s</span></div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </figure>
+            </div>
+          </article>
+
+          <!-- Card 05: 5-Tier Starlight Reasoning & BYOK (Interactive Synced Control Sheet) -->
+          <article class="bento-card" data-bento-card data-starlight-card>
+            <div class="bento-copy">
+              <h3 class="bento-title">5 档星光推理与多厂商</h3>
+              <p class="bento-desc">滑动切换关闭至 Ultra 五档推理强度；接入 DeepSeek、OpenAI、Anthropic 或自定义中转，密钥仅存 Keychain。</p>
+            </div>
+            <div class="bento-media">
+              <button class="bento-pause" type="button" data-bento-toggle aria-label="暂停演示" aria-pressed="false">
+                <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M4.5 3h2.2v10H4.5zM9.3 3h2.2v10H9.3z"/></svg>
+                <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M5 3L12 8L5 13Z"/></svg>
+              </button>
+              <figure class="bento-stage bento-starlight" data-bento-stage data-running="true" data-tier="4" role="group" aria-label="星光推理与多厂商交互演示">
+                <div class="bs-sheet">
+                  <div class="bs-head">
+                    <span class="bs-head-title">模型与推理等级</span>
+                    <span class="bs-ctx-pill">1M 上下文 · BYOK</span>
+                  </div>
+                  <div class="bs-slider-box">
+                    <div class="bs-slider-top">
+                      <span class="bs-tier-badge"><span class="bs-spark" aria-hidden="true">✦</span><span data-bs="tierLabel">星光推理 · Ultra</span></span>
+                      <span class="bs-model-id" data-bs="modelId">deepseek-v4.1</span>
+                    </div>
+                    <div class="bs-track">
+                      <div class="bs-fill">
+                        <div class="bs-stars"></div>
+                        <span class="bs-thumb"></span>
+                      </div>
+                    </div>
+                    <div class="bs-ticks">
+                      <button type="button" class="bs-tick" data-bs-tier="0">关闭</button>
+                      <button type="button" class="bs-tick" data-bs-tier="1">低</button>
+                      <button type="button" class="bs-tick" data-bs-tier="2">中</button>
+                      <button type="button" class="bs-tick" data-bs-tier="3">高</button>
+                      <button type="button" class="bs-tick is-active" data-bs-tier="4">Ultra</button>
+                    </div>
+                  </div>
+                  <div class="bs-providers">
+                    <button type="button" class="bs-prov is-on" data-bs-prov="0">DeepSeek</button>
+                    <button type="button" class="bs-prov" data-bs-prov="1">OpenAI</button>
+                    <button type="button" class="bs-prov" data-bs-prov="2">Anthropic</button>
+                    <button type="button" class="bs-prov" data-bs-prov="3">+ 自定义</button>
+                  </div>
+                  <div class="bs-foot">
+                    <span data-bs="telemetry">思考预算 64k · 星光全开</span>
+                    <span class="bs-foot-ok"><i></i>Keychain 加密</span>
+                  </div>
+                </div>
+              </figure>
+            </div>
+          </article>
+
+          <!-- Card 06: Built-in Deliverable Viewers (Official Infinite Carousel + Edge-Bleed Diff) -->
+          <article class="bento-card" data-bento-card>
+            <div class="bento-copy">
+              <h3 class="bento-title">内置交付查看器与分享卡</h3>
+              <p class="bento-desc">模型生成的 HTML 交互页、代码、Markdown、PDF 与音视频在 App 内直接预览，一键生成精美长图分享卡。</p>
+            </div>
+            <div class="bento-media">
+              <button class="bento-pause" type="button" data-bento-toggle aria-label="暂停演示" aria-pressed="false">
+                <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M4.5 3h2.2v10H4.5zM9.3 3h2.2v10H9.3z"/></svg>
+                <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M5 3L12 8L5 13Z"/></svg>
+              </button>
+              <figure class="bento-stage bento-deliverables" data-bento-stage data-running="true" aria-hidden="true">
+                <div class="bd-carousel">
+                  <div class="bd-track">
+                    <div class="bd-file-card" style="--phase:0"><span class="bd-icon-well"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#2563eb"/><path fill="none" stroke="#dbeafe" stroke-width="1.5" d="M3.6 9h16.8M3.6 15h16.8M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></svg></span><div class="bd-file-meta"><strong>earth-3d.html</strong><span>HTML 交互页面</span></div></div>
+                    <div class="bd-file-card" style="--phase:1"><span class="bd-icon-well"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5" fill="#e85d3f"/><path fill="#fff" d="M16.8 14.5c.7-1.6.4-4-1.3-5.8 1.2 1.8.8 3.6-.1 4.6-1.5-1.1-3.3-2.5-5.2-4.3 1.2 1.8 2.6 3.4 4.1 4.6-1.9-.6-3.7-1.7-5.5-3.4 1.2 1.9 3.1 3.7 5.5 4.4-1.4.4-3 .3-4.6-.4 1.8 1.7 4.4 2.3 6.7 1.4.7-.2 1.4.2 1.8.8-.1-1-.6-1.7-1.4-1.9z"/></svg></span><div class="bd-file-meta"><strong>GlassTheme.swift</strong><span>SwiftUI 源码</span></div></div>
+                    <div class="bd-file-card" style="--phase:2"><span class="bd-icon-well"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="2.5" width="16" height="19" rx="3" fill="#dc2626"/><text x="12" y="14.5" text-anchor="middle" fill="#fff" font-size="6.5" font-weight="700" font-family="ui-monospace,monospace">PDF</text></svg></span><div class="bd-file-meta"><strong>Q3-报告.pdf</strong><span>PDF 交付文档</span></div></div>
+                    <div class="bd-file-card" style="--phase:3"><span class="bd-icon-well"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3.5" fill="#7c3aed"/><circle cx="9" cy="9.5" r="1.7" fill="#ede9fe"/><path fill="#c4b5fd" d="M5 17.5l4.5-4.8 3.2 3.2 2.5-2.6L19 17.5z"/></svg></span><div class="bd-file-meta"><strong>astronaut-cat.png</strong><span>本地生图成品</span></div></div>
+                    <div class="bd-file-card" style="--phase:4"><span class="bd-icon-well"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3" fill="#2563eb"/><text x="12" y="14.5" text-anchor="middle" fill="#fff" font-size="7" font-weight="700" font-family="ui-monospace,monospace">MD</text></svg></span><div class="bd-file-meta"><strong>README.md</strong><span>Markdown 文档</span></div></div>
+                    <div class="bd-file-card" style="--phase:5"><span class="bd-icon-well"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3.5" fill="#0d9488"/><path fill="#fff" d="M10 9l6 3-6 3z"/></svg></span><div class="bd-file-meta"><strong>demo.mp4</strong><span>音视频预览</span></div></div>
+                    <div class="bd-file-card" style="--phase:6"><span class="bd-icon-well"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#2563eb"/><path fill="none" stroke="#dbeafe" stroke-width="1.5" d="M3.6 9h16.8M3.6 15h16.8M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></svg></span><div class="bd-file-meta"><strong>earth-3d.html</strong><span>HTML 交互页面</span></div></div>
+                    <div class="bd-file-card" style="--phase:7"><span class="bd-icon-well"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5" fill="#e85d3f"/><path fill="#fff" d="M16.8 14.5c.7-1.6.4-4-1.3-5.8 1.2 1.8.8 3.6-.1 4.6-1.5-1.1-3.3-2.5-5.2-4.3 1.2 1.8 2.6 3.4 4.1 4.6-1.9-.6-3.7-1.7-5.5-3.4 1.2 1.9 3.1 3.7 5.5 4.4-1.4.4-3 .3-4.6-.4 1.8 1.7 4.4 2.3 6.7 1.4.7-.2 1.4.2 1.8.8-.1-1-.6-1.7-1.4-1.9z"/></svg></span><div class="bd-file-meta"><strong>GlassTheme.swift</strong><span>SwiftUI 源码</span></div></div>
+                    <div class="bd-file-card" style="--phase:8"><span class="bd-icon-well"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="2.5" width="16" height="19" rx="3" fill="#dc2626"/><text x="12" y="14.5" text-anchor="middle" fill="#fff" font-size="6.5" font-weight="700" font-family="ui-monospace,monospace">PDF</text></svg></span><div class="bd-file-meta"><strong>Q3-报告.pdf</strong><span>PDF 交付文档</span></div></div>
+                  </div>
+                </div>
+                <div class="bd-diff">
+                  <div class="bd-diff-tabs">
+                    <span class="bd-tab-pill">第 1 轮交付 <em>×</em></span>
+                    <span class="bd-share-chip">↗ 生成分享卡</span>
+                  </div>
+                  <div class="bd-diff-head">
+                    <span class="bd-swift-badge">S</span>
+                    <span>iosApp/GlassTheme.swift</span>
+                    <span class="bd-diff-stats"><span class="add">+3</span><span class="del">-1</span></span>
+                  </div>
+                  <div class="bd-diff-body">
+                    <div class="bd-hunk">@@ -14,3 +14,5 @@</div>
+                    <div class="bd-line"><span class="ln">14</span><span class="ln">14</span><span class="mk"> </span><span class="cd"><span class="kw">func</span> <span class="fn">glassPill</span>() -&gt; <span class="kw">some</span> View &#123;</span></div>
+                    <div class="bd-line is-del"><span class="ln">15</span><span class="ln"></span><span class="mk">-</span><span class="cd">  <span class="kw">return</span> background(.ultraThin)</span></div>
+                    <div class="bd-line is-add"><span class="ln"></span><span class="ln">15</span><span class="mk">+</span><span class="cd">  <span class="kw">if</span> #available(iOS 26, *) &#123;</span></div>
+                    <div class="bd-line is-add"><span class="ln"></span><span class="ln">16</span><span class="mk">+</span><span class="cd">    glassEffect(.regular, in: .<span class="st">capsule</span>)</span></div>
+                    <div class="bd-line is-add"><span class="ln"></span><span class="ln">17</span><span class="mk">+</span><span class="cd">  &#125;</span></div>
+                    <div class="bd-line"><span class="ln">16</span><span class="ln">18</span><span class="mk"> </span><span class="cd">&#125;</span></div>
+                  </div>
+                </div>
+              </figure>
             </div>
           </article>
         </div>
@@ -780,6 +892,6 @@
   </footer>
 
   <script src="download.js?v=1.2.3" defer></script>
-  <script src="main.js?v=1.2.3" defer></script>
+  <script src="main.js?v=1.2.4" defer></script>
 </body>
 </html>
