@@ -308,6 +308,7 @@ struct DSHLiveVoiceView: View {
             }
         }
         .onAppear {
+            BackgroundStreamKeepAlive.shared.isLiveVoiceAudioActive = true
             speaker.duplexAudioHost = recorder
             recorder.bargeInSensitivity = store.liveVoiceSettings.bargeInSensitivity
             recorder.senseVoiceModelDir = store.resolvedSenseVoiceModelDir
@@ -1141,6 +1142,7 @@ struct DSHLiveVoiceView: View {
         speaker.duplexAudioHost = nil
         _ = recorder.stopRecording(deactivateSession: true)
         speaker.stop()
+        BackgroundStreamKeepAlive.shared.isLiveVoiceAudioActive = false
         if playExitChime {
             recorder.playLiveChime(.exit)
         }

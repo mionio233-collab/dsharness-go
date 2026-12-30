@@ -1464,4 +1464,240 @@ extension AppStoreRegressionTests {
         _ = try await RegistrationProof.resolve(nil, verify: verify)
         XCTAssertEqual(calls, 2)
     }
+
+    @MainActor
+    func testBackgroundStreamKeepAliveReferenceCounting() {
+        let keepAlive = BackgroundStreamKeepAlive(enableSystemSideEffects: false)
+        XCTAssertFalse(keepAlive.hasActiveStreams)
+        XCTAssertFalse(keepAlive.isSceneInactiveOrBackground)
+
+        keepAlive.beginStream("conv-1")
+        keepAlive.beginStream("conv-2")
+        XCTAssertTrue(keepAlive.hasActiveStreams)
+        XCTAssertEqual(keepAlive.activeStreamIds.count, 2)
+
+        keepAlive.sceneDidLeaveForeground()
+        XCTAssertTrue(keepAlive.isSceneInactiveOrBackground)
+
+        keepAlive.endStream("conv-1")
+        XCTAssertTrue(keepAlive.hasActiveStreams)
+        keepAlive.endStream("conv-2")
+        XCTAssertFalse(keepAlive.hasActiveStreams)
+
+        keepAlive.sceneDidBecomeActive()
+        XCTAssertFalse(keepAlive.isSceneInactiveOrBackground)
+    }
+
+    @MainActor
+    func testCompanyResearchExcludesMapToolAndBlocksHallucinatedSearchPlaces() async throws {
+        let capturedBodies = OSAllocatedUnfairLock(initialState: [String]())
+        let server = try LocalRawChatMockServer { attempt, body in
+            capturedBodies.withLock { $0.append(body) }
+            if attempt == 1 {
+                // Even if an upstream model hallucinates a search_places tool call, the app MUST block it and attach 0 map cards!
+                let toolSSE = """
+                data: {"id":"mock-1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_bad_map","type":"function","function":{"name":"search_places","arguments":"{\\"query\\":\\"纸猴子\\"}"}}]},"finish_reason":"tool_calls"}]}
+
+                data: [DONE]
+
+                """
+                return .sse(toolSSE)
+            }
+            let finalSSE = """
+            data: {"id":"mock-2","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"已通过纯文本/联网方式整理厦门纸猴子资料。"},"finish_reason":null}]}
+
+            data: {"id":"mock-2","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+            data: [DONE]
+
+            """
+            return .sse(finalSSE)
+        }
+        try await server.start()
+        defer { server.stop() }
+
+        let store = makeIsolatedStore()
+        let provider = ApiProviderProfile(
+            id: "mock-research",
+            name: "MockResearch",
+            baseURL: "http://127.0.0.1:\(server.port)/v1",
+            models: ["mock-ultra"],
+            selectedModel: "mock-ultra"
+        )
+        store.providers = [provider]
+        store.activeProviderId = provider.id
+        XCTAssertTrue(store.saveApiKey("sk-research", for: provider.id))
+
+        store.createNewConversation()
+        let convId = store.activeConversation.id
+        store.selectConversation(convId)
+        store.sendMessage("详细调查厦门纸猴子这家公司，不要调用地图工具，只联网搜索", conversationId: convId)
+
+        let deadline = Date().addingTimeInterval(5.0)
+        while store.isConversationStreaming(convId) && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+
+        let bodies = capturedBodies.withLock { $0 }
+        XCTAssertEqual(bodies.count, 2, "Should complete round 1 blocked tool call + round 2 final answer")
+        XCTAssertTrue(bodies[0].contains("\"web_search\""), "Chat research prompt MUST expose web_search tool")
+        XCTAssertFalse(bodies[0].contains("\"search_places\""), "Company research / map-disallowed prompt MUST NOT expose search_places tool")
+
+        let assistant = store.conversations.first(where: { $0.id == convId })?.messages.last
+        XCTAssertEqual(assistant?.content, "已通过纯文本/联网方式整理厦门纸猴子资料。")
+        XCTAssertTrue(assistant?.deliveredPlaces.isEmpty == true, "Blocked search_places MUST NEVER attach map cards")
+        XCTAssertEqual(assistant?.toolCalls.first?.name, "search_places")
+        XCTAssertEqual(assistant?.toolCalls.first?.succeeded, false)
+    }
+
+    @MainActor
+    func testTransientNetworkDropAutoRetriesAndRecoversCleanly() async throws {
+        let server = try LocalRawChatMockServer { attempt, _ in
+            if attempt == 1 {
+                // Simulate sudden TCP drop when user locks screen or switches apps (-1005 networkConnectionLost)
+                return .dropConnection
+            }
+            let okSSE = """
+            data: {"id":"mock-retry","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"recovered-after-drop"},"finish_reason":null}]}
+
+            data: {"id":"mock-retry","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+            data: [DONE]
+
+            """
+            return .sse(okSSE)
+        }
+        try await server.start()
+        defer { server.stop() }
+
+        let store = makeIsolatedStore()
+        let provider = ApiProviderProfile(
+            id: "mock-retry",
+            name: "MockRetry",
+            baseURL: "http://127.0.0.1:\(server.port)/v1",
+            models: ["mock-ultra"],
+            selectedModel: "mock-ultra"
+        )
+        store.providers = [provider]
+        store.activeProviderId = provider.id
+        XCTAssertTrue(store.saveApiKey("sk-retry", for: provider.id))
+
+        store.createNewConversation()
+        let convId = store.activeConversation.id
+        store.selectConversation(convId)
+        store.sendMessage("请帮我总结一下今天的会议要点", conversationId: convId)
+
+        let deadline = Date().addingTimeInterval(6.0)
+        while store.isConversationStreaming(convId) && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+
+        let assistant = store.conversations.first(where: { $0.id == convId })?.messages.last
+        XCTAssertEqual(assistant?.content, "recovered-after-drop")
+        XCTAssertNil(assistant?.errorBanner, "Auto-recovered drop must not show an error banner")
+        XCTAssertEqual(assistant?.isInterrupted, false)
+    }
+}
+
+private final class LocalRawChatMockServer: @unchecked Sendable {
+    enum Action: Sendable {
+        case sse(String)
+        case dropConnection
+    }
+
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "top.dsharnessgo.tests.rawmock")
+    private let handler: @Sendable (_ attempt: Int, _ body: String) -> Action
+    private let lock = NSLock()
+    private var startResumed = false
+    private var attemptCount = 0
+    private(set) var port: UInt16 = 0
+
+    init(handler: @escaping @Sendable (_ attempt: Int, _ body: String) -> Action) throws {
+        self.handler = handler
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
+        self.listener = try NWListener(using: params)
+    }
+
+    func start() async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            listener.stateUpdateHandler = { [weak self] state in
+                guard let self else { return }
+                self.lock.lock()
+                defer { self.lock.unlock() }
+                guard !self.startResumed else { return }
+                switch state {
+                case .ready:
+                    self.port = self.listener.port?.rawValue ?? 0
+                    self.startResumed = true
+                    cont.resume()
+                case let .failed(err):
+                    self.startResumed = true
+                    cont.resume(throwing: err)
+                default:
+                    break
+                }
+            }
+            listener.newConnectionHandler = { [weak self] conn in
+                self?.handle(connection: conn)
+            }
+            listener.start(queue: queue)
+        }
+    }
+
+    func stop() {
+        listener.cancel()
+    }
+
+    private func handle(connection: NWConnection) {
+        connection.start(queue: queue)
+        receive(connection: connection, buffer: Data())
+    }
+
+    private func receive(connection: NWConnection, buffer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, error in
+            guard let self else { return }
+            var acc = buffer
+            if let data { acc.append(data) }
+            let sep = Data("\r\n\r\n".utf8)
+            if let headerEnd = acc.range(of: sep) {
+                let headerStr = String(data: acc[..<headerEnd.lowerBound], encoding: .utf8) ?? ""
+                let bodyStart = headerEnd.upperBound
+                var contentLength = 0
+                for line in headerStr.components(separatedBy: "\r\n") {
+                    if line.lowercased().hasPrefix("content-length:") {
+                        contentLength = Int(line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)) ?? 0
+                    }
+                }
+                if acc.count - bodyStart >= contentLength || isComplete || error != nil {
+                    let bodyData = acc[bodyStart..<min(acc.count, bodyStart + contentLength)]
+                    let bodyText = String(data: bodyData, encoding: .utf8) ?? ""
+                    self.lock.lock()
+                    self.attemptCount += 1
+                    let attempt = self.attemptCount
+                    self.lock.unlock()
+                    switch self.handler(attempt, bodyText) {
+                    case .dropConnection:
+                        // Send partial HTTP headers/SSE frame then abruptly drop TCP to simulate mid-stream -1005 drop
+                        let partial = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
+                        connection.send(content: Data(partial.utf8), completion: .contentProcessed { _ in
+                            connection.forceCancel()
+                        })
+                    case let .sse(body):
+                        let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+                        connection.send(content: Data(resp.utf8), completion: .contentProcessed { _ in
+                            connection.cancel()
+                        })
+                    }
+                    return
+                }
+            }
+            if isComplete || error != nil {
+                connection.cancel()
+            } else {
+                self.receive(connection: connection, buffer: acc)
+            }
+        }
+    }
 }

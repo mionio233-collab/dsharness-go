@@ -858,7 +858,7 @@ final class AppStore {
     }
 
     var currentBuildNumber: String {
-        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "10301"
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "10304"
     }
 
     var deviceMemoryGB: Int {

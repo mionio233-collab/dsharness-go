@@ -19,6 +19,7 @@
 		BE32BC5881C1046C1C20C8D2 /* AppStore+Voice.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB649F23A08875D2EB9D8946 /* AppStore+Voice.swift */; };
 		7C7DC415F7DF6F4941033055 /* AppStore+Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F22C0BEDF53B686A298532F /* AppStore+Workspace.swift */; };
 		4E23EC8D9DB3324DF8D996C4 /* AppStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2164FEAE8486C9E711EC8B2 /* AppStore.swift */; };
+		07187FA43E6EA1FE9F1401E1 /* BackgroundStreamKeepAlive.swift in Sources */ = {isa = PBXBuildFile; fileRef = A112D0341336E592AEF4590C /* BackgroundStreamKeepAlive.swift */; };
 		661AE451288137F4F2507C47 /* LiquidGlassKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8891F6F1D9CCDC41AE2F3A7D /* LiquidGlassKit.swift */; };
 		44484C7D1C48ACCE7814DB42 /* ThemeSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DE3E103F8EB6D20D5AF6570 /* ThemeSettingsView.swift */; };
 		3F392D058156CB0472F7FBA7 /* AccountView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 875144871EA75A7F79F3BE25 /* AccountView.swift */; };
@@ -104,6 +105,7 @@
 		BB649F23A08875D2EB9D8946 /* AppStore+Voice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/State/AppStore+Voice.swift"; sourceTree = "<group>"; };
 		6F22C0BEDF53B686A298532F /* AppStore+Workspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/State/AppStore+Workspace.swift"; sourceTree = "<group>"; };
 		F2164FEAE8486C9E711EC8B2 /* AppStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/State/AppStore.swift"; sourceTree = "<group>"; };
+		A112D0341336E592AEF4590C /* BackgroundStreamKeepAlive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/State/BackgroundStreamKeepAlive.swift"; sourceTree = "<group>"; };
 		8891F6F1D9CCDC41AE2F3A7D /* LiquidGlassKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/Theme/LiquidGlassKit.swift"; sourceTree = "<group>"; };
 		4DE3E103F8EB6D20D5AF6570 /* ThemeSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/Theme/ThemeSettingsView.swift"; sourceTree = "<group>"; };
 		875144871EA75A7F79F3BE25 /* AccountView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/Views/AccountView.swift"; sourceTree = "<group>"; };
@@ -214,6 +216,7 @@
 				BB649F23A08875D2EB9D8946 /* AppStore+Voice.swift */,
 				6F22C0BEDF53B686A298532F /* AppStore+Workspace.swift */,
 				F2164FEAE8486C9E711EC8B2 /* AppStore.swift */,
+				A112D0341336E592AEF4590C /* BackgroundStreamKeepAlive.swift */,
 				8891F6F1D9CCDC41AE2F3A7D /* LiquidGlassKit.swift */,
 				4DE3E103F8EB6D20D5AF6570 /* ThemeSettingsView.swift */,
 				875144871EA75A7F79F3BE25 /* AccountView.swift */,
@@ -416,6 +419,7 @@
 				BE32BC5881C1046C1C20C8D2 /* AppStore+Voice.swift in Sources */,
 				7C7DC415F7DF6F4941033055 /* AppStore+Workspace.swift in Sources */,
 				4E23EC8D9DB3324DF8D996C4 /* AppStore.swift in Sources */,
+				07187FA43E6EA1FE9F1401E1 /* BackgroundStreamKeepAlive.swift in Sources */,
 				661AE451288137F4F2507C47 /* LiquidGlassKit.swift in Sources */,
 				44484C7D1C48ACCE7814DB42 /* ThemeSettingsView.swift in Sources */,
 				3F392D058156CB0472F7FBA7 /* AccountView.swift in Sources */,
@@ -554,7 +558,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 10303;
+				CURRENT_PROJECT_VERSION = 10304;
 				DEVELOPMENT_TEAM = X942FW8YX4;
 				ENABLE_TESTABILITY = YES;
 				FRAMEWORK_SEARCH_PATHS = (
@@ -624,7 +628,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 10303;
+				CURRENT_PROJECT_VERSION = 10304;
 				DEVELOPMENT_TEAM = X942FW8YX4;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
@@ -693,7 +697,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 10303;
+				CURRENT_PROJECT_VERSION = 10304;
 				DEVELOPMENT_TEAM = X942FW8YX4;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",

@@ -959,8 +959,17 @@ extension AppStore {
         if queued == nil { clearComposerState(for: capturedConvId) }
         let requestId = "desk-\(UUID().uuidString)"
         let optimisticMsgId = "optimistic-\(requestId)"
+        let desktopKeepAliveToken = "desktop-send-\(requestId.prefix(12))"
+        if enableSystemSideEffects {
+            BackgroundStreamKeepAlive.shared.beginStream(desktopKeepAliveToken)
+        }
 
         Task {
+            defer {
+                if enableSystemSideEffects {
+                    BackgroundStreamKeepAlive.shared.endStream(desktopKeepAliveToken)
+                }
+            }
             var resolvedSessionId: String? = capturedSessionId
             var insertedOptimistic = false
             var wasAlreadyRunning = false
@@ -1218,6 +1227,7 @@ extension AppStore {
         let systemPrompt: String
         let allowWrite = !liveVoiceMode && convTaskMode != .chat && convPermissionMode != .readOnly
         let allowNetwork = liveVoiceMode ? false : (convPermissionMode != .readOnly)
+        let allowPlaceSearchForTurn = !liveVoiceMode && allowNetwork && LivePlaceQueryDetector.shouldEnablePlaceSearchTool(for: text)
         let toolsPayloadData: Data?
         let effectiveEffort: ReasoningEffort
         let effectiveFastBoost: Bool
@@ -1243,8 +1253,12 @@ extension AppStore {
             let nowFmt = DateFormatter()
             nowFmt.dateFormat = "yyyy-MM-dd HH:mm (EEEE)"
             let currentLocalTimeStr = nowFmt.string(from: Date())
+            var placeGuidance = ""
+            if allowPlaceSearchForTurn {
+                placeGuidance = " Only when the user explicitly asks to locate nearby/city physical stores, restaurants, or navigation destinations, you may call `search_places` at most once (never repeatedly in a loop, and NEVER when the user asks not to use maps or is researching a company/topic online)."
+            }
             var sysParts: [String] = [
-                "You are DSHarness Go on iOS (task mode: \(convTaskMode.label), permission: \(convPermissionMode.labelZh), \(boundDesc)). Current local date & time: \(currentLocalTimeStr). Answer concisely in the user's language. When tools are provided and helpful (searching nearby/city food, stores, brands & fun places, creating Office documents, reading/writing workspace files, fetching web pages, generating media, or running iOS system actions), call them directly. Whenever the user asks where to find a store/chain/brand (like KFC/肯德基, Starbucks, pharmacy, gas station) or where to eat, drink, hang out, or visit (nearby or in any city/neighborhood), ALWAYS call `search_places` first (unless verified live nearby places are already injected below) so the app automatically displays rich tappable place cards with photos/maps and one-tap 高德地图/Apple Maps navigation; then write a short natural intro without repeating long raw addresses. Whenever the user asks for a Word document (.docx), PowerPoint presentation (.pptx), or Excel spreadsheet (.xlsx), ALWAYS call `create_office_document` directly so the user receives a real downloadable, in-app previewable Office file card (never claim you cannot create Word/PPT/Excel files or ask the user to manually copy HTML). The root path \"\" in list_files/read_file/search_files/write_file ALREADY points directly to this bound workspace folder (pass relative filenames like \"notes.txt\", not \"\(bound?.name ?? "workspace")/notes.txt\"). When creating interactive HTML/SVG/CSV deliverables without write_file, provide a self-contained fenced block."
+                "You are DSHarness Go on iOS (task mode: \(convTaskMode.label), permission: \(convPermissionMode.labelZh), \(boundDesc)). Current local date & time: \(currentLocalTimeStr). Answer concisely in the user's language. When tools are provided and helpful (searching the web with `web_search`, reading specific web pages with `http_get`, creating Office documents, reading/writing workspace files, generating media, or running iOS system actions), call them directly. For company research, news, facts, documentation, products, people, or any online information query, use `web_search` (and `http_get` if you need details from a specific URL).\(placeGuidance) Whenever the user asks for a Word document (.docx), PowerPoint presentation (.pptx), or Excel spreadsheet (.xlsx), ALWAYS call `create_office_document` directly so the user receives a real downloadable, in-app previewable Office file card (never claim you cannot create Word/PPT/Excel files or ask the user to manually copy HTML). The root path \"\" in list_files/read_file/search_files/write_file ALREADY points directly to this bound workspace folder (pass relative filenames like \"notes.txt\", not \"\(bound?.name ?? "workspace")/notes.txt\"). When creating interactive HTML/SVG/CSV deliverables without write_file, provide a self-contained fenced block."
             ]
             if bound != nil || convTaskMode.allowsWorkspaceTools {
                 let manifest = withBoundWorkspaceRoot(target: .explicit(convBoundFolderId)) { root in
@@ -1276,81 +1290,45 @@ extension AppStore {
                 allowSystemActions: systemToolsEnabled && convPermissionMode != .readOnly,
                 hasBoundWorkspace: bound != nil,
                 allowOfficeDocuments: allowWrite,
-                allowPlaceSearch: true
+                allowPlaceSearch: allowPlaceSearchForTurn,
+                allowWebSearch: allowNetwork
             )
             effectiveEffort = reasoningEffort
             effectiveFastBoost = fastBoost
             maxTokensOverride = nil
         }
 
-        #if canImport(UIKit)
-        var bgTaskId: UIBackgroundTaskIdentifier = .invalid
-        bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "DSHChatStream-\(convId.prefix(8))") {
-            if bgTaskId != .invalid {
-                UIApplication.shared.endBackgroundTask(bgTaskId)
-                bgTaskId = .invalid
-            }
+        let keepAliveToken = "chat-\(convId.prefix(8))-\(streamToken.uuidString.prefix(8))"
+        if enableSystemSideEffects {
+            BackgroundStreamKeepAlive.shared.beginStream(keepAliveToken)
         }
-        #endif
 
         activeStreamTasksByConv[convId]?.cancel()
         activeStreamTasksByConv[convId] = Task {
             defer {
-                #if canImport(UIKit)
-                if bgTaskId != .invalid {
-                    UIApplication.shared.endBackgroundTask(bgTaskId)
-                    bgTaskId = .invalid
+                if enableSystemSideEffects {
+                    BackgroundStreamKeepAlive.shared.endStream(keepAliveToken)
                 }
-                #endif
             }
             do {
                 var extraTurns: [AgentWireMessage] = []
                 var turnDeliveredFiles: [DeliveredFile] = []
                 var turnToolRecords: [ToolCallRecord] = []
-                var effectiveSystemPrompt = systemPrompt
-
-                // Proactive Real-Time MapKit / 高德 POI Grounding for Chat mode:
-                // Even if an OpenAI-compatible proxy model skips function calling, queries like "附近的肯德基在哪里"
-                // ALWAYS fetch verified nearby places via GPS + MapKit, attach tappable 高德地图 cards, and ground the answer!
-                if !liveVoiceMode, let placeIntent = LivePlaceQueryDetector.detect(in: text) {
-                    setTimeline(
-                        ExecutionTimelineSnapshot(phase: .toolRunning, statusLabel: "正在定位并检索附近地点…", elapsedSeconds: 1, stepCount: 1, activeSteps: []),
-                        for: convId
-                    )
-                    let foundPlaces = await LivePlaceSearchService.shared.searchMapKitPlaces(
-                        query: placeIntent.searchKeyword,
-                        locationQuery: placeIntent.locationQuery,
-                        fallbackCategory: placeIntent.categoryLabel,
-                        maxCount: 5
-                    )
-                    if !foundPlaces.isEmpty {
-                        updateAssistantMessage(convId: convId, messageId: assistantId) { msg in
-                            for p in foundPlaces where !msg.deliveredPlaces.contains(where: { $0.name == p.name }) {
-                                msg.deliveredPlaces.append(p)
-                            }
-                        }
-                        let placeLines = foundPlaces.enumerated().map { idx, p in
-                            let distStr = p.formattedDistance.map { "，距用户约 \($0)" } ?? ""
-                            return "\(idx + 1). \(p.name)（\(p.category)\(distStr)）— 地址：\(p.address)"
-                        }.joined(separator: "\n")
-                        effectiveSystemPrompt += """
-
-                        ## Verified Live MapKit / AutoNavi Places Already Attached as Interactive Map Cards
-                        The user's device ALREADY located and attached these verified real places directly beneath your reply (each card opens 高德地图 / Apple Maps on tap):
-                        \(placeLines)
-
-                        Give a helpful, concise 1-3 sentence answer directly referencing the closest/best options above (mention distances if shown) and tell the user they can tap the place cards below to navigate. Do NOT say you lack location access or cannot find nearby stores, and do NOT call `search_places` again for the same query.
-                        """
-                    }
-                }
+                let effectiveSystemPrompt = systemPrompt
 
                 // Multi-turn Agent Tool-Calling Loop (up to 16 rounds)
                 var recordedLiveTTFT = false
+                var placeSearchCallsInTurn = 0
+                var didContinuationRetry = false
                 for _ in 0..<16 {
                     if Task.isCancelled { break }
                     var roundContent = ""
                     var roundReasoning = ""
                     var roundTools: [ToolCallPayload] = []
+
+                    let preRoundMessage = conversations.first(where: { $0.id == convId })?.messages.first(where: { $0.id == assistantId })
+                    let roundBaseContent = preRoundMessage?.content ?? ""
+                    let roundBaseReasoning = preRoundMessage?.reasoning ?? ""
 
                     // Frame-coalesced streaming buffers prevent 60-120Hz SwiftUI full-tree thrashing & scroll jumps
                     // while still delivering 0ms first-token latency (for both reasoning & content, and instant flushes in Live Voice mode).
@@ -1404,54 +1382,109 @@ extension AppStore {
                         }
                     }
 
-                    let stream = await chatClient.streamCompletion(
-                        provider: provider,
-                        apiKey: apiKey,
-                        messages: history,
-                        extraToolTurns: extraTurns,
-                        toolsJSONData: toolsPayloadData,
-                        systemPrompt: effectiveSystemPrompt,
-                        effort: effectiveEffort,
-                        fastBoost: effectiveFastBoost,
-                        maxTokensOverride: maxTokensOverride
-                    )
-                    for try await delta in stream {
-                        if Task.isCancelled || activeStreamTokensByConv[convId] != streamToken { break }
-                        let elapsed = max(1, Int(Date().timeIntervalSince(startDate)))
-                        if !delta.reasoningDelta.isEmpty {
-                            roundReasoning += delta.reasoningDelta
-                            pendingReasoningBuf += delta.reasoningDelta
-                            setTimeline(
-                                ExecutionTimelineSnapshot(phase: .thinking, statusLabel: "深度思考中 · \(elapsed)s", elapsedSeconds: elapsed, stepCount: turnToolRecords.count, activeSteps: turnToolRecords),
-                                for: convId
-                            )
-                        }
-                        if !delta.contentDelta.isEmpty {
-                            if liveVoiceMode && !recordedLiveTTFT {
-                                recordedLiveTTFT = true
-                                let ttftMs = Int(Date().timeIntervalSince(startDate) * 1000)
-                                recordLiveVoiceTTFT(providerId: provider.id, modelId: provider.selectedModel, ms: ttftMs)
-                            }
-                            roundContent += delta.contentDelta
-                            pendingContentBuf += delta.contentDelta
-                            setTimeline(
-                                ExecutionTimelineSnapshot(phase: .streaming, statusLabel: "生成回复中 · \(elapsed)s", elapsedSeconds: elapsed, stepCount: turnToolRecords.count, activeSteps: turnToolRecords),
-                                for: convId
-                            )
-                        }
-                        if !delta.toolCalls.isEmpty {
-                            roundTools = delta.toolCalls
-                        }
-                        if let p = delta.promptTokens { pendingPromptTokens = p }
-                        if let c = delta.completionTokens { pendingCompletionTokens = c }
-                        if let k = delta.cachedTokens { pendingCachedTokens = k }
-                        if let tokens = delta.totalTokens { pendingTotalTokens = tokens }
+                    // Resilient streaming with automatic recovery from transient iOS app-switch / screen-lock / Wi-Fi-to-5G drops
+                    var attempt = 0
+                    let maxTransientRetries = liveVoiceMode ? 1 : 2
+                    var needsContinuationRound = false
 
-                        let forceFirst = (!hasFlushedFirstDelta && !pendingReasoningBuf.isEmpty)
-                            || (!hasFlushedFirstContent && !pendingContentBuf.isEmpty)
-                        flushStreamingDeltas(force: forceFirst)
+                    while true {
+                        do {
+                            let stream = await chatClient.streamCompletion(
+                                provider: provider,
+                                apiKey: apiKey,
+                                messages: history,
+                                extraToolTurns: extraTurns,
+                                toolsJSONData: toolsPayloadData,
+                                systemPrompt: effectiveSystemPrompt,
+                                effort: effectiveEffort,
+                                fastBoost: effectiveFastBoost,
+                                maxTokensOverride: maxTokensOverride
+                            )
+                            for try await delta in stream {
+                                if Task.isCancelled || activeStreamTokensByConv[convId] != streamToken { break }
+                                let elapsed = max(1, Int(Date().timeIntervalSince(startDate)))
+                                if !delta.reasoningDelta.isEmpty {
+                                    roundReasoning += delta.reasoningDelta
+                                    pendingReasoningBuf += delta.reasoningDelta
+                                    setTimeline(
+                                        ExecutionTimelineSnapshot(phase: .thinking, statusLabel: "深度思考中 · \(elapsed)s", elapsedSeconds: elapsed, stepCount: turnToolRecords.count, activeSteps: turnToolRecords),
+                                        for: convId
+                                    )
+                                }
+                                if !delta.contentDelta.isEmpty {
+                                    if liveVoiceMode && !recordedLiveTTFT {
+                                        recordedLiveTTFT = true
+                                        let ttftMs = Int(Date().timeIntervalSince(startDate) * 1000)
+                                        recordLiveVoiceTTFT(providerId: provider.id, modelId: provider.selectedModel, ms: ttftMs)
+                                    }
+                                    roundContent += delta.contentDelta
+                                    pendingContentBuf += delta.contentDelta
+                                    setTimeline(
+                                        ExecutionTimelineSnapshot(phase: .streaming, statusLabel: "生成回复中 · \(elapsed)s", elapsedSeconds: elapsed, stepCount: turnToolRecords.count, activeSteps: turnToolRecords),
+                                        for: convId
+                                    )
+                                }
+                                if !delta.toolCalls.isEmpty {
+                                    roundTools = delta.toolCalls
+                                }
+                                if let p = delta.promptTokens { pendingPromptTokens = p }
+                                if let c = delta.completionTokens { pendingCompletionTokens = c }
+                                if let k = delta.cachedTokens { pendingCachedTokens = k }
+                                if let tokens = delta.totalTokens { pendingTotalTokens = tokens }
+
+                                let forceFirst = (!hasFlushedFirstDelta && !pendingReasoningBuf.isEmpty)
+                                    || (!hasFlushedFirstContent && !pendingContentBuf.isEmpty)
+                                flushStreamingDeltas(force: forceFirst)
+                            }
+                            flushStreamingDeltas(force: true)
+                            break
+                        } catch {
+                            flushStreamingDeltas(force: true)
+                            guard !Task.isCancelled,
+                                  activeStreamTokensByConv[convId] == streamToken,
+                                  OpenAIChatClient.isTransientNetworkDrop(error) else {
+                                throw error
+                            }
+                            if roundContent.isEmpty && roundTools.isEmpty && attempt < maxTransientRetries {
+                                attempt += 1
+                                roundReasoning = ""
+                                pendingContentBuf = ""
+                                pendingReasoningBuf = ""
+                                hasFlushedFirstDelta = false
+                                hasFlushedFirstContent = false
+                                updateAssistantMessage(convId: convId, messageId: assistantId) { msg in
+                                    msg.content = roundBaseContent
+                                    msg.reasoning = roundBaseReasoning.isEmpty ? nil : roundBaseReasoning
+                                }
+                                let elapsed = max(1, Int(Date().timeIntervalSince(startDate)))
+                                setTimeline(
+                                    ExecutionTimelineSnapshot(phase: .thinking, statusLabel: "网络波动，正在自动重连（第 \(attempt) 次）…", elapsedSeconds: elapsed, stepCount: turnToolRecords.count, activeSteps: turnToolRecords),
+                                    for: convId
+                                )
+                                let delaySec: Double = attempt == 1 ? 1.0 : 2.2
+                                try? await Task.sleep(for: .seconds(delaySec))
+                                if Task.isCancelled || activeStreamTokensByConv[convId] != streamToken { break }
+                                continue
+                            } else if !liveVoiceMode && !roundContent.isEmpty && roundTools.isEmpty && !didContinuationRetry {
+                                didContinuationRetry = true
+                                extraTurns.append(.assistant(content: roundContent, reasoning: nil, toolCalls: []))
+                                extraTurns.append(.user(content: "网络连接刚才短暂中断，请紧接上文末尾无缝继续输出剩余内容，不要重复已经写过的部分。"))
+                                let elapsed = max(1, Int(Date().timeIntervalSince(startDate)))
+                                setTimeline(
+                                    ExecutionTimelineSnapshot(phase: .streaming, statusLabel: "网络已恢复，正在续接输出…", elapsedSeconds: elapsed, stepCount: turnToolRecords.count, activeSteps: turnToolRecords),
+                                    for: convId
+                                )
+                                try? await Task.sleep(for: .seconds(1.0))
+                                needsContinuationRound = true
+                                break
+                            }
+                            throw error
+                        }
                     }
-                    flushStreamingDeltas(force: true)
+
+                    if needsContinuationRound {
+                        continue
+                    }
 
                     if Task.isCancelled || activeStreamTokensByConv[convId] != streamToken || roundTools.isEmpty {
                         break
@@ -1469,17 +1502,38 @@ extension AppStore {
                             for: convId
                         )
 
-                        let result = await executeAgentTool(
-                            call: call,
-                            permission: convPermissionMode,
-                            allowWrite: allowWrite,
-                            allowNetwork: allowNetwork,
-                            allowImage: multimodalSettings.image.isConfigured,
-                            allowMusic: multimodalSettings.music.isConfigured,
-                            allowVideo: multimodalSettings.video.isConfigured,
-                            convId: convId,
-                            workspaceTarget: .explicit(convBoundFolderId)
-                        )
+                        let normalizedCallName = call.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        let result: (output: String, deliveredFile: DeliveredFile?, deliveredPlaces: [PlaceCardItem], succeeded: Bool)
+                        if normalizedCallName == "search_places" && !allowPlaceSearchForTurn {
+                            result = (
+                                "error: 当前对话未开启或已明确禁止调用地图工具，请改用 web_search 联网搜索或直接回答，不要再次调用 search_places。",
+                                nil,
+                                [],
+                                false
+                            )
+                        } else if normalizedCallName == "search_places" && placeSearchCallsInTurn >= 1 {
+                            result = (
+                                "error: 本轮已调用过一次地点检索，请直接使用已有地点结果总结回答，不要重复调用 search_places。",
+                                nil,
+                                [],
+                                false
+                            )
+                        } else {
+                            if normalizedCallName == "search_places" {
+                                placeSearchCallsInTurn += 1
+                            }
+                            result = await executeAgentTool(
+                                call: call,
+                                permission: convPermissionMode,
+                                allowWrite: allowWrite,
+                                allowNetwork: allowNetwork,
+                                allowImage: multimodalSettings.image.isConfigured,
+                                allowMusic: multimodalSettings.music.isConfigured,
+                                allowVideo: multimodalSettings.video.isConfigured,
+                                convId: convId,
+                                workspaceTarget: .explicit(convBoundFolderId)
+                            )
+                        }
                         let durationMs = max(1, Int(Date().timeIntervalSince(toolStart) * 1000))
                         let rec = ToolCallRecord(
                             id: call.id,
@@ -1696,7 +1750,7 @@ extension AppStore {
         if !allowWrite && LocalSandboxToolEngine.workspaceMutatingToolNames.contains(normalizedTool) {
             return ("error: 当前任务未开启文件写入权限。", nil, [], false)
         }
-        if !allowNetwork && ["http_get", "search_places"].contains(normalizedTool) {
+        if !allowNetwork && ["http_get", "web_search", "search_places"].contains(normalizedTool) {
             return ("error: 当前任务未开启联网权限。", nil, [], false)
         }
         if sandboxEngine.requiresUserApproval(toolName: normalizedTool, permission: permission) {
@@ -1721,29 +1775,25 @@ extension AppStore {
             guard !query.isEmpty else {
                 return ("error: query is required", nil, [], false)
             }
-            let route = resolvedLiveVoiceRoute
-            let routeKey = loadApiKey(for: route.provider.id)
-            let userLang = LiveSpeechLanguageDetector.detect(text: "\(query) \(location ?? "")")
-            if let enriched = await LivePlaceSearchService.shared.searchAndEnrichPlaces(
-                userPrompt: location.map { "\($0) \(query)" } ?? query,
+            // Fast MapKit-only lookup for text chat (no nested enrichWithFlashModel LLM call or web scraping hang).
+            let places = await LivePlaceSearchService.shared.searchMapKitPlaces(
                 query: query,
                 locationQuery: location,
-                categoryLabel: category,
-                replyLanguage: userLang,
-                flashRoute: routeKey.isEmpty ? nil : route,
-                flashApiKey: routeKey.isEmpty ? nil : routeKey
-            ), !enriched.places.isEmpty {
-                let summaryLines = enriched.places.enumerated().map { idx, p in
+                fallbackCategory: category,
+                maxCount: 3
+            )
+            if !places.isEmpty {
+                let summaryLines = places.enumerated().map { idx, p in
                     "\(idx + 1). \(p.name) (\(p.category)) — \(p.address)" + (p.formattedDistance.map { " [\($0)]" } ?? "")
                 }.joined(separator: "\n")
                 return (
-                    "Found \(enriched.places.count) verified real places and attached interactive tappable map cards directly to the chat UI (with 高德地图 / Apple Maps navigation):\n\(summaryLines)\nNow write a brief, warm 1-2 sentence intro recommendation without repeating raw addresses.",
+                    "Found \(places.count) places (attached as a collapsed compact bar beneath your reply):\n\(summaryLines)\nAnswer concisely using these results without calling search_places again.",
                     nil,
-                    enriched.places,
+                    places,
                     true
                 )
             }
-            return ("No nearby places matched '\(query)' via MapKit; answer helpfully from general knowledge.", nil, [], true)
+            return ("No places matched '\(query)' via MapKit; answer concisely or use web_search instead.", nil, [], true)
 
         case "generate_image":
             guard allowImage else { return ("error: 尚未配置生图模型或未开启生图权限", nil, [], false) }

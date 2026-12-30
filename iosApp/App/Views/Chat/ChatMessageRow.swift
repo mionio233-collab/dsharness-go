@@ -337,12 +337,12 @@ struct ChatMessageRow: View {
                     }
                 }
 
-                // 5c. ChatGPT-Parity Interactive Place Recommendation Cards (tap to open in 高德地图 / 百度 / Google / Apple Maps)
+                // 5c. Compact collapsible place navigation bar in text chat (never spams giant Live-Voice map walls!)
                 if let weather = message.weatherCard {
                     LiveWeatherCardView(snapshot: weather, dark: dark)
                 }
                 if !message.deliveredPlaces.isEmpty {
-                    LivePlaceCardsSection(
+                    ChatCompactPlacesBar(
                         places: message.deliveredPlaces,
                         dark: dark,
                         onOpenWebsite: onOpenLink,

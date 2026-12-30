@@ -2591,4 +2591,78 @@ extension DSHarnessCoreTests {
             }
         }
     }
+
+    @Test("Map tool gating blocks company research & explicit refusals, enables web_search, and detects transient drops")
+    func placeToolGatingWebSearchAndResilientNetwork() {
+        // 1. Explicit user refusal of map tools
+        #expect(LivePlaceQueryDetector.isMapToolExplicitlyDisallowed(in: "详细调查厦门纸猴子这家公司，不要调用地图工具，只联网搜索"))
+        #expect(LivePlaceQueryDetector.isMapToolExplicitlyDisallowed(in: "我叫你不要调用地图工具。怎么还是调用了"))
+        #expect(LivePlaceQueryDetector.isMapToolExplicitlyDisallowed(in: "只联网搜索，不用地图"))
+        #expect(LivePlaceQueryDetector.isMapToolExplicitlyDisallowed(in: "research this company, no map tool"))
+        #expect(!LivePlaceQueryDetector.isMapToolExplicitlyDisallowed(in: "附近的肯德基在哪里"))
+
+        // 2. Strict gating of search_places tool offering in text chat
+        #expect(!LivePlaceQueryDetector.shouldEnablePlaceSearchTool(for: "详细调查厦门纸猴子这家公司，不要调用地图工具，只联网搜索"))
+        #expect(!LivePlaceQueryDetector.shouldEnablePlaceSearchTool(for: "详细调查厦门纸猴子这家公司"))
+        #expect(!LivePlaceQueryDetector.shouldEnablePlaceSearchTool(for: "帮我查一下厦门纸猴子的官网和融资背景"))
+        #expect(!LivePlaceQueryDetector.shouldEnablePlaceSearchTool(for: "今天厦门天气怎么样"))
+        #expect(!LivePlaceQueryDetector.shouldEnablePlaceSearchTool(for: "帮我写一段 Swift 解析代码"))
+        #expect(LivePlaceQueryDetector.shouldEnablePlaceSearchTool(for: "附近的肯德基在哪里"))
+        #expect(LivePlaceQueryDetector.shouldEnablePlaceSearchTool(for: "厦门中山路有什么好吃的"))
+        #expect(LivePlaceQueryDetector.shouldEnablePlaceSearchTool(for: "best ramen near Shinjuku"))
+
+        // 3. Chat mode schema exposes web_search without forcing search_places
+        let researchTools = LocalSandboxToolEngine.toolsSchema(
+            taskMode: .chat,
+            allowWrite: false,
+            allowNetwork: true,
+            allowImage: false,
+            allowMusic: false,
+            allowVideo: false,
+            allowSystemActions: false,
+            allowPlaceSearch: false,
+            allowWebSearch: true
+        )
+        let researchNames = researchTools.compactMap { ($0["function"] as? [String: Any])?["name"] as? String }
+        #expect(researchNames == ["web_search"])
+
+        let placeAndWebTools = LocalSandboxToolEngine.toolsSchema(
+            taskMode: .chat,
+            allowWrite: false,
+            allowNetwork: true,
+            allowImage: false,
+            allowMusic: false,
+            allowVideo: false,
+            allowSystemActions: false,
+            allowPlaceSearch: true,
+            allowWebSearch: true
+        )
+        let placeAndWebNames = placeAndWebTools.compactMap { ($0["function"] as? [String: Any])?["name"] as? String }
+        #expect(placeAndWebNames.contains("web_search"))
+        #expect(placeAndWebNames.contains("search_places"))
+
+        // 4. Bing RSS search parser handles entities and CDATA cleanly
+        let sampleRSS = """
+        <rss><channel>
+          <item>
+            <title><![CDATA[厦门纸猴子 AI &amp; 科技官网]]></title>
+            <link>https://example.com/zhihouzi</link>
+            <description>一家位于厦门的 <b>AI</b> 创新公司。</description>
+          </item>
+        </channel></rss>
+        """
+        let parsed = LocalSandboxToolEngine.parseRSSSearchItems(from: Data(sampleRSS.utf8), limit: 5)
+        #expect(parsed.count == 1)
+        #expect(parsed[0].title == "厦门纸猴子 AI & 科技官网")
+        #expect(parsed[0].link == "https://example.com/zhihouzi")
+        #expect(parsed[0].snippet == "一家位于厦门的 AI 创新公司。")
+
+        // 5. Transient network drop classification for background/screen-lock recovery
+        #expect(OpenAIChatClient.isTransientNetworkDrop(URLError(.networkConnectionLost)))
+        #expect(OpenAIChatClient.isTransientNetworkDrop(URLError(.timedOut)))
+        #expect(OpenAIChatClient.isTransientNetworkDrop(URLError(.notConnectedToInternet)))
+        #expect(!OpenAIChatClient.isTransientNetworkDrop(CancellationError()))
+        #expect(!OpenAIChatClient.isTransientNetworkDrop(URLError(.cancelled)))
+        #expect(!OpenAIChatClient.isTransientNetworkDrop(ChatClientError.httpStatus(401, "unauthorized")))
+    }
 }

@@ -13,6 +13,7 @@ public struct ToolCallPayload: Identifiable, Codable, Sendable, Equatable {
 }
 
 public enum AgentWireMessage: Sendable, Equatable {
+    case user(content: String)
     case assistant(content: String, reasoning: String?, toolCalls: [ToolCallPayload])
     case toolResult(toolCallId: String, name: String, content: String)
 }
@@ -291,7 +292,48 @@ public enum ChatClientError: Error, LocalizedError {
 public actor OpenAIChatClient {
     private let session: URLSession
 
-    public init(session: URLSession = .shared) {
+    public static func makeResilientStreamingSession() -> URLSession {
+        let cfg = URLSessionConfiguration.default
+        cfg.waitsForConnectivity = true
+        cfg.timeoutIntervalForRequest = 300
+        cfg.timeoutIntervalForResource = 900
+        cfg.allowsCellularAccess = true
+        cfg.allowsExpensiveNetworkAccess = true
+        cfg.allowsConstrainedNetworkAccess = true
+        #if os(iOS)
+        cfg.multipathServiceType = .handover
+        #endif
+        return URLSession(configuration: cfg)
+    }
+
+    /// Returns true for transient socket resets / background-transition drops (e.g. -1005 connection lost,
+    /// -1001 timeout, -1009 brief offline handoff, POSIX ECONNABORTED/ECONNRESET) that can be safely retried.
+    public static func isTransientNetworkDrop(_ error: Error) -> Bool {
+        if error is CancellationError { return false }
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain {
+            switch ns.code {
+            case NSURLErrorNetworkConnectionLost,      // -1005 ("网络连接已中断")
+                 NSURLErrorTimedOut,                   // -1001
+                 NSURLErrorNotConnectedToInternet,     // -1009
+                 NSURLErrorCannotConnectToHost,        // -1004
+                 NSURLErrorCannotFindHost,             // -1003
+                 NSURLErrorDNSLookupFailed,            // -1006
+                 NSURLErrorInternationalRoamingOff,    // -1018
+                 NSURLErrorCallIsActive,               // -1019
+                 NSURLErrorDataNotAllowed:             // -1020
+                return true
+            default:
+                return false
+            }
+        }
+        if ns.domain == NSPOSIXErrorDomain && (ns.code == 53 || ns.code == 54 || ns.code == 60) {
+            return true
+        }
+        return false
+    }
+
+    public init(session: URLSession = OpenAIChatClient.makeResilientStreamingSession()) {
         self.session = session
     }
 
@@ -381,7 +423,7 @@ public actor OpenAIChatClient {
                     func buildRequest(includeOptionalFields: Bool) throws -> URLRequest {
                         var request = URLRequest(url: url)
                         request.httpMethod = "POST"
-                        request.timeoutInterval = 180
+                        request.timeoutInterval = 300
                         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
 
@@ -418,6 +460,8 @@ public actor OpenAIChatClient {
                             }
                             for turn in extraToolTurns {
                                 switch turn {
+                                case let .user(content):
+                                    anthropicMsgs.append(["role": "user", "content": content])
                                 case let .assistant(content, _, calls):
                                     var blocks: [[String: Any]] = []
                                     if !content.isEmpty {
@@ -507,6 +551,8 @@ public actor OpenAIChatClient {
                             }
                             for turn in extraToolTurns {
                                 switch turn {
+                                case let .user(content):
+                                    apiMessages.append(["role": "user", "content": content])
                                 case let .assistant(content, reasoning, calls):
                                     var m: [String: Any] = ["role": "assistant", "content": content]
                                     if let reasoning, !reasoning.isEmpty {

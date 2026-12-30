@@ -343,7 +343,47 @@ public enum LivePlaceQueryDetector {
         "代码", "写一个", "写段", "算法", "函数", "报错", "bug", "swift", "python", "java", "json", "sql",
         "天气", "气温", "下雨", "翻译", "英语怎么说", "什么意思", "原理", "历史背景", "食谱", "怎么做", "做法", "教程",
         "游戏推荐", "手游", "switch", "ps5", "steam", "nsr", "黑帝斯", "丝之歌", "电影", "动漫", "小说", "电视剧",
+        "调查", "调研", "这家公司", "什么公司", "公司背景", "企查查", "天眼查", "工商", "融资", "创始人", "官网",
+        "财报", "股价", "新闻", "百科", "论文", "简历", "简介", "联网搜索", "网页搜索",
     ]
+
+    private static let mapNegationCues: [String] = [
+        "不要调用地图", "别调用地图", "不要用地图", "不用地图", "别用地图", "不要地图", "别开地图",
+        "别跳地图", "不要跳地图", "不要显示地图", "别显示地图", "不要地图卡片", "别出地图",
+        "禁止地图", "禁用地图", "关闭地图", "不要搜地图", "不用高德", "别用高德", "只联网搜索", "仅联网搜索",
+        "只搜网页", "只用网页搜索", "don't use map", "do not use map", "no map", "without map", "web search only",
+    ]
+
+    /// Returns true when the user explicitly asks NOT to invoke map / place tools or requests web-search-only mode.
+    public static func isMapToolExplicitlyDisallowed(in rawPrompt: String) -> Bool {
+        let lower = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        return mapNegationCues.contains(where: { lower.contains($0) })
+    }
+
+    /// Strict gate for exposing `search_places` in text chat mode so the model NEVER calls maps
+    /// during company research, general web queries, or whenever the user forbids map tools.
+    public static func shouldEnablePlaceSearchTool(for rawPrompt: String) -> Bool {
+        let trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isMapToolExplicitlyDisallowed(in: trimmed) else { return false }
+        if detect(in: trimmed) != nil { return true }
+
+        let lower = trimmed.lowercased()
+        let explicitMapNavCues = [
+            "地图", "导航", "怎么走", "路线", "高德", "百度地图", "腾讯地图", "苹果地图",
+            "附近", "周边", "离我最近", "在哪儿", "在哪里", "具体地址", "门店地址",
+            "directions", "navigate", "nearby", "nearest", "google maps", "apple maps",
+        ]
+        guard explicitMapNavCues.contains(where: { lower.contains($0) }) else {
+            return false
+        }
+        // Even if "附近" / "在哪" appears inside a research/coding prompt, reject unless it's truly about a place/map.
+        let hardNonPlace = ["代码", "报错", "bug", "swift", "python", "json", "sql", "论文", "财报", "股价"]
+        if hardNonPlace.contains(where: { lower.contains($0) }) {
+            return false
+        }
+        return true
+    }
 
     private static let knownAreas: [String] = [
         // Popular districts & landmarks first (longer strings win on overlap)
@@ -366,6 +406,7 @@ public enum LivePlaceQueryDetector {
     }
 
     public static func detect(in rawPrompt: String) -> Detection? {
+        guard !isMapToolExplicitlyDisallowed(in: rawPrompt) else { return nil }
         let trimmed = LiveUtteranceSanitizer.stripInterruptPreamble(rawPrompt)
         guard !trimmed.isEmpty, trimmed.count <= 80 else { return nil }
         let lower = trimmed.lowercased()

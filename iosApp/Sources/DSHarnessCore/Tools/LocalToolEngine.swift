@@ -226,6 +226,7 @@ public struct LocalSandboxToolEngine: Sendable {
         "read_file",
         "search_files",
         "search_places",
+        "web_search",
     ]
 
     public static let highRiskToolNames: Set<String> = [
@@ -399,11 +400,27 @@ public struct LocalSandboxToolEngine: Sendable {
                 req.timeoutInterval = 15
                 let (data, resp) = try await BoundedHTTP.read(req, limit: 512 * 1024)
                 let code = resp.statusCode
-                let body = String(data: data.prefix(12_000), encoding: .utf8) ?? "(binary \(data.count) B)"
-                return ("HTTP \(code)\n\(body)", nil, (200..<300).contains(code))
+                let rawBody = String(data: data.prefix(48_000), encoding: .utf8) ?? "(binary \(data.count) B)"
+                let trimmedLower = rawBody.prefix(512).lowercased()
+                let cleaned = (trimmedLower.contains("<html") || trimmedLower.contains("<!doctype"))
+                    ? Self.stripMarkupTags(rawBody)
+                    : rawBody
+                return ("HTTP \(code)\n\(String(cleaned.prefix(12_000)))", nil, (200..<300).contains(code))
             } catch {
                 return ("error: \(error.localizedDescription)", nil, false)
             }
+
+        case "web_search":
+            guard permission != .readOnly else {
+                return ("error: ReadOnly mode blocks network search.", nil, false)
+            }
+            let query = ((args["query"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !query.isEmpty else {
+                return ("error: query is required", nil, false)
+            }
+            let requestedCount = (args["count"] as? Int) ?? (args["max_results"] as? Int) ?? 6
+            let limit = min(max(requestedCount, 1), 10)
+            return await executeWebSearch(query: query, limit: limit)
 
         default:
             return ("error: unknown tool \(name)", nil, false)
@@ -472,6 +489,150 @@ public struct LocalSandboxToolEngine: Sendable {
         }
 
         return "[Binary file: \(file.lastPathComponent), extension: .\(ext.isEmpty ? "bin" : ext), size: \(sizeStr)]"
+    }
+
+    private func executeWebSearch(query: String, limit: Int) async -> (output: String, deliveredFile: DeliveredFile?, succeeded: Bool) {
+        let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
+        let bingEndpoints = [
+            "https://cn.bing.com/search?q=\(encoded)&format=rss",
+            "https://www.bing.com/search?q=\(encoded)&format=rss",
+        ]
+        for endpoint in bingEndpoints {
+            guard let url = URL(string: endpoint) else { continue }
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 12
+            req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+            if let (data, resp) = try? await BoundedHTTP.read(req, limit: 384 * 1024),
+               (200..<300).contains(resp.statusCode) {
+                let items = Self.parseRSSSearchItems(from: data, limit: limit)
+                if !items.isEmpty {
+                    let formatted = items.enumerated().map { idx, item in
+                        var block = "\(idx + 1). \(item.title)\n   URL: \(item.link)"
+                        if !item.snippet.isEmpty {
+                            block += "\n   摘要: \(item.snippet)"
+                        }
+                        return block
+                    }.joined(separator: "\n\n")
+                    return ("Web search results for \"\(query)\":\n\n\(formatted)", nil, true)
+                }
+            }
+        }
+
+        // Fallback: DuckDuckGo HTML Lite
+        if let ddgURL = URL(string: "https://html.duckduckgo.com/html/?q=\(encoded)") {
+            var req = URLRequest(url: ddgURL)
+            req.timeoutInterval = 12
+            req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+            if let (data, resp) = try? await BoundedHTTP.read(req, limit: 384 * 1024),
+               (200..<300).contains(resp.statusCode),
+               let html = String(data: data, encoding: .utf8) {
+                let items = Self.parseDuckDuckGoHTML(html, limit: limit)
+                if !items.isEmpty {
+                    let formatted = items.enumerated().map { idx, item in
+                        "\(idx + 1). \(item.title)\n   URL: \(item.link)" + (item.snippet.isEmpty ? "" : "\n   摘要: \(item.snippet)")
+                    }.joined(separator: "\n\n")
+                    return ("Web search results for \"\(query)\":\n\n\(formatted)", nil, true)
+                }
+            }
+        }
+
+        return ("No web search results returned for \"\(query)\". Try refining keywords or answering from existing knowledge.", nil, false)
+    }
+
+    public struct WebSearchResultItem: Equatable, Sendable {
+        public let title: String
+        public let link: String
+        public let snippet: String
+    }
+
+    public static func parseRSSSearchItems(from data: Data, limit: Int = 8) -> [WebSearchResultItem] {
+        final class RSSDelegate: NSObject, XMLParserDelegate {
+            var items: [WebSearchResultItem] = []
+            let limit: Int
+            var inItem = false
+            var currentTag = ""
+            var titleBuf = ""
+            var linkBuf = ""
+            var descBuf = ""
+
+            init(limit: Int) { self.limit = limit }
+
+            func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
+                let tag = elementName.lowercased()
+                if tag == "item" {
+                    inItem = true
+                    currentTag = ""
+                    titleBuf = ""
+                    linkBuf = ""
+                    descBuf = ""
+                } else if inItem && (tag == "title" || tag == "link" || tag == "description") {
+                    currentTag = tag
+                }
+            }
+
+            func parser(_ parser: XMLParser, foundCharacters string: String) {
+                guard inItem else { return }
+                switch currentTag {
+                case "title": titleBuf += string
+                case "link": linkBuf += string
+                case "description": descBuf += string
+                default: break
+                }
+            }
+
+            func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
+                guard inItem, let string = String(data: CDATABlock, encoding: .utf8) else { return }
+                switch currentTag {
+                case "title": titleBuf += string
+                case "link": linkBuf += string
+                case "description": descBuf += string
+                default: break
+                }
+            }
+
+            func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+                let tag = elementName.lowercased()
+                if tag == "item", inItem {
+                    inItem = false
+                    currentTag = ""
+                    let title = LocalSandboxToolEngine.stripMarkupTags(titleBuf).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let link = linkBuf.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let desc = LocalSandboxToolEngine.stripMarkupTags(descBuf).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !title.isEmpty && !link.isEmpty && items.count < limit {
+                        items.append(WebSearchResultItem(title: title, link: link, snippet: String(desc.prefix(260))))
+                    }
+                } else if inItem && tag == currentTag {
+                    currentTag = ""
+                }
+            }
+        }
+        let delegate = RSSDelegate(limit: limit)
+        let parser = XMLParser(data: data)
+        parser.delegate = delegate
+        parser.parse()
+        return delegate.items
+    }
+
+    private static func parseDuckDuckGoHTML(_ html: String, limit: Int) -> [WebSearchResultItem] {
+        guard let linkRegex = try? NSRegularExpression(
+            pattern: #"<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)</a>"#,
+            options: [.caseInsensitive]
+        ) else { return [] }
+        let ns = html as NSString
+        let matches = linkRegex.matches(in: html, range: NSRange(location: 0, length: ns.length))
+        var out: [WebSearchResultItem] = []
+        for m in matches.prefix(limit) where m.numberOfRanges >= 3 {
+            let rawHref = ns.substring(with: m.range(at: 1))
+            let title = stripMarkupTags(ns.substring(with: m.range(at: 2))).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty, !rawHref.isEmpty else { continue }
+            var cleanURL = rawHref
+            if let comps = URLComponents(string: rawHref),
+               let uddg = comps.queryItems?.first(where: { $0.name == "uddg" })?.value {
+                cleanURL = uddg
+            }
+            out.append(WebSearchResultItem(title: title, link: cleanURL, snippet: ""))
+        }
+        return out
     }
 
     private static func decodeTextData(_ data: Data) -> String? {
@@ -803,24 +964,49 @@ public struct LocalSandboxToolEngine: Sendable {
         allowSystemActions: Bool,
         hasBoundWorkspace: Bool = false,
         allowOfficeDocuments: Bool = false,
-        allowPlaceSearch: Bool = false
+        allowPlaceSearch: Bool = false,
+        allowWebSearch: Bool = false
     ) -> [[String: Any]] {
-        let includeChatDirectTools = !taskMode.allowsTools && ((allowOfficeDocuments && allowWrite) || allowPlaceSearch)
+        let includeChatDirectTools = !taskMode.allowsTools && ((allowOfficeDocuments && allowWrite) || allowPlaceSearch || (allowWebSearch && allowNetwork))
         guard taskMode.allowsTools || includeChatDirectTools else { return [] }
         var tools: [[String: Any]] = []
+
+        if allowWebSearch && allowNetwork {
+            tools.append([
+                "type": "function",
+                "function": [
+                    "name": "web_search",
+                    "description": "Search the public internet for companies, organizations, news, documentation, facts, people, and general knowledge. Prefer web_search for any research or information lookup (NEVER substitute search_places for web research).",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "query": [
+                                "type": "string",
+                                "description": "Search query keywords (e.g. '厦门 纸猴子 公司 工商 官网', 'Swift 6 concurrency guide')",
+                            ],
+                            "count": [
+                                "type": "integer",
+                                "description": "Optional number of results to return (1-10, default 6).",
+                            ],
+                        ],
+                        "required": ["query"],
+                    ],
+                ],
+            ])
+        }
 
         if allowPlaceSearch {
             tools.append([
                 "type": "function",
                 "function": [
                     "name": "search_places",
-                    "description": "Search real verified nearby or city restaurants, food spots, cafes, nightlife, attractions, and fun places using Apple Maps / AutoNavi (高德) POI data, and automatically render interactive tappable address cards with thumbnails and one-tap 高德地图 / 百度地图 / Apple Maps navigation buttons directly inside the conversation. ALWAYS call this tool whenever the user asks where to eat, drink, hang out, or visit.",
+                    "description": "Search physical nearby stores, restaurants, cafes, or attractions using Apple Maps / AutoNavi POI data. ONLY call this tool (at most once per turn) when the user explicitly asks for physical addresses, nearby shops/food, or map navigation. NEVER call this for company background research, general knowledge, or when the user asks not to use maps.",
                     "parameters": [
                         "type": "object",
                         "properties": [
                             "query": [
                                 "type": "string",
-                                "description": "What kind of place to search for (e.g. '美食 餐厅', '火锅', '咖啡馆', '好玩 景点', '酒吧 夜生活', 'ramen', '歌舞伎町 遊び')",
+                                "description": "What kind of place to search for (e.g. '美食 餐厅', '火锅', '咖啡馆', '好玩 景点', '肯德基')",
                             ],
                             "location": [
                                 "type": "string",
@@ -1093,7 +1279,8 @@ public struct LocalSandboxToolEngine: Sendable {
         allowSystemActions: Bool,
         hasBoundWorkspace: Bool = false,
         allowOfficeDocuments: Bool = false,
-        allowPlaceSearch: Bool = false
+        allowPlaceSearch: Bool = false,
+        allowWebSearch: Bool = false
     ) -> Data? {
         let arr = toolsSchema(
             taskMode: taskMode,
@@ -1105,7 +1292,8 @@ public struct LocalSandboxToolEngine: Sendable {
             allowSystemActions: allowSystemActions,
             hasBoundWorkspace: hasBoundWorkspace,
             allowOfficeDocuments: allowOfficeDocuments,
-            allowPlaceSearch: allowPlaceSearch
+            allowPlaceSearch: allowPlaceSearch,
+            allowWebSearch: allowWebSearch
         )
         guard !arr.isEmpty else { return nil }
         return try? JSONSerialization.data(withJSONObject: arr)

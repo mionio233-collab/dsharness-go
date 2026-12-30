@@ -1203,3 +1203,161 @@ private struct PlaceCardThumbnailView: View {
         }
     }
 }
+
+/// Unobtrusive, collapsed-by-default compact location disclosure bar for normal text chat messages.
+/// Prevents giant Live-Voice-style stacked map walls from hijacking text conversations while keeping
+/// one-tap 高德 / 百度 / Apple Maps navigation available on demand.
+struct ChatCompactPlacesBar: View {
+    @Environment(AppStore.self) private var store
+    let places: [PlaceCardItem]
+    let dark: Bool
+    var onOpenWebsite: ((URL) -> Void)? = nil
+    var onCopyToast: ((String) -> Void)? = nil
+
+    @State private var isExpanded = false
+    @State private var selectedPlaceForMap: PlaceCardItem?
+    @State private var installedMapApps: [MapAppKind] = [.apple]
+
+    var body: some View {
+        let previewNames = places.prefix(2).map(\.name).joined(separator: "、")
+        let suffix = places.count > 2 ? " 等 \(places.count) 处" : ""
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(.snappy(duration: 0.22)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "mappin.and.ellipse")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color(hex: 0x2563EB))
+                    Text("\(previewNames)\(suffix)")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(dark ? Color.white.opacity(0.86) : Color(hex: 0x334155))
+                        .lineLimit(1)
+                    Spacer(minLength: 6)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(dark ? Color.white.opacity(0.07) : Color(hex: 0xF1F5F9))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06), lineWidth: 0.6)
+                )
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(places) { place in
+                        Button {
+                            installedMapApps = MapAppLauncher.installedApps()
+                            selectedPlaceForMap = place
+                        } label: {
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text(place.name)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(dark ? Color.white.opacity(0.94) : Color(hex: 0x0F172A))
+                                            .lineLimit(1)
+                                        if let dist = place.formattedDistance {
+                                            Text(dist)
+                                                .font(.caption2.weight(.medium))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    if !place.address.isEmpty {
+                                        Text(place.address)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                Spacer(minLength: 8)
+                                HStack(spacing: 4) {
+                                    Image(systemName: "location.north.fill")
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .foregroundStyle(Color(hex: 0x2563EB))
+                                    Text(MapAppLauncher.primaryMapBadgeLabel(installedMapApps))
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(dark ? Color.white.opacity(0.84) : Color(hex: 0x334155))
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(dark ? Color.white.opacity(0.10) : Color.black.opacity(0.05)))
+                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 8)
+                            .background(
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .fill(dark ? Color.white.opacity(0.05) : Color.white.opacity(0.90))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .strokeBorder(dark ? Color.white.opacity(0.09) : Color.black.opacity(0.06), lineWidth: 0.6)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .onAppear {
+            installedMapApps = MapAppLauncher.installedApps()
+        }
+        .confirmationDialog(
+            selectedPlaceForMap?.name ?? store.t("选择地图应用导航"),
+            isPresented: Binding(
+                get: { selectedPlaceForMap != nil },
+                set: { if !$0 { selectedPlaceForMap = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let place = selectedPlaceForMap {
+                ForEach(installedMapApps) { app in
+                    Button(app == .amap ? store.t("使用高德地图打开") : String(format: store.t("使用%@打开"), "\(app.displayNameZh)")) {
+                        MapAppLauncher.open(place: place, in: app)
+                        selectedPlaceForMap = nil
+                    }
+                }
+                if let urlStr = place.sourceURLString, let url = URL(string: urlStr) {
+                    Button(store.t("打开地点主页")) {
+                        if let onOpenWebsite {
+                            onOpenWebsite(url)
+                        } else {
+                            #if canImport(UIKit)
+                            UIApplication.shared.open(url)
+                            #endif
+                        }
+                        selectedPlaceForMap = nil
+                    }
+                }
+                Button(store.t("复制地址")) {
+                    #if canImport(UIKit)
+                    let full = place.address.isEmpty ? place.name : "\(place.name) \(place.address)"
+                    UIPasteboard.general.string = full
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    #endif
+                    onCopyToast?(String(format: store.t("已复制地址：%@"), "\(place.name)"))
+                    selectedPlaceForMap = nil
+                }
+                Button(store.t("取消"), role: .cancel) {
+                    selectedPlaceForMap = nil
+                }
+            }
+        } message: {
+            if let place = selectedPlaceForMap, !place.address.isEmpty {
+                Text(place.address)
+            }
+        }
+    }
+}

@@ -102,6 +102,7 @@ extension AppStore {
             sysParts.append("## Skill: \(skill.name)\n\(skill.content)")
         }
         let canWriteImages = task.allowWrite && task.allowImageGeneration && multimodalSettings.image.isConfigured
+        let allowPlaceSearchForTask = task.allowNetwork && LivePlaceQueryDetector.shouldEnablePlaceSearchTool(for: task.prompt)
         let toolsPayloadData = LocalSandboxToolEngine.toolsSchemaData(
             taskMode: .smart,
             allowWrite: task.allowWrite,
@@ -110,8 +111,19 @@ extension AppStore {
             allowMusic: false,
             allowVideo: false,
             allowSystemActions: false,
-            allowPlaceSearch: task.allowNetwork
+            allowPlaceSearch: allowPlaceSearchForTask,
+            allowWebSearch: task.allowNetwork
         )
+
+        let autoKeepAliveToken = "auto-\(run.id.prefix(8))"
+        if enableSystemSideEffects {
+            BackgroundStreamKeepAlive.shared.beginStream(autoKeepAliveToken)
+        }
+        defer {
+            if enableSystemSideEffects {
+                BackgroundStreamKeepAlive.shared.endStream(autoKeepAliveToken)
+            }
+        }
 
         var collected = ""
         var extraTurns: [AgentWireMessage] = []

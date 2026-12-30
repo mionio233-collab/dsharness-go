@@ -265,10 +265,16 @@ struct DSHarnessGoApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     store.isAppInBackground = (phase != .active)
                     if phase == .active {
+                        BackgroundStreamKeepAlive.shared.sceneDidBecomeActive()
                         store.drainPendingIntents()
                         store.refreshSystemPermissionsTrigger += 1
                         store.handleAppReturnedToForeground()
+                    } else if phase == .inactive {
+                        // Arm background keep-alive immediately on `.inactive` (right as the user presses
+                        // the power/lock button or begins swiping away) BEFORE iOS suspends open sockets!
+                        BackgroundStreamKeepAlive.shared.sceneDidLeaveForeground()
                     } else if phase == .background {
+                        BackgroundStreamKeepAlive.shared.sceneDidLeaveForeground()
                         store.flushConversationPersistence()
                         store.scheduleNextBackgroundAutomationRefresh()
                     }
