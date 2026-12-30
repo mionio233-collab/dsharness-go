@@ -726,9 +726,10 @@ object OnDeviceNeuralTtsEngine {
         override fun invoke(samples: FloatArray): Int = if (cancelled.get()) 0 else 1
     }
 
-    // Cache decoded 24k reference PCM & auto-transcribed prompt by path+mtime so ZipVoice skips re-decoding every sentence
+    // Bounded LRU cache of decoded 24k reference PCM & auto-transcribed prompt by path+mtime
     private data class CachedRef(val samples24k: FloatArray, val transcript: String)
-    private val refCache = ConcurrentHashMap<String, CachedRef>()
+    private val refCacheLock = Any()
+    private val refCache = android.util.LruCache<String, CachedRef>(4)
 
     fun cancelCurrentSynthesis() {
         activeCancelFlag?.set(true)
@@ -736,7 +737,9 @@ object OnDeviceNeuralTtsEngine {
 
     fun invalidateCachedVoiceRef(path: String?) {
         if (path.isNullOrBlank()) return
-        refCache.keys.filter { it.startsWith("$path::") }.forEach { refCache.remove(it) }
+        synchronized(refCacheLock) {
+            refCache.snapshot().keys.filter { it.startsWith("$path::") }.forEach { refCache.remove(it) }
+        }
     }
 
     fun warmUpIfInstalled(context: Context, engine: TtsEngineKind) {
@@ -802,7 +805,7 @@ object OnDeviceNeuralTtsEngine {
                 return Result.failure(IllegalStateException("参考音频文件不存在"))
             }
             val key = "${refFile.absolutePath}::${refFile.length()}::${refFile.lastModified()}::${voice.referenceTranscript.orEmpty()}"
-            zipRef = refCache[key] ?: withContext(Dispatchers.IO) {
+            zipRef = synchronized(refCacheLock) { refCache.get(key) } ?: withContext(Dispatchers.IO) {
                 val pcm24k = AudioReferenceDecoder.decodeToMono24kFloat(refFile, maxSeconds = 12.0)
                     ?: return@withContext null
                 var promptText = voice.referenceTranscript?.trim().orEmpty()
@@ -813,7 +816,7 @@ object OnDeviceNeuralTtsEngine {
                 if (promptText.isEmpty()) {
                     promptText = "你好，这是一段自然清晰的参考语音。"
                 }
-                CachedRef(pcm24k, promptText).also { refCache[key] = it }
+                CachedRef(pcm24k, promptText).also { synchronized(refCacheLock) { refCache.put(key, it) } }
             }
             if (zipRef == null) {
                 return Result.failure(IllegalStateException("参考音频解码失败，请重新上传 MP3 / WAV / M4A"))
@@ -881,11 +884,20 @@ object OnDeviceNeuralTtsEngine {
             }
             try {
                 future.get()
+            } catch (e: CancellationException) {
+                cancelFlag.set(true)
+                future.cancel(true)
+                throw e
             } catch (e: InterruptedException) {
                 cancelFlag.set(true)
+                future.cancel(true)
                 Result.failure(CancellationException("interrupted"))
             } catch (e: Exception) {
                 Result.failure(e)
+            } finally {
+                if (activeCancelFlag === cancelFlag) {
+                    activeCancelFlag = null
+                }
             }
         }
     }

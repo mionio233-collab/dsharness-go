@@ -714,16 +714,6 @@ fun ChatScreen(
         androidx.activity.compose.BackHandler(sidebarOpen) { sidebarOpen = false }
         return
     }
-    val automationReturn by io.github.hakunm.deepseekharness.automation.AutomationNavigation.pendingRun.collectAsState()
-    val automationContext = LocalContext.current
-    LaunchedEffect(automationReturn, local?.busy) {
-        val id = automationReturn
-        if (id != null && local != null && !local.busy) {
-            val run = io.github.hakunm.deepseekharness.automation.AutomationStore.get(automationContext).state.value.runs.find { it.id == id }
-            if (run != null && local.openAutomationRun(run)) showAutomation = false
-            io.github.hakunm.deepseekharness.automation.AutomationNavigation.pendingRun.value = null
-        }
-    }
     if (showAutomation && local != null) {
         io.github.hakunm.deepseekharness.ui.glass.LiquidGlassSceneHost(
             baseColor = DswTheme.colors.bgBase,

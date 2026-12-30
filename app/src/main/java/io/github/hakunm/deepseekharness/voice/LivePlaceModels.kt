@@ -155,7 +155,18 @@ object MapNavigationUriBuilder {
 
     fun isLikelyMainlandChina(latitude: Double, longitude: Double): Boolean {
         if (latitude !in 18.15..53.55 || longitude !in 73.50..135.10) return false
+        // Exclude Taiwan
         if (latitude in 21.8..25.4 && longitude in 119.9..122.1) return false
+        // Exclude Hong Kong (tight northern bound 22.50 keeps Shenzhen Futian 22.54°N in mainland)
+        if (latitude in 22.13..22.50 && longitude in 113.83..114.44) return false
+        // Exclude Macau
+        if (latitude in 22.10..22.22 && longitude in 113.52..113.60) return false
+        // Exclude South Korea / southern Korean Peninsula
+        if (latitude in 33.0..38.8 && longitude in 124.5..131.0) return false
+        // Exclude Okinawa / Ryukyu Islands
+        if (latitude in 24.0..28.5 && longitude in 122.5..131.5) return false
+        // Exclude Japan (Honshu/Kyushu/Shikoku/Hokkaido south of Heilongjiang border)
+        if (longitude > 128.0 && latitude < 42.5) return false
         return true
     }
 
@@ -207,9 +218,15 @@ object MapNavigationUriBuilder {
         return ret
     }
 
+    private fun encodeUriPart(value: String): String =
+        URLEncoder.encode(value, "UTF-8")
+            .replace("+", "%20")
+            .replace("(", "%28")
+            .replace(")", "%29")
+
     fun buildUriString(place: PlaceCardItem, app: AndroidMapAppKind): String {
-        val encName = URLEncoder.encode(place.name, "UTF-8")
-        val encAddr = URLEncoder.encode(place.address, "UTF-8")
+        val encName = encodeUriPart(place.name)
+        val encAddr = encodeUriPart(place.address)
         val (gLat, gLon) = if (place.isGCJ02) place.latitude to place.longitude else wgs84ToGCJ02(place.latitude, place.longitude)
         val (wLat, wLon) = if (place.isGCJ02) gcj02ToWGS84(place.latitude, place.longitude) else place.latitude to place.longitude
         val gLatStr = String.format(Locale.US, "%.6f", gLat)
@@ -533,11 +550,18 @@ data class LivePlaceSearchResult(
  */
 object AndroidLivePlaceService {
     private val json = Json { ignoreUnknownKeys = true }
+    private const val MAX_THUMBNAIL_BYTES = 5 * 1024 * 1024
+    private const val MAX_THUMBNAIL_DIM_PX = 640
     private val http = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(7, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
-    private val thumbnailCache = ConcurrentHashMap<String, Bitmap>()
+    private val thumbnailCacheLock = Any()
+    private val thumbnailCache = object : android.util.LruCache<String, Bitmap>(8 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = maxOf(1024, value.allocationByteCount)
+    }
 
     fun hasLocationPermission(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
@@ -1072,40 +1096,54 @@ object AndroidLivePlaceService {
      * 3) Direct retina AutoNavi street-map tile (China) / OSM Slippy tile (Global) with crimson location pin
      */
     suspend fun loadThumbnailBitmap(place: PlaceCardItem): Bitmap? = withContext(Dispatchers.IO) {
-        val cacheKey = "${place.id}::${place.thumbnailUrl.orEmpty()}"
-        thumbnailCache[cacheKey]?.let { return@withContext it }
-
-        // Tier 1: Direct web/Wikipedia photo
-        place.thumbnailUrl?.takeIf { it.startsWith("http") }?.let { url ->
-            fetchBitmap(url)?.let { bmp ->
-                thumbnailCache[cacheKey] = bmp
+        val photoUrl = place.thumbnailUrl?.takeIf { it.startsWith("https://", ignoreCase = true) }
+        if (photoUrl != null) {
+            val photoKey = "photo::$photoUrl"
+            synchronized(thumbnailCacheLock) { thumbnailCache.get(photoKey) }?.let { return@withContext it }
+            fetchBitmap(photoUrl)?.let { bmp ->
+                synchronized(thumbnailCacheLock) { thumbnailCache.put(photoKey, bmp) }
                 return@withContext bmp
             }
         }
 
-        // Tier 2: Direct street-map tile (AutoNavi in China / OSM globally) with crisp red map pin!
-        fetchDirectMapTileWithPin(place)?.let { bmp ->
-            thumbnailCache[cacheKey] = bmp
-            return@withContext bmp
-        }
-        null
+        // Tier 2: Standard OpenStreetMap Slippy tile (WGS-84) with crisp red map pin, cached by stable tile coords
+        fetchDirectMapTileWithPin(place)
     }
 
     private fun fetchBitmap(url: String): Bitmap? = runCatching {
-        val req = Request.Builder().url(url).header("User-Agent", "DSHarnessGo-Android/1.2").get().build()
-        http.newCall(req).execute().use { resp ->
+        val safeUrl = io.github.hakunm.deepseekharness.local.NetworkSafety.validateSafeHttpUrl(url, requireHttps = true)
+        val req = Request.Builder()
+            .url(safeUrl)
+            .header("User-Agent", "DSHarnessGo-Android/1.3 (+https://github.com/mionio233-collab/dsharness-go)")
+            .get()
+            .build()
+        io.github.hakunm.deepseekharness.local.NetworkSafety.executeWithSafeRedirects(http, req, requireHttps = true).use { resp ->
             if (!resp.isSuccessful) return@use null
-            val bytes = resp.body?.bytes() ?: return@use null
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            val bytes = io.github.hakunm.deepseekharness.local.NetworkSafety.readBoundedBytes(
+                resp,
+                maxBytes = MAX_THUMBNAIL_BYTES,
+                failOnExceed = true,
+            )
+            decodeDownsampledBitmap(bytes, MAX_THUMBNAIL_DIM_PX)
         }
     }.getOrNull()
+
+    private fun decodeDownsampledBitmap(bytes: ByteArray, maxDim: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
+            sample *= 2
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+    }
 
     private fun fetchDirectMapTileWithPin(place: PlaceCardItem): Bitmap? {
         val zoom = 16
         val n = 2.0.pow(zoom)
-        val inChina = MapNavigationUriBuilder.isLikelyMainlandChina(place.latitude, place.longitude)
-        val (tileLat, tileLon) = if (inChina && !place.isGCJ02) {
-            MapNavigationUriBuilder.wgs84ToGCJ02(place.latitude, place.longitude)
+        val (tileLat, tileLon) = if (place.isGCJ02) {
+            MapNavigationUriBuilder.gcj02ToWGS84(place.latitude, place.longitude)
         } else {
             place.latitude to place.longitude
         }
@@ -1117,11 +1155,10 @@ object AndroidLivePlaceService {
         val fracX = (xFloat - tileX).toFloat()
         val fracY = (yFloat - tileY).toFloat()
 
-        val tileUrl = if (inChina) {
-            "https://webrd01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=8&x=$tileX&y=$tileY&z=$zoom"
-        } else {
-            "https://tile.openstreetmap.org/$zoom/$tileX/$tileY.png"
-        }
+        val cacheKey = "tile::$zoom:$tileX:$tileY:${(fracX * 16).toInt()}:${(fracY * 16).toInt()}"
+        synchronized(thumbnailCacheLock) { thumbnailCache.get(cacheKey) }?.let { return it }
+
+        val tileUrl = "https://tile.openstreetmap.org/$zoom/$tileX/$tileY.png"
         val tile = fetchBitmap(tileUrl) ?: return null
         return runCatching {
             val outW = 318
@@ -1145,6 +1182,7 @@ object AndroidLivePlaceService {
             canvas.drawCircle(px, py, 10f, paint)
             paint.color = Color.WHITE
             canvas.drawCircle(px, py, 3.6f, paint)
+            synchronized(thumbnailCacheLock) { thumbnailCache.put(cacheKey, out) }
             out
         }.getOrNull()
     }

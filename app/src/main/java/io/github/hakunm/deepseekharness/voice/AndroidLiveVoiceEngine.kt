@@ -1,11 +1,15 @@
 package io.github.hakunm.deepseekharness.voice
 
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
@@ -100,6 +104,61 @@ class AndroidLiveVoiceEngine(
     private val settingsStore = LiveVoiceSettingsStore.get(appContext)
     private var previousAudioMode: Int? = null
     private var communicationRoutingActive: Boolean = false
+    private var activeAudioFocusRequest: AudioFocusRequest? = null
+    private var audioDeviceCallbackRegistered: Boolean = false
+    private var noisyReceiverRegistered: Boolean = false
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            mainHandler.post {
+                if (!disposed) stopSpeakingOnly(markInterrupted = true)
+            }
+        }
+    }
+
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            if (communicationRoutingActive) refreshCommunicationOutputRoute()
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            if (communicationRoutingActive) refreshCommunicationOutputRoute()
+        }
+    }
+
+    private val becomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && !disposed) {
+                mainHandler.post {
+                    if (!disposed) stopSpeakingOnly(markInterrupted = true)
+                }
+            }
+        }
+    }
+
+    private fun refreshCommunicationOutputRoute() {
+        val am = audioManager ?: return
+        runCatching {
+            if (isHeadsetOrBluetoothConnected()) {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    am.clearCommunicationDevice()
+                } else {
+                    @Suppress("DEPRECATION")
+                    am.isSpeakerphoneOn = false
+                }
+            } else {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    val speaker = am.availableCommunicationDevices.firstOrNull {
+                        it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                    }
+                    if (speaker != null) am.setCommunicationDevice(speaker)
+                } else {
+                    @Suppress("DEPRECATION")
+                    am.isSpeakerphoneOn = true
+                }
+            }
+        }
+    }
 
     private fun isHeadsetOrBluetoothConnected(): Boolean {
         val am = audioManager ?: return false
@@ -119,18 +178,30 @@ class AndroidLiveVoiceEngine(
         runCatching {
             previousAudioMode = am.mode
             am.mode = AudioManager.MODE_IN_COMMUNICATION
-            if (!isHeadsetOrBluetoothConnected()) {
-                if (Build.VERSION.SDK_INT >= 31) {
-                    val speaker = am.availableCommunicationDevices.firstOrNull {
-                        it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-                    }
-                    if (speaker != null) {
-                        am.setCommunicationDevice(speaker)
-                    }
-                } else {
-                    @Suppress("DEPRECATION")
-                    am.isSpeakerphoneOn = true
-                }
+            val focusReq = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build(),
+                )
+                .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
+                .build()
+            am.requestAudioFocus(focusReq)
+            activeAudioFocusRequest = focusReq
+            refreshCommunicationOutputRoute()
+            if (!audioDeviceCallbackRegistered) {
+                am.registerAudioDeviceCallback(audioDeviceCallback, mainHandler)
+                audioDeviceCallbackRegistered = true
+            }
+            if (!noisyReceiverRegistered) {
+                ContextCompat.registerReceiver(
+                    appContext,
+                    becomingNoisyReceiver,
+                    IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                    ContextCompat.RECEIVER_NOT_EXPORTED,
+                )
+                noisyReceiverRegistered = true
             }
             communicationRoutingActive = true
         }
@@ -138,6 +209,18 @@ class AndroidLiveVoiceEngine(
 
     private fun restoreLiveAudioRouting() {
         val am = audioManager ?: return
+        if (noisyReceiverRegistered) {
+            noisyReceiverRegistered = false
+            runCatching { appContext.unregisterReceiver(becomingNoisyReceiver) }
+        }
+        if (audioDeviceCallbackRegistered) {
+            audioDeviceCallbackRegistered = false
+            runCatching { am.unregisterAudioDeviceCallback(audioDeviceCallback) }
+        }
+        activeAudioFocusRequest?.let { req ->
+            activeAudioFocusRequest = null
+            runCatching { am.abandonAudioFocusRequest(req) }
+        }
         if (!communicationRoutingActive) return
         communicationRoutingActive = false
         runCatching {
@@ -216,7 +299,7 @@ class AndroidLiveVoiceEngine(
         }
         val senseVoiceInstalled = SenseVoiceModelManager.isInstalled(appContext)
         val hasHeadset = isHeadsetOrBluetoothConnected()
-        val canSoftDuckNow = activeAudioTrack != null || activeMediaPlayer != null
+        val canSoftDuckNow = synchronized(playbackLock) { activeAudioTrack != null || activeMediaPlayer != null }
         // On loudspeaker with non-duckable Android system TTS and no SenseVoice content gate,
         // raw RMS energy cannot distinguish loudspeaker echo from human speech — skip to guarantee zero self-interruption.
         if (!canSoftDuckNow && !senseVoiceInstalled && !hasHeadset) {
@@ -314,7 +397,7 @@ class AndroidLiveVoiceEngine(
                         consecutiveHits++
                         onsetRmsSamples.add(rms)
                         if (consecutiveHits >= requiredHits) {
-                            val canDuck = activeAudioTrack != null || activeMediaPlayer != null
+                            val canDuck = synchronized(playbackLock) { activeAudioTrack != null || activeMediaPlayer != null }
                             val sortedOnset = onsetRmsSamples.sorted()
                             val preRef = sortedOnset[(sortedOnset.size * 7 / 10).coerceIn(0, sortedOnset.lastIndex)]
                             var physicalPassed = true
@@ -421,8 +504,9 @@ class AndroidLiveVoiceEngine(
 
     private fun setActivePlaybackVolume(gain: Float) {
         val v = gain.coerceIn(0f, 1f)
-        runCatching { activeAudioTrack?.setVolume(v) }
-        runCatching { activeMediaPlayer?.setVolume(v, v) }
+        val (track, player) = synchronized(playbackLock) { activeAudioTrack to activeMediaPlayer }
+        runCatching { track?.setVolume(v) }
+        runCatching { player?.setVolume(v, v) }
     }
 
     private val chunkEndOffsetByUtterance = ConcurrentHashMap<String, Pair<String, Int>>()
@@ -454,6 +538,7 @@ class AndroidLiveVoiceEngine(
     )
     private var cloudQueueChannel: Channel<CloudChunkTask>? = null
     private var cloudPlaybackJob: Job? = null
+    private val playbackLock = Any()
     private var activeAudioTrack: AudioTrack? = null
     private var activeMediaPlayer: MediaPlayer? = null
     private val stopCloudFlag = AtomicBoolean(false)
@@ -1127,7 +1212,7 @@ class AndroidLiveVoiceEngine(
                             track?.let { runCatching { it.stop(); it.release() } }
                             track = createStreamingTrack(payload.sampleRate)
                             trackSampleRate = payload.sampleRate
-                            activeAudioTrack = track
+                            synchronized(playbackLock) { activeAudioTrack = track }
                             track?.play()
                         }
                         withContext(Dispatchers.Main.immediate) {
@@ -1149,7 +1234,7 @@ class AndroidLiveVoiceEngine(
                                 track?.let { runCatching { it.stop(); it.release() } }
                                 track = createStreamingTrack(24_000)
                                 trackSampleRate = 24_000
-                                activeAudioTrack = track
+                                synchronized(playbackLock) { activeAudioTrack = track }
                                 track?.play()
                             }
                             withContext(Dispatchers.Main.immediate) {
@@ -1166,7 +1251,8 @@ class AndroidLiveVoiceEngine(
                     if (audio != null) {
                         // MP3 / non-24k WAV fallback via MediaPlayer
                         track?.let { runCatching { it.stop(); it.release() } }
-                        track = null; trackSampleRate = 0; activeAudioTrack = null
+                        synchronized(playbackLock) { if (activeAudioTrack === track) activeAudioTrack = null }
+                        track = null; trackSampleRate = 0
                         playEncodedBytesSync(audio.bytes, gen, task.turnId, task.endOffset)
                         continue
                     }
@@ -1206,7 +1292,9 @@ class AndroidLiveVoiceEngine(
                         t.release()
                     }
                 }
-                if (activeAudioTrack === track) activeAudioTrack = null
+                synchronized(playbackLock) {
+                    if (activeAudioTrack === track) activeAudioTrack = null
+                }
                 withContext(Dispatchers.Main.immediate) {
                     if (gen == activeTurnGen && !disposed && activeSpeakingTurnId == turnId && pendingUtteranceIds.isEmpty()) {
                         stopBargeInMonitor()
@@ -1335,18 +1423,20 @@ class AndroidLiveVoiceEngine(
         endOffset: Int,
     ) {
         val tmp = File(appContext.cacheDir, "live-tts-${UUID.randomUUID()}.mp3")
+        var mp: MediaPlayer? = null
         try {
             tmp.writeBytes(bytes)
-            val mp = MediaPlayer()
-            activeMediaPlayer = mp
-            mp.setAudioAttributes(
+            val player = MediaPlayer()
+            mp = player
+            synchronized(playbackLock) { activeMediaPlayer = player }
+            player.setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build(),
             )
-            mp.setDataSource(tmp.absolutePath)
-            mp.prepare()
+            player.setDataSource(tmp.absolutePath)
+            player.prepare()
             withContext(Dispatchers.Main.immediate) {
                 if (gen == activeTurnGen && !disposed) {
                     phase = LiveVoicePhase.SPEAKING
@@ -1355,18 +1445,23 @@ class AndroidLiveVoiceEngine(
                     animateRevealTo(turnId, endOffset)
                 }
             }
-            mp.start()
-            while (mp.isPlaying && !stopCloudFlag.get() && gen == activeTurnGen && !disposed) {
+            player.start()
+            while (player.isPlaying && !stopCloudFlag.get() && gen == activeTurnGen && !disposed) {
                 delay(45L)
             }
-            runCatching { mp.stop(); mp.release() }
-            if (activeMediaPlayer === mp) activeMediaPlayer = null
             withContext(Dispatchers.Main.immediate) {
                 stopSpeakingPulse()
                 if (gen == activeTurnGen && !disposed) snapRevealTo(turnId, endOffset)
             }
         } catch (_: Exception) {
         } finally {
+            mp?.let { player ->
+                synchronized(playbackLock) {
+                    if (activeMediaPlayer === player) activeMediaPlayer = null
+                }
+                runCatching { if (player.isPlaying) player.stop() }
+                runCatching { player.release() }
+            }
             runCatching { tmp.delete() }
         }
     }
@@ -1441,10 +1536,19 @@ class AndroidLiveVoiceEngine(
         cloudQueueChannel = null
         cloudPlaybackJob?.cancel()
         cloudPlaybackJob = null
-        runCatching { activeAudioTrack?.pause(); activeAudioTrack?.flush(); activeAudioTrack?.stop(); activeAudioTrack?.release() }
-        activeAudioTrack = null
-        runCatching { activeMediaPlayer?.stop(); activeMediaPlayer?.release() }
-        activeMediaPlayer = null
+        val (trackToRelease, playerToRelease) = synchronized(playbackLock) {
+            val t = activeAudioTrack
+            val p = activeMediaPlayer
+            activeAudioTrack = null
+            activeMediaPlayer = null
+            t to p
+        }
+        if (trackToRelease != null || playerToRelease != null) {
+            scope.launch(Dispatchers.IO) {
+                runCatching { trackToRelease?.pause(); trackToRelease?.flush(); trackToRelease?.stop(); trackToRelease?.release() }
+                runCatching { playerToRelease?.stop(); playerToRelease?.release() }
+            }
+        }
         revealJob?.cancel()
         stopSpeakingPulse()
         pendingUtteranceIds.clear()

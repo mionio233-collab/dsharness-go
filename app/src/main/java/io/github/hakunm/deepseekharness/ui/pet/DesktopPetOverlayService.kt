@@ -165,12 +165,19 @@ class DesktopPetOverlayService : Service() {
         initialPackId: String,
         private val onDrag: (dx: Int, dy: Int, action: Int) -> Unit,
     ) : View(context) {
+        private val appContext = context.applicationContext
         private val handler = Handler(Looper.getMainLooper())
+        private val loaderExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "dsh-pet-sheet-loader").apply { isDaemon = true }
+        }
         private val paint = Paint().apply { isFilterBitmap = false }
         private var packId = initialPackId
-        private var pack: DshPetPackSpec? = DshPetPackCache.loadSpec(context, initialPackId)
+        private var pack: DshPetPackSpec? = DshPetPackCache.loadSpec(appContext, initialPackId)
         private var state = DshPetVisualState.IDLE
         private var frameIdx = 0
+        @Volatile private var cachedSheetKey: String? = null
+        @Volatile private var cachedSheetBitmap: android.graphics.Bitmap? = null
+        @Volatile private var loadingSheetKey: String? = null
         private var lastRawX = 0f
         private var lastRawY = 0f
         private var downRawX = 0f
@@ -193,13 +200,39 @@ class DesktopPetOverlayService : Service() {
         }
 
         init {
+            requestCurrentSheetAsync()
             handler.post(ticker)
+        }
+
+        private fun requestCurrentSheetAsync() {
+            val anim = pack?.resolveAnim(state) ?: return
+            val targetPackId = packId
+            val sheetName = anim.sheet
+            val key = "$targetPackId::$sheetName"
+            if (cachedSheetKey == key && cachedSheetBitmap != null) return
+            if (loadingSheetKey == key) return
+            loadingSheetKey = key
+            runCatching {
+                loaderExecutor.execute {
+                    val bmp = DshPetPackCache.loadSheet(appContext, targetPackId, sheetName)
+                    if (loadingSheetKey == key) {
+                        cachedSheetKey = key
+                        cachedSheetBitmap = bmp
+                        loadingSheetKey = null
+                        postInvalidate()
+                    }
+                }
+            }
         }
 
         fun setPack(id: String) {
             packId = id
-            pack = DshPetPackCache.loadSpec(context, id)
+            pack = DshPetPackCache.loadSpec(appContext, id)
+            cachedSheetKey = null
+            cachedSheetBitmap = null
+            loadingSheetKey = null
             frameIdx = 0
+            requestCurrentSheetAsync()
             invalidate()
         }
 
@@ -207,18 +240,30 @@ class DesktopPetOverlayService : Service() {
             if (state == next) return
             state = next
             frameIdx = 0
+            requestCurrentSheetAsync()
             invalidate()
         }
 
         fun stopAnimation() {
-            handler.removeCallbacks(ticker)
+            handler.removeCallbacksAndMessages(null)
+            loadingSheetKey = null
+            loaderExecutor.shutdownNow()
+        }
+
+        override fun onDetachedFromWindow() {
+            stopAnimation()
+            super.onDetachedFromWindow()
         }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             val spec = pack ?: return
             val anim = spec.resolveAnim(state) ?: return
-            val bmp = DshPetPackCache.loadSheet(context, packId, anim.sheet) ?: return
+            val expectedKey = "$packId::${anim.sheet}"
+            if (cachedSheetKey != expectedKey) {
+                requestCurrentSheetAsync()
+            }
+            val bmp = cachedSheetBitmap?.takeIf { !it.isRecycled } ?: return
             if (anim.frames.isEmpty()) return
             val cell = anim.frames[frameIdx % anim.frames.size].index
             val col = cell % anim.cols

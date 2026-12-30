@@ -46,14 +46,19 @@ object LiveEmotionCue {
         "giddy", "flustered", "startled", "panicked", "exhausted", "tired", "sleepy", "annoyed", "furious",
         "pleading", "begging", "mysterious", "urgent", "narrator",
         // Tones
-        "in", "shouting", "screaming", "whispering", "whisper", "whispers", "soft", "emphasis", "quietly", "loudly",
+        "shouting", "screaming", "whispering", "whisper", "whispers", "soft", "emphasis", "quietly", "loudly",
         // Human sounds
         "laughing", "laugh", "laughs", "chuckling", "chuckle", "chuckles", "giggling", "giggle", "giggles",
         "sobbing", "sob", "sobs", "crying", "cry", "cries", "sighing", "sigh", "sighs", "groaning", "groan",
-        "panting", "gasping", "gasp", "gasps", "yawning", "yawn", "snoring", "clear", "sniffling", "sniffle",
-        "sniffles", "voice", "holding", "choking", "trembling", "shaky", "breathless", "exhale", "inhale",
-        // Atmosphere & pauses
-        "audience", "background", "crowd", "break", "long-break", "pause", "short", "long",
+        "panting", "gasping", "gasp", "gasps", "yawning", "yawn", "snoring", "sniffling", "sniffle",
+        "sniffles", "choking", "trembling", "shaky", "breathless", "exhale", "inhale",
+        // Pauses (keep Fish Audio break / long-break; multi-word phrases handled via exactCuePhrases)
+        "break", "long-break",
+    )
+
+    private val exactCuePhrases: Set<String> = setOf(
+        "voice breaking", "holding back tears", "clear throat", "clearing throat",
+        "short pause", "long pause", "audience laughing", "background noise", "background music", "crowd cheering",
     )
 
     private val modifiers: Set<String> = setOf(
@@ -63,7 +68,9 @@ object LiveEmotionCue {
     private val cueRegex = Regex("""[ \t]?\[([A-Za-z][A-Za-z ,'\-]{0,60})\](?!\()[ \t]?""")
 
     fun isCueBody(body: String): Boolean {
-        val words = body.lowercase(Locale.ROOT).split(' ', ',').filter { it.isNotEmpty() }
+        val normalizedPhrase = body.trim().lowercase(Locale.ROOT).replace(Regex("""\s+"""), " ")
+        if (normalizedPhrase in exactCuePhrases) return true
+        val words = normalizedPhrase.split(' ', ',').filter { it.isNotEmpty() }
         if (words.isEmpty()) return false
         for (word in words) {
             if (word in modifiers) continue
@@ -310,12 +317,39 @@ object MiniMsgPack {
 
 /** Multi-engine Cloud Expressive TTS client (Fish Audio s3-pro, MiniMax, SiliconFlow, OpenAI-compatible). */
 object ExpressiveTtsClient {
+    private const val MAX_AUDIO_RESPONSE_BYTES = 15 * 1024 * 1024
     private val json = Json { ignoreUnknownKeys = true }
     private val http = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(25, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
+
+    internal fun isFishCloudHost(url: String): Boolean {
+        val host = runCatching { java.net.URI(url.trim()).host?.lowercase(Locale.ROOT) }.getOrNull().orEmpty()
+        return host == "fish.audio" || host.endsWith(".fish.audio")
+    }
+
+    internal fun isSelfHostedLanHost(url: String): Boolean {
+        val host = runCatching { java.net.URI(url.trim()).host?.lowercase(Locale.ROOT) }.getOrNull().orEmpty()
+        if (host.isEmpty()) return false
+        if (host.startsWith("192.168.") || host.startsWith("10.")) return true
+        val parts = host.split('.')
+        if (parts.size == 4 && parts[0] == "172") {
+            val second = parts[1].toIntOrNull() ?: -1
+            if (second in 16..31) return true
+        }
+        return host.endsWith(".local") || host.endsWith(".lan")
+    }
+
+    internal fun validateEndpoint(endpoint: String, allowSelfHostedHttp: Boolean = true): String {
+        val requireHttps = !(allowSelfHostedHttp && isSelfHostedLanHost(endpoint))
+        return io.github.hakunm.deepseekharness.local.NetworkSafety
+            .validateSafeHttpUrl(endpoint, requireHttps = requireHttps)
+            .toString()
+    }
 
     data class SynthesizedAudio(
         val bytes: ByteArray,
@@ -344,13 +378,14 @@ object ExpressiveTtsClient {
             -> error("Local engine does not use HTTP client")
 
             TtsEngineKind.FISH_AUDIO -> {
-                val isCloud = baseUrl.lowercase(Locale.ROOT).contains("fish.audio")
+                val isCloud = isFishCloudHost(baseUrl)
                 if (isCloud && token.isEmpty()) throw ExpressiveTtsHttpException(401, "尚未配置 Fish Audio API Key")
-                val endpoint = when {
+                val rawEndpoint = when {
                     baseUrl.endsWith("/v1/tts") -> baseUrl
                     baseUrl.endsWith("/v1") -> "$baseUrl/tts"
                     else -> "$baseUrl/v1/tts"
                 }
+                val endpoint = validateEndpoint(rawEndpoint, allowSelfHostedHttp = !isCloud)
                 val refId = voice.resolvedVoiceId(TtsEngineKind.FISH_AUDIO, model)
                 val latencyMode = if (lowLatency) "low" else "balanced"
                 val fishText = if (model.equals("s1", ignoreCase = true)) LiveEmotionCue.stripCues(trimmed) else trimmed
@@ -402,7 +437,10 @@ object ExpressiveTtsClient {
 
             TtsEngineKind.MINIMAX -> {
                 if (token.isEmpty()) throw ExpressiveTtsHttpException(401, "尚未配置 MiniMax API Key")
-                val endpoint = if (baseUrl.endsWith("/t2a_v2")) baseUrl else "$baseUrl/t2a_v2"
+                val endpoint = validateEndpoint(
+                    if (baseUrl.endsWith("/t2a_v2")) baseUrl else "$baseUrl/t2a_v2",
+                    allowSelfHostedHttp = false,
+                )
                 val voiceId = voice.resolvedVoiceId(TtsEngineKind.MINIMAX, model).ifEmpty { "female-shaonv" }
                 val cleanText = LiveEmotionCue.stripCues(trimmed)
                 val bodyJson = buildJsonObject {
@@ -437,20 +475,22 @@ object ExpressiveTtsClient {
                         throw ExpressiveTtsHttpException(statusCode, msg)
                     }
                     val hexAudio = (obj["data"] as? JsonObject)?.get("audio")?.jsonPrimitive?.contentOrNull
-                    if (!hexAudio.isNullOrBlank()) {
-                        val decoded = decodeHex(hexAudio)
-                        if (decoded != null && decoded.size > 128) {
-                            return@withContext SynthesizedAudio(decoded, isWav24k = false)
-                        }
+                    val decoded = hexAudio?.takeIf { it.isNotBlank() }?.let(::decodeHex)
+                    if (decoded != null && decoded.size > 128) {
+                        return@withContext SynthesizedAudio(decoded, isWav24k = false)
                     }
+                    throw ExpressiveTtsHttpException(502, "MiniMax 未返回有效音频数据")
                 }
                 SynthesizedAudio(raw, isWav24k = false)
             }
 
             TtsEngineKind.SILICON_FLOW, TtsEngineKind.OPENAI_COMPATIBLE -> {
-                val isLocal = baseUrl.contains("127.0.0.1") || baseUrl.contains("localhost") || baseUrl.contains("192.168.")
-                if (!isLocal && token.isEmpty()) throw ExpressiveTtsHttpException(401, "尚未配置 ${settings.ttsEngine.shortLabelZh} API Key")
-                val endpoint = if (baseUrl.endsWith("/audio/speech")) baseUrl else "$baseUrl/audio/speech"
+                val isSelfHosted = isSelfHostedLanHost(baseUrl)
+                if (!isSelfHosted && token.isEmpty()) throw ExpressiveTtsHttpException(401, "尚未配置 ${settings.ttsEngine.shortLabelZh} API Key")
+                val endpoint = validateEndpoint(
+                    if (baseUrl.endsWith("/audio/speech")) baseUrl else "$baseUrl/audio/speech",
+                    allowSelfHostedHttp = true,
+                )
                 val voiceId = voice.resolvedVoiceId(settings.ttsEngine, model).ifEmpty { "coral" }
                 val cleanText = LiveEmotionCue.stripCues(trimmed)
                 val bodyJson = buildJsonObject {
@@ -486,9 +526,11 @@ object ExpressiveTtsClient {
         val baseUrl = settings.effectiveTtsBaseUrl.trimEnd('/')
         when (settings.ttsEngine) {
             TtsEngineKind.FISH_AUDIO -> {
-                val isCloud = baseUrl.lowercase(Locale.ROOT).contains("fish.audio")
+                val isCloud = isFishCloudHost(baseUrl)
                 if (!isCloud) return@withContext "inline"
                 if (token.isEmpty()) throw ExpressiveTtsHttpException(401, "尚未配置 Fish Audio API Key")
+                val fishRoot = baseUrl.removeSuffix("/v1")
+                val modelEndpoint = validateEndpoint("$fishRoot/model", allowSelfHostedHttp = false)
                 val multipart = MultipartBody.Builder().setType(MultipartBody.FORM)
                     .addFormDataPart("visibility", "private")
                     .addFormDataPart("type", "tts")
@@ -501,7 +543,7 @@ object ExpressiveTtsClient {
                     .addFormDataPart("voices", fileName, audioBytes.toRequestBody(mimeType.toMediaType()))
                     .build()
                 val req = Request.Builder()
-                    .url("$baseUrl/model")
+                    .url(modelEndpoint)
                     .header("Authorization", "Bearer $token")
                     .post(multipart)
                     .build()
@@ -529,9 +571,14 @@ object ExpressiveTtsClient {
     private suspend fun executeWithRetry(request: Request): ByteArray {
         var attempt = 0
         while (true) {
-            val (code, bodyBytes, bodyText) = http.newCall(request).execute().use { resp ->
-                val bytes = resp.body?.bytes() ?: ByteArray(0)
-                Triple(resp.code, bytes, if (resp.isSuccessful) "" else bytes.toString(Charsets.UTF_8))
+            val (code, contentType, bodyBytes) = http.newCall(request).execute().use { resp ->
+                val ct = resp.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
+                val bytes = io.github.hakunm.deepseekharness.local.NetworkSafety.readBoundedBytes(
+                    resp,
+                    maxBytes = MAX_AUDIO_RESPONSE_BYTES,
+                    failOnExceed = true,
+                )
+                Triple(resp.code, ct, bytes)
             }
             if (code == 429 && attempt < 2) {
                 attempt++
@@ -539,7 +586,10 @@ object ExpressiveTtsClient {
                 continue
             }
             if (code !in 200..299) {
-                throw ExpressiveTtsHttpException(code, bodyText)
+                throw ExpressiveTtsHttpException(code, bodyBytes.toString(Charsets.UTF_8))
+            }
+            if (contentType.contains("text/html")) {
+                throw ExpressiveTtsHttpException(502, "语音服务返回了 HTML 页面而非音频数据")
             }
             if (bodyBytes.size <= 128) {
                 throw ExpressiveTtsHttpException(500, "语音服务未返回有效音频数据")

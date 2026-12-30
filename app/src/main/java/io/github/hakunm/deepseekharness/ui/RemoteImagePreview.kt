@@ -353,7 +353,9 @@ internal fun saveBitmapToGallery(context: Context, bitmap: Bitmap) {
     val resolver = context.contentResolver
     val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("无法创建相册文件")
     try {
-        resolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val out = resolver.openOutputStream(uri) ?: error("无法打开相册输出流")
+        val ok = out.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        check(ok) { "图片编码写入失败" }
         values.clear()
         values.put(MediaStore.Images.Media.IS_PENDING, 0)
         resolver.update(uri, values, null, null)

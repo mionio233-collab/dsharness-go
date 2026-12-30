@@ -16,10 +16,12 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+@Serializable
 enum class WeatherIconKind {
     SUN, MOON, PARTLY_CLOUDY_DAY, PARTLY_CLOUDY_NIGHT, CLOUD, FOG, DRIZZLE, RAIN, SNOW, THUNDER
 }
 
+@Serializable
 data class LiveWeatherHourlySlot(
     val id: String,
     val hourLabel: String,
@@ -29,6 +31,7 @@ data class LiveWeatherHourlySlot(
     val iconKind: WeatherIconKind,
 )
 
+@Serializable
 data class LiveWeatherCardSnapshot(
     val id: String = UUID.randomUUID().toString(),
     val locationHeader: String,
@@ -81,7 +84,11 @@ object LiveWeatherQueryDetector {
     )
 
     private val triggers = listOf("天气", "天氣", "气温", "氣溫", "下雨", "温度", "溫度", "weather", "forecast", "temperature", "天気", "날씨")
-    private val nonWeatherHints = listOf("模型", "代码", "脚本", "api", "json", "参数", "temperature=", "llm", "写作", "诗", "作文")
+    private val nonWeatherHints = listOf(
+        "模型", "代码", "脚本", "api", "json", "参数", "temperature=", "llm", "写作", "诗", "作文",
+        "发烧", "發燒", "体温", "體溫", "cpu", "gpu", "显卡", "顯卡", "沸点", "熔点", "水温", "烤箱",
+        "空调设定", "空調設定", "色温",
+    )
 
     private val knownCities: List<String> = listOf(
         "北京", "上海", "广州", "深圳", "杭州", "成都", "重庆", "武汉", "南京", "西安",
@@ -214,6 +221,8 @@ object LiveWeatherService {
 
     @Serializable
     private data class ForecastResponse(
+        val timezone: String? = null,
+        val utc_offset_seconds: Int? = null,
         val current: Current,
         val hourly: Hourly,
         val daily: Daily,
@@ -241,6 +250,7 @@ object LiveWeatherService {
             val temperature_2m_max: List<Double>,
             val temperature_2m_min: List<Double>,
             val precipitation_probability_max: List<Int>? = null,
+            val weather_code: List<Int>? = null,
         )
     }
 
@@ -320,7 +330,7 @@ object LiveWeatherService {
             .addQueryParameter("longitude", String.format(Locale.US, "%.4f", coords.lon))
             .addQueryParameter("current", "temperature_2m,weather_code,wind_speed_10m,is_day")
             .addQueryParameter("hourly", "temperature_2m,precipitation_probability,weather_code,wind_speed_10m")
-            .addQueryParameter("daily", "temperature_2m_max,temperature_2m_min,precipitation_probability_max")
+            .addQueryParameter("daily", "temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code")
             .addQueryParameter("timezone", "auto")
             .addQueryParameter("forecast_days", "2")
             .build()
@@ -334,12 +344,16 @@ object LiveWeatherService {
         }.getOrNull() ?: return@withContext null
 
         val dayIdx = if (asksTomorrow && forecast.daily.temperature_2m_max.size > 1) 1 else 0
-        val curTemp = forecast.current.temperature_2m.roundToInt()
         val highTemp = (forecast.daily.temperature_2m_max.getOrNull(dayIdx) ?: forecast.current.temperature_2m).roundToInt()
         val lowTemp = (forecast.daily.temperature_2m_min.getOrNull(dayIdx) ?: forecast.current.temperature_2m).roundToInt()
         val precipMax = forecast.daily.precipitation_probability_max?.getOrNull(dayIdx) ?: 0
-        val isDay = (forecast.current.is_day ?: 1) == 1
-        val (condText, condIcon) = describeWmo(forecast.current.weather_code, isDay, language)
+        val effectiveWmo = if (asksTomorrow) {
+            forecast.daily.weather_code?.getOrNull(dayIdx) ?: forecast.current.weather_code
+        } else {
+            forecast.current.weather_code
+        }
+        val isDay = if (asksTomorrow) true else (forecast.current.is_day ?: 1) == 1
+        val (condText, condIcon) = describeWmo(effectiveWmo, isDay, language)
 
         val startHourOffset = if (asksTomorrow) 24 + 8 else currentCityHourIndex(forecast.current.time, forecast.hourly.time)
         val slots = mutableListOf<LiveWeatherHourlySlot>()
@@ -366,31 +380,48 @@ object LiveWeatherService {
             )
         }
 
-        val weekdayStr = formattedWeekday(asksTomorrow, language)
+        val displayTemp = if (asksTomorrow) {
+            slots.getOrNull(slots.size / 2)?.tempC ?: highTemp
+        } else {
+            forecast.current.temperature_2m.roundToInt()
+        }
+        val weekdayStr = formattedWeekday(asksTomorrow, language, forecast.timezone)
         val locHeader = if (coords.region.isEmpty()) "$weekdayStr · ${coords.city}" else "$weekdayStr · ${coords.region}，${coords.city}"
         val spoken = when (language) {
             LiveDetectedLanguage.ZH -> {
-                val dayWord = if (asksTomorrow) "明天" else "今天"
-                "${coords.city}${dayWord}${condText}，当前${spokenZhTemp(curTemp)}，最高${spokenZhTemp(highTemp)}，最低${spokenZhTemp(lowTemp)}，降水概率百分之${precipMax}。详细信息已经呈现在屏幕上了。"
+                if (asksTomorrow) {
+                    "${coords.city}明天预计${condText}，最高${spokenZhTemp(highTemp)}，最低${spokenZhTemp(lowTemp)}，降水概率百分之${precipMax}。详细信息已经呈现在屏幕上了。"
+                } else {
+                    "${coords.city}今天${condText}，当前${spokenZhTemp(displayTemp)}，最高${spokenZhTemp(highTemp)}，最低${spokenZhTemp(lowTemp)}，降水概率百分之${precipMax}。详细信息已经呈现在屏幕上了。"
+                }
             }
             LiveDetectedLanguage.JA -> {
-                val dayWord = if (asksTomorrow) "明日" else "今日"
-                "${coords.city}の${dayWord}の天気は${condText}です。現在の気温は${curTemp}度、最高${highTemp}度、最低${lowTemp}度、降水確率は${precipMax}パーセントです。"
+                if (asksTomorrow) {
+                    "${coords.city}の明日の天気は${condText}の予報です。最高${highTemp}度、最低${lowTemp}度、降水確率は${precipMax}パーセントです。"
+                } else {
+                    "${coords.city}の今日の天気は${condText}です。現在の気温は${displayTemp}度、最高${highTemp}度、最低${lowTemp}度、降水確率は${precipMax}パーセントです。"
+                }
             }
             LiveDetectedLanguage.KO -> {
-                val dayWord = if (asksTomorrow) "내일" else "오늘"
-                "${coords.city}의 $dayWord 날씨는 ${condText}이며, 현재 ${curTemp}도, 최고 ${highTemp}도, 최저 ${lowTemp}도입니다."
+                if (asksTomorrow) {
+                    "${coords.city}의 내일 날씨는 ${condText} 예상이며, 최고 ${highTemp}도, 최저 ${lowTemp}도입니다."
+                } else {
+                    "${coords.city}의 오늘 날씨는 ${condText}이며, 현재 ${displayTemp}도, 최고 ${highTemp}도, 최저 ${lowTemp}도입니다."
+                }
             }
             else -> {
-                val dayWord = if (asksTomorrow) "tomorrow" else "today"
-                "In ${coords.city} $dayWord, it's ${condText.lowercase(Locale.US)} at $curTemp degrees, with a high of $highTemp and a low of $lowTemp. Full details are on your screen."
+                if (asksTomorrow) {
+                    "Tomorrow in ${coords.city}, expect ${condText.lowercase(Locale.US)} with a high of $highTemp and a low of $lowTemp. Full details are on your screen."
+                } else {
+                    "In ${coords.city} today, it's ${condText.lowercase(Locale.US)} at $displayTemp degrees, with a high of $highTemp and a low of $lowTemp. Full details are on your screen."
+                }
             }
         }
 
         LiveWeatherCardSnapshot(
             locationHeader = locHeader,
             cityDisplayName = coords.city,
-            currentTempC = curTemp,
+            currentTempC = displayTemp,
             highTempC = highTemp,
             lowTempC = lowTemp,
             precipProbability = precipMax,
@@ -482,9 +513,17 @@ object LiveWeatherService {
     private fun parseHour(iso: String): Int =
         iso.substringAfter('T', "").take(2).toIntOrNull() ?: 0
 
-    private fun formattedWeekday(asksTomorrow: Boolean, language: LiveDetectedLanguage): String {
-        val date = Date(System.currentTimeMillis() + if (asksTomorrow) 86_400_000L else 0L)
-        return SimpleDateFormat("EEEE", language.ttsLocale).format(date)
+    private fun formattedWeekday(
+        asksTomorrow: Boolean,
+        language: LiveDetectedLanguage,
+        cityTimeZoneId: String? = null,
+    ): String {
+        val tz = cityTimeZoneId?.takeIf { it.isNotBlank() }?.let { java.util.TimeZone.getTimeZone(it) }
+            ?: java.util.TimeZone.getDefault()
+        val cal = Calendar.getInstance(tz).apply {
+            if (asksTomorrow) add(Calendar.DAY_OF_YEAR, 1)
+        }
+        return SimpleDateFormat("EEEE", language.ttsLocale).apply { timeZone = tz }.format(cal.time)
     }
 
     private fun describeWmo(code: Int, isDay: Boolean, language: LiveDetectedLanguage): Pair<String, WeatherIconKind> {

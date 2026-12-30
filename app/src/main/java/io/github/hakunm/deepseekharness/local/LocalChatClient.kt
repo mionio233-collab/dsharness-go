@@ -52,12 +52,15 @@ data class LocalMessage(
     val attachedFormulas: List<io.github.hakunm.deepseekharness.markdown.AttachedFormula> = emptyList(),
     /** Verified place cards returned by `search_places` in chat/task mode. */
     val deliveredPlaces: List<io.github.hakunm.deepseekharness.voice.PlaceCardItem> = emptyList(),
+    /** Optional persisted live weather card snapshot; display-only, never sent to LLM providers. */
+    val weatherCard: io.github.hakunm.deepseekharness.voice.LiveWeatherCardSnapshot? = null,
     @kotlinx.serialization.Transient val ephemeralVisual: LocalAttachment? = null,
 )
 
 /** Non-user deliveries are display-only; only user attachments & formulas retain request hydration. */
 fun LocalMessage.forOutgoingRequest(): LocalMessage =
-    if (role != "user") copy(attachments = emptyList(), attachedFormulas = emptyList(), deliveredPlaces = emptyList(), ephemeralVisual = null) else this
+    if (role != "user") copy(attachments = emptyList(), attachedFormulas = emptyList(), deliveredPlaces = emptyList(), weatherCard = null, ephemeralVisual = null)
+    else copy(weatherCard = null)
 
 /** 模型要求执行的一次工具调用。 */
 data class LocalToolCall(val id: String, val name: String, val arguments: String)

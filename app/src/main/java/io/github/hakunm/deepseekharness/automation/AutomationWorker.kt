@@ -16,6 +16,7 @@ import io.github.hakunm.deepseekharness.MainActivity
 import io.github.hakunm.deepseekharness.local.*
 import io.github.hakunm.deepseekharness.ui.LocalPermission
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,16 +29,33 @@ import java.io.File
 class AutomationWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {
         val taskId = inputData.getString("task") ?: return Result.failure()
-        return try {
-            if (ChatExecution.submit(applicationContext, "automation-$taskId") { executeWork() }) Result.success()
-            else Result.retry() // No claim or side effects have occurred; wait for a shared slot.
+        val deferred = CompletableDeferred<Result>()
+        val submitted = try {
+            ChatExecution.submit(applicationContext, "automation-$taskId") {
+                try {
+                    deferred.complete(executeWork())
+                } catch (ce: CancellationException) {
+                    deferred.cancel(ce)
+                    throw ce
+                } catch (t: Throwable) {
+                    deferred.completeExceptionally(t)
+                }
+            }
         } catch (failure: Exception) {
             val store = AutomationStore.get(applicationContext)
             val revision = inputData.getString("revision") ?: return Result.failure()
-            store.claim(taskId, revision, inputData.getBoolean("manual", false))?.let { (_, run) ->
+            val scheduledAt = inputData.getLong("scheduledAt", -1L).takeIf { it > 0L }
+            store.claim(taskId, revision, inputData.getBoolean("manual", false), scheduledAt)?.let { (_, run) ->
                 store.finish(run.id, RunStatus.NeedsAttention, "Android denied background service start. Open the app and run this task again.")
             }
-            Result.success()
+            return Result.success()
+        }
+        if (!submitted) return Result.retry() // No claim or side effects have occurred; wait for a shared slot.
+        return try {
+            deferred.await()
+        } catch (ce: CancellationException) {
+            ChatExecution.cancel("automation-$taskId")
+            throw ce
         }
     }
     private suspend fun executeWork(): Result = kotlinx.coroutines.coroutineScope {
@@ -45,7 +63,8 @@ class AutomationWorker(context: Context, parameters: WorkerParameters) : Corouti
         val taskId = inputData.getString("task") ?: return@coroutineScope Result.failure()
         val revision = inputData.getString("revision") ?: return@coroutineScope Result.failure()
         val manual = inputData.getBoolean("manual", false)
-        val (task, run) = store.claim(taskId, revision, manual) ?: return@coroutineScope Result.success()
+        val scheduledAt = inputData.getLong("scheduledAt", -1L).takeIf { it > 0L }
+        val (task, run) = store.claim(taskId, revision, manual, scheduledAt) ?: return@coroutineScope Result.success()
         try {
             validateTask(task)
             val provider = LocalProviderStore(applicationContext).load().find { it.id == task.providerId }
@@ -66,7 +85,7 @@ class AutomationWorker(context: Context, parameters: WorkerParameters) : Corouti
                 store.state.value.tasks.any { it.id == task.id && it.revision == revision && (manual || it.enabled) }
             val registry = LocalToolRegistry(root)
             val imageClient = LocalImageClient()
-            val tools = if (provider.protocol == LocalProtocol.OpenAI) {
+            val tools = if (provider.protocol in setOf(LocalProtocol.OpenAI, LocalProtocol.Anthropic)) {
                 val imageTool = io.github.hakunm.deepseekharness.local.MultimodalSettings(applicationContext)
                     .resolveImage(LocalProviderStore(applicationContext).load(), provider)
                     ?.takeIf { authorized(LocalTaskScope.imageTool) }

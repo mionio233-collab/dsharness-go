@@ -1025,7 +1025,8 @@ private fun saveImageFileToGallery(context: Context, file: File, displayName: St
     val resolver = context.contentResolver
     val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("无法创建相册条目")
     try {
-        resolver.openOutputStream(uri)?.use { dst -> file.inputStream().use { it.copyTo(dst) } }
+        val dst = resolver.openOutputStream(uri) ?: error("无法打开相册输出流")
+        dst.use { out -> file.inputStream().use { it.copyTo(out) } }
         values.clear()
         values.put(MediaStore.Images.Media.IS_PENDING, 0)
         resolver.update(uri, values, null, null)

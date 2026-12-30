@@ -39,6 +39,7 @@ import java.util.UUID
 class AutomationStore private constructor(context: Context) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val file = File(context.filesDir, "automations.json")
+    private val liveRunIds = HashSet<String>()
     var loadError: String? = null
         private set
     private val mutable = MutableStateFlow(runCatching { load(context) }.getOrElse {
@@ -96,7 +97,7 @@ class AutomationStore private constructor(context: Context) {
         }
         val active = mutable.value.runs.find { it.taskId == taskId && it.status == RunStatus.Running }
         if (active != null) {
-            if (!io.github.hakunm.deepseekharness.local.ChatExecution.slots.contains("automation-$taskId")) {
+            if (active.id !in liveRunIds) {
                 finish(active.id, RunStatus.Interrupted, "Previous execution was interrupted. Task paused; review workspace changes before enabling again.")
                 save(task.copy(enabled = false))
             }
@@ -104,31 +105,43 @@ class AutomationStore private constructor(context: Context) {
         }
         val run = AutomationRun(taskId = task.id, title = task.title, providerId = task.providerId,
             model = task.model, workspace = task.workspace, messages = listOf(LocalMessage("user", task.prompt)))
-        update { it.copy(runs = it.runs + run) }
+        liveRunIds.add(run.id)
+        update { it.copy(runs = trimRuns(it.runs + run)) }
         return task to run
+    }
+
+    private fun trimRuns(runs: List<AutomationRun>, maxCount: Int = MAX_PERSISTED_RUNS): List<AutomationRun> {
+        if (runs.size <= maxCount) return runs
+        val running = runs.filter { it.status == RunStatus.Running }
+        val completed = runs.filterNot { it.status == RunStatus.Running }
+        val keepCompleted = completed.takeLast((maxCount - running.size).coerceAtLeast(0))
+        val keptIds = (running + keepCompleted).mapTo(HashSet()) { it.id }
+        return runs.filter { it.id in keptIds }
     }
     fun checkpoint(id: String, messages: List<LocalMessage>) = update { state -> state.copy(runs = state.runs.map {
         if (it.id == id) it.copy(messages = messages) else it
     }) }
-    fun finish(id: String, status: RunStatus, detail: String = "", disableOnceIfScheduled: Boolean = false) = update { state ->
-        val finishedRun = state.runs.find { it.id == id }
-        val updatedTasks = if (disableOnceIfScheduled && finishedRun != null) {
-            state.tasks.map { t ->
-                if (t.id == finishedRun.taskId && t.schedule == TaskSchedule.Once) t.copy(enabled = false) else t
-            }
-        } else state.tasks
-        state.copy(
-            tasks = updatedTasks,
-            runs = state.runs.map {
+    @Synchronized fun finish(id: String, status: RunStatus, detail: String = "", disableOnceIfScheduled: Boolean = false) {
+        liveRunIds.remove(id)
+        update { state ->
+            val finishedRun = state.runs.find { it.id == id }
+            val updatedTasks = if (disableOnceIfScheduled && finishedRun != null) {
+                state.tasks.map { t ->
+                    if (t.id == finishedRun.taskId && t.schedule == TaskSchedule.Once) t.copy(enabled = false) else t
+                }
+            } else state.tasks
+            val updatedRuns = state.runs.map {
                 if (it.id == id) it.copy(status = status, detail = detail, finishedAt = System.currentTimeMillis(),
                     messages = it.messages.map { message -> if (message.role == "assistant") message.copy(
                         runStatus = when (status) { RunStatus.Succeeded -> "completed"; RunStatus.Interrupted -> "interrupted"; else -> "failed" },
                         elapsedMillis = message.elapsedMillis ?: (System.currentTimeMillis() - it.startedAt),
                         interrupted = status != RunStatus.Succeeded) else message }) else it
-            },
-        )
+            }
+            state.copy(tasks = updatedTasks, runs = trimRuns(updatedRuns))
+        }
     }
     companion object {
+        private const val MAX_PERSISTED_RUNS = 50
         @Volatile private var instance: AutomationStore? = null
         fun get(context: Context): AutomationStore = instance ?: synchronized(this) {
             instance ?: AutomationStore(context.applicationContext).also { instance = it }

@@ -168,7 +168,7 @@ data class ShareCardPayload(
     val processStats: List<ShareProcessStat> = emptyList(),
     val turns: List<ShareTurnItem> = emptyList(),
     val createdAtMillis: Long = System.currentTimeMillis(),
-    val qrUrl: String = "https://github.com/hakunm/deepseek-harness",
+    val qrUrl: String = "https://github.com/mionio233-collab/dsharness-go",
 ) {
     val hasQuestion: Boolean get() = turns.any { it.question.isNotBlank() }
     val hasMeta: Boolean get() = modelName.isNotBlank() || elapsedLabel.isNotBlank() || stepsLabel.isNotBlank() || processStats.isNotEmpty()
@@ -223,9 +223,9 @@ class ShareLinksStore private constructor(context: Context) {
         val link = SavedShareLink(
             id = "$id-$digest",
             title = payload.title.ifBlank { "对话分享" },
-            url = "https://dsh.go/s/$id#e2e=$keyFrag",
+            url = "dsharnessgo://chat",
             createdAtMillis = System.currentTimeMillis(),
-            expiresLabel = expiryText,
+            expiresLabel = "本机加密回放 · $expiryText",
             payload = payload,
         )
         persist((listOf(link) + mutable.value.filterNot { it.id == link.id }).take(40))
@@ -280,15 +280,20 @@ private fun savePngToGallery(context: Context, bitmap: Bitmap, title: String): B
         }
     }
     val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
-    resolver.openOutputStream(uri)?.use { out ->
-        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-    } ?: return false
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        values.clear()
-        values.put(MediaStore.Images.Media.IS_PENDING, 0)
-        resolver.update(uri, values, null, null)
+    try {
+        val out = resolver.openOutputStream(uri) ?: error("无法打开相册输出流")
+        val ok = out.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        check(ok) { "图片编码写入失败" }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        }
+        true
+    } catch (t: Throwable) {
+        runCatching { resolver.delete(uri, null, null) }
+        throw t
     }
-    true
 }.getOrDefault(false)
 
 private fun sharePngViaSheet(context: Context, bitmap: Bitmap, title: String): Boolean = runCatching {

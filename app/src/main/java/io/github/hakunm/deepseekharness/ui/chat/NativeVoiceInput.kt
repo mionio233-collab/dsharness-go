@@ -94,9 +94,10 @@ internal enum class NativeVoicePhase {
 
 @Stable
 internal class NativeVoiceController(
-    private val context: Context,
+    context: Context,
     private val onDraftChange: (String) -> Unit,
 ) {
+    private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pcmScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate,
@@ -130,7 +131,7 @@ internal class NativeVoiceController(
         get() = phase != NativeVoicePhase.IDLE
 
     fun hasRecordPermission(): Boolean =
-        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     fun showNotice(message: String) {
         notice = message
@@ -148,7 +149,7 @@ internal class NativeVoiceController(
         }
 
         // Priority 1: Pure on-device SenseVoice 5-language offline ASR (works on ALL Android phones, no GMS / no API key!)
-        if (io.github.hakunm.deepseekharness.voice.SenseVoiceModelManager.isInstalled(context)) {
+        if (io.github.hakunm.deepseekharness.voice.SenseVoiceModelManager.isInstalled(appContext)) {
             releaseRecognizer()
             needsSenseVoicePack = false
             usingSenseVoicePcm = true
@@ -158,16 +159,16 @@ internal class NativeVoiceController(
             level = 0.08f
             notice = null
             phase = NativeVoicePhase.LISTENING
-            io.github.hakunm.deepseekharness.voice.OnDeviceSenseVoiceRecognizer.warmUpIfInstalled(context)
+            io.github.hakunm.deepseekharness.voice.OnDeviceSenseVoiceRecognizer.warmUpIfInstalled(appContext)
             startSenseVoicePcmCapture()
             return
         }
 
         // Priority 2: System SpeechRecognizer (GMS devices)
         usingSenseVoicePcm = false
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+        if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
             needsSenseVoicePack = true
-            io.github.hakunm.deepseekharness.voice.SenseVoiceModelManager.refreshState(context)
+            io.github.hakunm.deepseekharness.voice.SenseVoiceModelManager.refreshState(appContext)
             notice = "当前设备无系统语音识别，点击下载 SenseVoice 离线语音包即可免 API Key 使用"
             return
         }
@@ -179,7 +180,7 @@ internal class NativeVoiceController(
         level = 0.08f
         notice = null
 
-        val created = runCatching { SpeechRecognizer.createSpeechRecognizer(context) }.getOrNull()
+        val created = runCatching { SpeechRecognizer.createSpeechRecognizer(appContext) }.getOrNull()
         if (created == null) {
             notice = "无法初始化原生语音识别器"
             return
@@ -191,7 +192,7 @@ internal class NativeVoiceController(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appContext.packageName)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
         }
 
@@ -317,7 +318,7 @@ internal class NativeVoiceController(
                 runCatching { recordJob?.join() }
                 val mergedPcm = drainCollectedPcm()
                 val result = io.github.hakunm.deepseekharness.voice.OnDeviceSenseVoiceRecognizer
-                    .transcribe(context, mergedPcm)
+                    .transcribe(appContext, mergedPcm)
                 usingSenseVoicePcm = false
                 phase = NativeVoicePhase.IDLE
                 val spoken = result?.text?.trim().orEmpty()
@@ -439,6 +440,7 @@ internal class NativeVoiceController(
 
     fun dispose() {
         releaseRecognizer()
+        pcmScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         phase = NativeVoicePhase.IDLE
         cancelling = false
         pendingAutoSend = false
