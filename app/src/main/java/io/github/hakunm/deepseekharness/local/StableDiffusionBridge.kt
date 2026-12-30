@@ -64,7 +64,8 @@ object StableDiffusionBridge {
         require(raw.size >= 12) { "生图结果为空" }
         val header = ByteBuffer.wrap(raw, 0, 12).order(ByteOrder.LITTLE_ENDIAN)
         val width = header.int; val height = header.int; val channels = header.int
-        require(width > 0 && height > 0 && channels in 3..4 && raw.size == 12 + width * height * channels) { "生图结果格式错误" }
+        require(width in 1..4096 && height in 1..4096 && channels in 3..4 &&
+            raw.size.toLong() == 12L + width.toLong() * height.toLong() * channels.toLong()) { "生图结果格式错误" }
         return Triple(width, height, channels)
     }
 

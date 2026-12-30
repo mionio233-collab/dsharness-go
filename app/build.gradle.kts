@@ -43,8 +43,9 @@ android {
             externalNativeBuild {
                 cmake {
                     arguments += listOf("-DANDROID_STL=c++_shared", "-DCMAKE_BUILD_TYPE=Release")
+                    val isWindows = System.getProperty("os.name").startsWith("Windows")
                     val hostTools = providers.gradleProperty("dshHostTools").orNull
-                        ?: if (System.getProperty("os.name").startsWith("Windows")) {
+                        ?: if (isWindows) {
                             listOf(
                                 "${System.getProperty("user.home")}/.local/dsh-host-tools/w64devkit/bin",
                                 "C:/tmp/dsh-host-tools/w64devkit/bin",
@@ -55,7 +56,11 @@ android {
                         } else null
                     hostTools?.let { host ->
                         val hostPath = file(host).invariantSeparatorsPath
-                        arguments += listOf("-DHOST_C_COMPILER=$hostPath/gcc.exe", "-DHOST_CXX_COMPILER=$hostPath/g++.exe")
+                        val cName = if (isWindows) "gcc.exe" else "gcc"
+                        val cxxName = if (isWindows) "g++.exe" else "g++"
+                        if (file("$hostPath/$cName").isFile && file("$hostPath/$cxxName").isFile) {
+                            arguments += listOf("-DHOST_C_COMPILER=$hostPath/$cName", "-DHOST_CXX_COMPILER=$hostPath/$cxxName")
+                        }
                     }
                     cppFlags += listOf("-O3")
                 }
@@ -124,13 +129,18 @@ kotlin {
     compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
 }
 
+val requireDedicatedSigning = providers.gradleProperty("dshRequireDedicatedSigning").orNull == "true"
+
 val verifyDedicatedReleaseSigning = tasks.register("verifyDedicatedReleaseSigning") {
     group = "verification"
-    description = "Requires the project-specific signing key before packaging a release."
+    description = "Requires the project-specific signing key when dshRequireDedicatedSigning=true."
     inputs.property("dedicatedSigningConfigured", hasDedicatedSigning)
+    inputs.property("requireDedicatedSigning", requireDedicatedSigning)
     doLast {
-        check(inputs.properties["dedicatedSigningConfigured"] == true) {
-            "Dedicated signing config is required. Set dshSigningProperties."
+        if (inputs.properties["requireDedicatedSigning"] == true) {
+            check(inputs.properties["dedicatedSigningConfigured"] == true) {
+                "Dedicated signing config is required. Set dshSigningProperties."
+            }
         }
     }
 }

@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -18,19 +19,35 @@
 namespace {
 
 std::mutex g_mutex;                 // one generation at a time; guards the cached context
+std::mutex g_cancel_mutex;          // guards g_running lifetime against concurrent free_ctx()
+std::mutex g_error_mutex;           // guards g_last_error across worker log callbacks
 sd_ctx_t * g_ctx = nullptr;
 std::string g_model_path;
 std::string g_clip_l, g_clip_g, g_vae;
 int g_threads = 0;
-std::atomic<sd_ctx_t *> g_running{nullptr};
+sd_ctx_t * g_running = nullptr;
 std::atomic<int> g_step{0};
 std::atomic<int> g_steps{0};
-std::string g_last_error;           // written under g_mutex by the log callback during generation
+std::string g_last_error;
+
+std::string take_last_error() {
+    std::lock_guard<std::mutex> lock(g_error_mutex);
+    return g_last_error;
+}
+
+void clear_last_error() {
+    std::lock_guard<std::mutex> lock(g_error_mutex);
+    g_last_error.clear();
+}
 
 void log_cb(sd_log_level_t level, const char * text, void *) {
+    if (!text) return;
     if (level >= SD_LOG_WARN) {
         LOGE("%s", text);
-        if (level == SD_LOG_ERROR) g_last_error = text;
+        if (level == SD_LOG_ERROR) {
+            std::lock_guard<std::mutex> lock(g_error_mutex);
+            g_last_error = text;
+        }
     } else if (level >= SD_LOG_INFO) {
         LOGI("%s", text);
     }
@@ -52,10 +69,38 @@ void free_ctx() {
 
 std::string jstring_to_std(JNIEnv * env, jstring value) {
     if (!value) return {};
-    const char * chars = env->GetStringUTFChars(value, nullptr);
-    std::string result(chars ? chars : "");
-    if (chars) env->ReleaseStringUTFChars(value, chars);
-    return result;
+    // Convert UTF-16 code units (handling surrogate pairs) to standard UTF-8 instead of Modified UTF-8.
+    const jchar * chars = env->GetStringChars(value, nullptr);
+    if (!chars) return {};
+    const jsize length = env->GetStringLength(value);
+    std::string out;
+    out.reserve(static_cast<size_t>(length));
+    for (jsize i = 0; i < length; ++i) {
+        uint32_t cp = chars[i];
+        if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < length &&
+            chars[i + 1] >= 0xDC00 && chars[i + 1] <= 0xDFFF) {
+            cp = 0x10000 + ((cp - 0xD800) << 10) + (chars[++i] - 0xDC00);
+        } else if (cp >= 0xD800 && cp <= 0xDFFF) {
+            cp = 0xFFFD;
+        }
+        if (cp < 0x80) {
+            out.push_back(static_cast<char>(cp));
+        } else if (cp < 0x800) {
+            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+            out.push_back(static_cast<char>(0x80 | (cp & 63)));
+        } else if (cp < 0x10000) {
+            out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 63)));
+            out.push_back(static_cast<char>(0x80 | (cp & 63)));
+        } else {
+            out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 63)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 63)));
+            out.push_back(static_cast<char>(0x80 | (cp & 63)));
+        }
+    }
+    env->ReleaseStringChars(value, chars);
+    return out;
 }
 
 void throw_runtime(JNIEnv * env, const std::string & message) {
@@ -77,7 +122,7 @@ Java_io_github_hakunm_deepseekharness_local_StableDiffusionBridge_nativeGenerate
     std::string clip_l = jstring_to_std(env, jclip_l);
     std::string clip_g = jstring_to_std(env, jclip_g);
     std::string vae = jstring_to_std(env, jvae);
-    g_last_error.clear();
+    clear_last_error();
     sd_set_log_callback(log_cb, nullptr);
     sd_set_progress_callback(progress_cb, nullptr);
 
@@ -104,7 +149,8 @@ Java_io_github_hakunm_deepseekharness_local_StableDiffusionBridge_nativeGenerate
         LOGI("loading %s with %d threads", model.c_str(), params.n_threads);
         g_ctx = new_sd_ctx(&params);
         if (!g_ctx) {
-            throw_runtime(env, "无法加载生图模型：" + (g_last_error.empty() ? model : g_last_error));
+            const std::string err = take_last_error();
+            throw_runtime(env, "无法加载生图模型：" + (err.empty() ? model : err));
             return nullptr;
         }
         g_model_path = model;
@@ -133,19 +179,41 @@ Java_io_github_hakunm_deepseekharness_local_StableDiffusionBridge_nativeGenerate
     g_step.store(0);
     g_steps.store(steps);
     sd_cancel_generation(g_ctx, SD_CANCEL_RESET);
-    g_running.store(g_ctx);
+    {
+        std::lock_guard<std::mutex> cl(g_cancel_mutex);
+        g_running = g_ctx;
+    }
     sd_image_t * images = nullptr;
     int count = 0;
     bool ok = generate_image(g_ctx, &gen, &images, &count);
-    g_running.store(nullptr);
+    {
+        std::lock_guard<std::mutex> cl(g_cancel_mutex);
+        g_running = nullptr;
+    }
 
     if (!ok || !images || count < 1 || !images[0].data) {
         if (images) free_sd_images(images, count);
-        throw_runtime(env, g_last_error.empty() ? std::string("图片生成失败或已取消") : g_last_error);
+        const std::string err = take_last_error();
+        throw_runtime(env, err.empty() ? std::string("图片生成失败或已取消") : err);
         return nullptr;
     }
     const sd_image_t & image = images[0];
-    const jsize size = static_cast<jsize>(image.width * image.height * image.channel);
+    const uint64_t w = static_cast<uint64_t>(image.width);
+    const uint64_t h = static_cast<uint64_t>(image.height);
+    const uint64_t c = static_cast<uint64_t>(image.channel);
+    constexpr uint64_t kMaxImageBytes = 64ULL * 1024 * 1024;
+    if (image.width == 0 || image.height == 0 || w > 4096 || h > 4096 || (c != 3 && c != 4)) {
+        free_sd_images(images, count);
+        throw_runtime(env, "Invalid generated image dimensions");
+        return nullptr;
+    }
+    const uint64_t pixel_bytes = w * h * c;
+    if (pixel_bytes == 0 || pixel_bytes > kMaxImageBytes) {
+        free_sd_images(images, count);
+        throw_runtime(env, "Generated image exceeds safe buffer size");
+        return nullptr;
+    }
+    const jsize size = static_cast<jsize>(pixel_bytes);
     // Header: width, height, channels (little-endian int32), followed by raw pixels.
     jbyteArray result = env->NewByteArray(size + 12);
     if (result) {
@@ -160,7 +228,8 @@ Java_io_github_hakunm_deepseekharness_local_StableDiffusionBridge_nativeGenerate
 
 extern "C" JNIEXPORT void JNICALL
 Java_io_github_hakunm_deepseekharness_local_StableDiffusionBridge_nativeCancel(JNIEnv *, jobject) {
-    if (sd_ctx_t * ctx = g_running.load()) sd_cancel_generation(ctx, SD_CANCEL_ALL);
+    std::lock_guard<std::mutex> cl(g_cancel_mutex);
+    if (g_running) sd_cancel_generation(g_running, SD_CANCEL_ALL);
 }
 
 extern "C" JNIEXPORT void JNICALL

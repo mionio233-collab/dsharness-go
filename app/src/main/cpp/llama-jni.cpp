@@ -56,6 +56,7 @@ thread_local int offloaded_layers = 0;
 thread_local std::string load_errors;
 
 void log_callback(ggml_log_level level, const char * text, void *) {
+    if (!text) return;
     if (const char * p = std::strstr(text, "offloaded ")) std::sscanf(p, "offloaded %d/", &offloaded_layers);
     if (level >= GGML_LOG_LEVEL_ERROR) {
         load_errors += text;
@@ -72,6 +73,7 @@ void throw_java(JNIEnv * env, const char * cls, const std::string & msg) {
 }
 
 std::string to_std(JNIEnv * env, jstring s) {
+    if (!s) return {};
     // JNI GetStringUTFChars returns modified UTF-8, which corrupts emoji/non-BMP prompts.
     const jchar * chars = env->GetStringChars(s, nullptr);
     if (!chars) return {};
@@ -152,7 +154,8 @@ jstring utf8_to_jstring(JNIEnv * env, const std::string & s) {
 }
 
 std::string token_to_piece(const llama_vocab * vocab, llama_token id) {
-    const std::string token = llama_vocab_get_text(vocab, id);
+    const char * raw_token = vocab ? llama_vocab_get_text(vocab, id) : nullptr;
+    const std::string token = raw_token ? raw_token : "";
     const bool reasoning_marker = token == "<think>" || token == "</think>" || token == "<|channel>" || token == "<channel|>";
     std::string piece(64, '\0');
     int32_t n = llama_token_to_piece(vocab, id, piece.data(), static_cast<int32_t>(piece.size()), 0, reasoning_marker);
@@ -270,13 +273,15 @@ Java_io_github_hakunm_deepseekharness_local_LlamaCppBridge_loadModel(
 extern "C" JNIEXPORT jstring JNICALL
 Java_io_github_hakunm_deepseekharness_local_LlamaCppBridge_backendInfo(JNIEnv * env, jobject, jlong ptr) {
     auto * s = reinterpret_cast<Session *>(ptr);
+    if (!s) return utf8_to_jstring(env, "");
     return utf8_to_jstring(env, s->backend + "\n" + s->fallback);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_io_github_hakunm_deepseekharness_local_LlamaCppBridge_beginRequest(JNIEnv *, jobject, jlong ptr, jboolean clear) {
     auto * s = reinterpret_cast<Session *>(ptr);
-    s->cancellation->store(false);
+    if (!s || !s->ctx) return;
+    if (s->cancellation) s->cancellation->store(false);
     s->images.clear();
     s->input_tokens = -1;
     s->output_tokens = s->cache_read = 0;
@@ -290,7 +295,7 @@ Java_io_github_hakunm_deepseekharness_local_LlamaCppBridge_beginRequest(JNIEnv *
 extern "C" JNIEXPORT jintArray JNICALL
 Java_io_github_hakunm_deepseekharness_local_LlamaCppBridge_tokenCounts(JNIEnv * env, jobject, jlong ptr) {
     auto * s = reinterpret_cast<Session *>(ptr);
-    jint values[] = {s->prompt_ready ? s->input_tokens : -1, s->output_tokens, s->cache_read};
+    jint values[] = {s && s->prompt_ready ? s->input_tokens : -1, s ? s->output_tokens : 0, s ? s->cache_read : 0};
     jintArray result = env->NewIntArray(3);
     if (result) env->SetIntArrayRegion(result, 0, 3, values);
     return result;
@@ -300,8 +305,8 @@ extern "C" JNIEXPORT jlongArray JNICALL
 Java_io_github_hakunm_deepseekharness_local_LlamaCppBridge_timings(JNIEnv * env, jobject, jlong ptr) {
     auto * s = reinterpret_cast<Session *>(ptr);
     auto ms = [](auto duration) { return std::chrono::duration_cast<std::chrono::milliseconds>(duration).count(); };
-    jlong values[] = {s->prompt_ready ? ms(s->generation_start - s->prompt_start) : 0,
-        s->prompt_ready ? ms((s->generation_done ? s->generation_end : std::chrono::steady_clock::now()) - s->generation_start) : 0};
+    jlong values[] = {s && s->prompt_ready ? ms(s->generation_start - s->prompt_start) : 0,
+        s && s->prompt_ready ? ms((s->generation_done ? s->generation_end : std::chrono::steady_clock::now()) - s->generation_start) : 0};
     auto result = env->NewLongArray(2);
     if (result) env->SetLongArrayRegion(result, 0, 2, values);
     return result;
@@ -333,6 +338,10 @@ Java_io_github_hakunm_deepseekharness_local_LlamaCppBridge_loadProjector(
     mtmd_helper_log_set(log_callback, nullptr);
     s->vision = mtmd_init_from_file(to_std(env, path).c_str(), s->model, params);
     if (!s->vision || !mtmd_support_vision(s->vision)) {
+        if (s->vision) {
+            mtmd_free(s->vision);
+            s->vision = nullptr;
+        }
         throw_java(env, "java/lang/IllegalStateException", "Cannot load vision projector: check matching Gemma 4 variant, file integrity and available RAM.");
     }
 } catch (const std::exception & e) {
@@ -367,8 +376,14 @@ Java_io_github_hakunm_deepseekharness_local_LlamaCppBridge_doCompletion(
         return nullptr;
     }
 
+    if (callback == nullptr) {
+        throw_java(env, "java/lang/IllegalArgumentException", "Token callback must not be null");
+        return nullptr;
+    }
+
     jclass cb_cls = env->GetObjectClass(callback);
-    jmethodID on_token = env->GetMethodID(cb_cls, "onToken", "(Ljava/lang/String;)Z");
+    jmethodID on_token = cb_cls ? env->GetMethodID(cb_cls, "onToken", "(Ljava/lang/String;)Z") : nullptr;
+    if (cb_cls) env->DeleteLocalRef(cb_cls);
     if (on_token == nullptr) return nullptr;
 
     const llama_vocab * vocab = llama_model_get_vocab(s->model);
