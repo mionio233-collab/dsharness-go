@@ -65,6 +65,7 @@ class MainActivity : AppCompatActivity() {
         consumeResult(intent)
     }
     private fun consumeResult(intent: android.content.Intent?) {
+        DeepLinkNavigation.consume(intent)
         io.github.hakunm.deepseekharness.automation.AutomationNavigation.consume(intent)
         ChatNotifications.consume(intent)
         val token = intent?.getLongExtra(io.github.hakunm.deepseekharness.agent.PhoneConversationReturn.EXTRA, -1L) ?: return

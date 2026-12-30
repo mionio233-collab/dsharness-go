@@ -29,7 +29,10 @@ sealed class MarkdownBlock {
     data class MathBlock(val latex: String) : MarkdownBlock()
     data class Image(val alt: String, val url: String) : MarkdownBlock()
     data class Code(val language: String, val code: String) : MarkdownBlock()
-    data class Table(val rows: List<List<String>>) : MarkdownBlock()
+    data class Table(
+        val rows: List<List<String>>,
+        val alignments: List<MarkdownTableColumnAlignment> = emptyList(),
+    ) : MarkdownBlock()
     data object Divider : MarkdownBlock()
 
     val kindTag: String
@@ -802,6 +805,7 @@ object MarkdownBlockParser {
         private var blockquoteLines: MutableList<String>? = null
         private var pendingPipeHeaderLine: String? = null
         private var tableRows: MutableList<List<String>>? = null
+        private var tableAlignments: List<MarkdownTableColumnAlignment> = emptyList()
 
         private var consumedCharOffset = 0
         private var lastScannedTrailingOffset = 0
@@ -815,6 +819,7 @@ object MarkdownBlockParser {
             blockquoteLines = null
             pendingPipeHeaderLine = null
             tableRows = null
+            tableAlignments = emptyList()
             consumedCharOffset = 0
             lastScannedTrailingOffset = 0
             consumedPrefixSnapshot.setLength(0)
@@ -884,6 +889,7 @@ object MarkdownBlockParser {
             copy.blockquoteLines = blockquoteLines?.toMutableList()
             copy.pendingPipeHeaderLine = pendingPipeHeaderLine
             copy.tableRows = tableRows?.toMutableList()
+            copy.tableAlignments = tableAlignments
             copy.consumedCharOffset = consumedCharOffset
             copy.lastScannedTrailingOffset = lastScannedTrailingOffset
             return copy
@@ -915,9 +921,10 @@ object MarkdownBlockParser {
             val rows = tableRows
             if (rows != null) {
                 if (rows.isNotEmpty()) {
-                    committedBlocks += MarkdownBlock.Table(rows.toList())
+                    committedBlocks += MarkdownBlock.Table(rows.toList(), tableAlignments)
                 }
                 tableRows = null
+                tableAlignments = emptyList()
             }
             val pendingHeader = pendingPipeHeaderLine
             if (pendingHeader != null) {
@@ -1012,6 +1019,7 @@ object MarkdownBlockParser {
                         rows += headerCells
                     }
                     tableRows = rows
+                    tableAlignments = MarkdownTableFormatting.parseSeparatorAlignments(splitTableRowCells(trimmed))
                     return
                 } else {
                     appendProseLine(pendingHeader)
@@ -1417,6 +1425,9 @@ object MarkdownBlockParser {
                 isTableSeparatorRow(lines[i + 1].trim())
             ) {
                 flushProse()
+                val alignments = MarkdownTableFormatting.parseSeparatorAlignments(
+                    splitTableRowCells(lines[i + 1].trim()),
+                )
                 val rows = mutableListOf<List<String>>()
                 while (i < lines.size) {
                     val rowLine = lines[i].trim()
@@ -1425,7 +1436,7 @@ object MarkdownBlockParser {
                     if (!isTableSeparatorCells(cells)) rows += cells
                     i++
                 }
-                if (rows.isNotEmpty()) blocks += MarkdownBlock.Table(rows)
+                if (rows.isNotEmpty()) blocks += MarkdownBlock.Table(rows, alignments)
                 continue
             }
 

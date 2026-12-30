@@ -1843,15 +1843,30 @@ private fun HeroScreen(
                                             Text("服务商返回完整响应（非实时流式）", color = DswTheme.colors.labelTertiary, fontSize = 12.sp)
                                         }
                                         if (message.content.isNotBlank()) {
-                                            if (isUser) io.github.hakunm.deepseekharness.ui.markdown.MathRichText(
-                                                text = message.content,
-                                                inkColor = DswTheme.colors.chatUserContent,
-                                                baseFontSizeSp = 16.5f,
-                                                lineHeight = 24.sp,
-                                                interpretMarkdown = false,
-                                                detectBareLaTeX = true,
-                                            )
-                                            else {
+                                            val inAppViewer = io.github.hakunm.deepseekharness.ui.viewer.LocalInAppViewer.current
+                                            if (isUser) {
+                                                val hasTable = remember(message.content) {
+                                                    io.github.hakunm.deepseekharness.markdown.MarkdownTableFormatting.containsMarkdownTable(message.content)
+                                                }
+                                                if (hasTable) {
+                                                    io.github.hakunm.deepseekharness.ui.markdown.RichMarkdownView(
+                                                        markdown = message.content,
+                                                        isStreaming = false,
+                                                        bodyInkOverride = DswTheme.colors.chatUserContent,
+                                                        onOpenLink = { inAppViewer.openUrl(it) },
+                                                    )
+                                                } else {
+                                                    io.github.hakunm.deepseekharness.ui.markdown.MathRichText(
+                                                        text = message.content,
+                                                        inkColor = DswTheme.colors.chatUserContent,
+                                                        baseFontSizeSp = 16.5f,
+                                                        lineHeight = 24.sp,
+                                                        interpretMarkdown = false,
+                                                        detectBareLaTeX = true,
+                                                        onOpenLink = { inAppViewer.openUrl(it) },
+                                                    )
+                                                }
+                                            } else {
                                                 val displayMarkdown = stripInlineDataUriImagesForDisplay(
                                                     imageReplyText(
                                                         io.github.hakunm.deepseekharness.local.deliveredReplyText(message),
@@ -1864,6 +1879,7 @@ private fun HeroScreen(
                                                         isStreaming = reply.streaming,
                                                         streamKey = "${local.currentId}:${reply.key}",
                                                         workspaceDir = local.activeWorkspaceDir(),
+                                                        onOpenLink = { inAppViewer.openUrl(it) },
                                                     )
                                                 }
                                                 if (message.attachments.none { it.isImage } && imageUrlsInReply(message.content).isNotEmpty()) {
@@ -5995,14 +6011,28 @@ private fun ChatItem(
                         onLongClick = { remoteUserMenu = true },
                     ) {
                         Column {
-                            io.github.hakunm.deepseekharness.ui.markdown.MathRichText(
-                                text = item.body,
-                                inkColor = DswTheme.colors.chatUserContent,
-                                baseFontSizeSp = 16.5f,
-                                lineHeight = 24.sp,
-                                interpretMarkdown = false,
-                                detectBareLaTeX = true,
-                            )
+                            val inAppViewer = io.github.hakunm.deepseekharness.ui.viewer.LocalInAppViewer.current
+                            val hasTable = remember(item.body) {
+                                io.github.hakunm.deepseekharness.markdown.MarkdownTableFormatting.containsMarkdownTable(item.body)
+                            }
+                            if (hasTable) {
+                                io.github.hakunm.deepseekharness.ui.markdown.RichMarkdownView(
+                                    markdown = item.body,
+                                    isStreaming = false,
+                                    bodyInkOverride = DswTheme.colors.chatUserContent,
+                                    onOpenLink = { inAppViewer.openUrl(it) },
+                                )
+                            } else {
+                                io.github.hakunm.deepseekharness.ui.markdown.MathRichText(
+                                    text = item.body,
+                                    inkColor = DswTheme.colors.chatUserContent,
+                                    baseFontSizeSp = 16.5f,
+                                    lineHeight = 24.sp,
+                                    interpretMarkdown = false,
+                                    detectBareLaTeX = true,
+                                    onOpenLink = { inAppViewer.openUrl(it) },
+                                )
+                            }
                             media()
                         }
                     }
@@ -6064,10 +6094,12 @@ private fun ChatItem(
                             streamKey = "$remoteSessionId:${item.id}",
                         )
                     } else {
+                        val inAppViewer = io.github.hakunm.deepseekharness.ui.viewer.LocalInAppViewer.current
                         io.github.hakunm.deepseekharness.ui.markdown.RichMarkdownView(
                             markdown = item.body,
                             isStreaming = item.streaming,
                             streamKey = feedbackKey,
+                            onOpenLink = { inAppViewer.openUrl(it) },
                         )
                     }
                 }
@@ -6136,12 +6168,14 @@ private fun RemoteConversationBody(
     isStreaming: Boolean = false,
     streamKey: String? = null,
 ) {
+    val inAppViewer = io.github.hakunm.deepseekharness.ui.viewer.LocalInAppViewer.current
     val images = remember(content) { remoteImageOccurrences(content) }
     if (images.isEmpty()) {
         io.github.hakunm.deepseekharness.ui.markdown.RichMarkdownView(
             markdown = content,
             isStreaming = isStreaming,
             streamKey = streamKey,
+            onOpenLink = { inAppViewer.openUrl(it) },
         )
         return
     }
@@ -6153,6 +6187,7 @@ private fun RemoteConversationBody(
                     markdown = segment,
                     isStreaming = false,
                     streamKey = streamKey?.let { "$it:seg:$idx" },
+                    onOpenLink = { inAppViewer.openUrl(it) },
                 )
             }
             RemoteConversationMediaReference(image.reference, sessionId, viewModel)
@@ -6163,6 +6198,7 @@ private fun RemoteConversationBody(
                 markdown = segment,
                 isStreaming = isStreaming,
                 streamKey = streamKey?.let { "$it:tail" },
+                onOpenLink = { inAppViewer.openUrl(it) },
             )
         }
     }
@@ -6170,9 +6206,11 @@ private fun RemoteConversationBody(
 
 @Composable
 private fun RetainedLocalMarkdown(content: String) {
+    val inAppViewer = io.github.hakunm.deepseekharness.ui.viewer.LocalInAppViewer.current
     io.github.hakunm.deepseekharness.ui.markdown.RichMarkdownView(
         markdown = content,
         isStreaming = false,
+        onOpenLink = { inAppViewer.openUrl(it) },
     )
 }
 

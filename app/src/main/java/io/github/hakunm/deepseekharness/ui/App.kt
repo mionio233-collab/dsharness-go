@@ -129,6 +129,7 @@ fun DeepSeekHarnessApp(viewModel: HarnessViewModel) {
     var showFiles by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var showAccount by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var showLiveVoice by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var showLocalAutomation by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val resultSession by io.github.hakunm.deepseekharness.agent.PhoneConversationReturn.requested.collectAsState()
     var returningLocal by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val onlineActive = state.connected && !preferLocal && !returningLocal
@@ -182,14 +183,74 @@ fun DeepSeekHarnessApp(viewModel: HarnessViewModel) {
         if (run != null) {
             returningLocal = true
             setPreferLocal(true)
-            localConfig = false; localPlugins = false; showSettings = false; showFiles = false; showConnection = false; showAccount = false
+            localConfig = false; localPlugins = false; showSettings = false; showFiles = false; showConnection = false; showAccount = false; showLocalAutomation = false
             local.openAutomationRun(run)
         }
         io.github.hakunm.deepseekharness.automation.AutomationNavigation.pendingRun.value = null
     }
+    // Global `dsharnessgo://` deep link router (1:1 parity with iOS DeepLinkRouter)
+    val pendingDeepLink by io.github.hakunm.deepseekharness.DeepLinkNavigation.pendingRoute.collectAsState()
+    LaunchedEffect(pendingDeepLink) {
+        val route = pendingDeepLink ?: return@LaunchedEffect
+        fun clearOverlays() {
+            showAccount = false
+            showLiveVoice = false
+            localConfig = false
+            showConnection = false
+            showFiles = false
+            localPlugins = false
+            showSettings = false
+            showLocalAutomation = false
+        }
+        when (route) {
+            io.github.hakunm.deepseekharness.DshDeepLinkRoute.NewChat -> {
+                clearOverlays()
+                returningLocal = true
+                setPreferLocal(true)
+                local.newSession()
+                if (state.connected) viewModel.selectSession(null)
+            }
+            is io.github.hakunm.deepseekharness.DshDeepLinkRoute.Chat -> {
+                clearOverlays()
+                returningLocal = true
+                setPreferLocal(true)
+                route.prompt?.let { prompt ->
+                    local.updateDraft(local.draftKey()) { it.copy(text = prompt) }
+                }
+            }
+            io.github.hakunm.deepseekharness.DshDeepLinkRoute.Theme -> {
+                clearOverlays()
+                settingsNavigation.reset()
+                settingsNavigation.open("appearance")
+                showSettings = true
+            }
+            io.github.hakunm.deepseekharness.DshDeepLinkRoute.Plugins -> {
+                clearOverlays()
+                localPlugins = true
+            }
+            io.github.hakunm.deepseekharness.DshDeepLinkRoute.Files -> {
+                clearOverlays()
+                showFiles = true
+            }
+            io.github.hakunm.deepseekharness.DshDeepLinkRoute.Automation -> {
+                clearOverlays()
+                showLocalAutomation = true
+            }
+            io.github.hakunm.deepseekharness.DshDeepLinkRoute.Settings -> {
+                clearOverlays()
+                settingsNavigation.reset()
+                showSettings = true
+            }
+            io.github.hakunm.deepseekharness.DshDeepLinkRoute.DesktopConnect -> {
+                clearOverlays()
+                connectDesktop()
+            }
+        }
+        io.github.hakunm.deepseekharness.DeepLinkNavigation.pendingRoute.value = null
+    }
     val wideLocal = LocalConfiguration.current.screenWidthDp >= 840
     val showingOwnChatScene = !state.restoring && !showAccount && !showLiveVoice && !localConfig &&
-        !showConnection && !showFiles && !localPlugins && !showSettings && connectionMode != ConnectionMode.ONLINE
+        !showConnection && !showFiles && !localPlugins && !showSettings && !showLocalAutomation && connectionMode != ConnectionMode.ONLINE
     val modalBlurActive = io.github.hakunm.deepseekharness.ui.glass.ModalBackdropBlurHost.isBlurred &&
         !DswTheme.glass.reduceTransparency &&
         !DswTheme.glass.slimMode
@@ -297,6 +358,10 @@ fun DeepSeekHarnessApp(viewModel: HarnessViewModel) {
         showFiles -> {
             androidx.activity.compose.BackHandler { showFiles = false }
             LocalFilesScreen(local, onBack = { showFiles = false })
+        }
+        showLocalAutomation -> {
+            androidx.activity.compose.BackHandler { showLocalAutomation = false }
+            AutomationTasksScreen(local, onBack = { showLocalAutomation = false }, onOpenChat = { showLocalAutomation = false })
         }
         localPlugins -> CommunityPluginsScreen(onBack = { localPlugins = false })
         showSettings -> Box(Modifier.fillMaxSize().statusBarsPadding()) {

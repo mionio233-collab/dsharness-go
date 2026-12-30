@@ -3,13 +3,21 @@ package io.github.hakunm.deepseekharness.ui.markdown
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.ScrollableDefaults
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -18,10 +26,15 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,6 +47,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.UnfoldMore
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,7 +57,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,18 +67,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.hakunm.deepseekharness.markdown.MarkdownBlock
 import io.github.hakunm.deepseekharness.markdown.MarkdownBlockParser
+import io.github.hakunm.deepseekharness.markdown.MarkdownTableColumnAlignment
+import io.github.hakunm.deepseekharness.markdown.MarkdownTableColumnSizing
+import io.github.hakunm.deepseekharness.markdown.MarkdownTableFormatting
 import io.github.hakunm.deepseekharness.ui.RemoteImagePreviews
 import io.github.hakunm.deepseekharness.ui.theme.DswTheme
 import kotlinx.coroutines.delay
@@ -146,13 +169,14 @@ fun RichMarkdownView(
     isStreaming: Boolean = false,
     streamKey: String? = null,
     accentColor: Color = DswTheme.colors.accent,
+    bodyInkOverride: Color? = null,
     workspaceDir: File? = null,
     onOpenLink: ((String) -> Unit)? = null,
     onOpenFile: ((File) -> Unit)? = null,
     onShowToast: ((String) -> Unit)? = null,
 ) {
     val isDark = !DswTheme.colors.isLight
-    val bodyInk = if (isDark) Color.White.copy(alpha = 0.92f) else Color(0xFF1F2937)
+    val bodyInk = bodyInkOverride ?: if (isDark) Color.White.copy(alpha = 0.92f) else Color(0xFF1F2937)
     var expandedLongContent by remember(streamKey) { mutableStateOf(false) }
 
     val isOverLimit = !isStreaming && !expandedLongContent && markdown.length > MAX_COLLAPSED_MARKDOWN_CHARS
@@ -365,6 +389,7 @@ private fun RichMarkdownBlockItem(
         is MarkdownBlock.Table -> {
             MarkdownTableCard(
                 rows = block.rows,
+                alignments = block.alignments,
                 accentColor = accentColor,
                 bodyInk = bodyInk,
                 isStreaming = isStreaming,
@@ -478,25 +503,11 @@ private fun CodeBlockCard(
     }
 }
 
-private fun isNumericTableCell(raw: String): Boolean {
-    val stripped = raw.replace("**", "").replace("`", "").trim()
-    if (stripped.isEmpty() || stripped.length > 24) return false
-    if (stripped.contains('$') && !stripped.startsWith('$')) return false
-    var hasDigit = false
-    for (ch in stripped) {
-        when {
-            ch.isDigit() -> hasDigit = true
-            ch in "+-.,:%¥$€£~–—() /msKBMBGBHz次秒行" -> continue
-            else -> return false
-        }
-    }
-    return hasDigit
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MarkdownTableCard(
     rows: List<List<String>>,
+    alignments: List<MarkdownTableColumnAlignment>,
     accentColor: Color,
     bodyInk: Color,
     isStreaming: Boolean,
@@ -505,44 +516,43 @@ private fun MarkdownTableCard(
 ) {
     val context = LocalContext.current
     val isDark = !DswTheme.colors.isLight
-    var copied by remember { mutableStateOf(false) }
+    var copiedKind by remember { mutableStateOf<String?>(null) }
     var showFullscreen by remember { mutableStateOf(false) }
 
-    LaunchedEffect(copied) {
-        if (copied) {
+    LaunchedEffect(copiedKind) {
+        if (copiedKind != null) {
             delay(1500)
-            copied = false
+            copiedKind = null
         }
     }
 
-    val colCount = remember(rows) { maxOf(1, rows.maxOfOrNull { it.size } ?: 1) }
-    val normalized = remember(rows, colCount) {
-        rows.map { row ->
-            if (row.size >= colCount) row.take(colCount)
-            else row + List(colCount - row.size) { "" }
-        }
-    }
+    val normalized = remember(rows) { MarkdownTableFormatting.normalizeRows(rows) }
+    val colCount = normalized.firstOrNull()?.size ?: 1
     val dataRowCount = maxOf(0, normalized.size - 1)
-
-    val numericColumns = remember(normalized, colCount) {
-        if (normalized.size <= 1) BooleanArray(colCount)
-        else BooleanArray(colCount) { c ->
-            val samples = normalized.drop(1).map { it[c].trim() }.filter { it.isNotEmpty() }
-            samples.isNotEmpty() && (samples.count(::isNumericTableCell).toDouble() / samples.size) >= 0.72
-        }
+    val resolvedAlignments = remember(normalized, alignments) {
+        MarkdownTableFormatting.resolvedColumnAlignments(normalized, alignments)
+    }
+    val markdownClipboard = remember(normalized, alignments) {
+        MarkdownTableFormatting.markdownString(normalized, alignments)
+    }
+    val csvClipboard = remember(normalized) {
+        MarkdownTableFormatting.csvString(normalized)
     }
 
-    val markdownClipboard = remember(normalized, colCount) {
-        val header = normalized.firstOrNull() ?: return@remember ""
-        val sep = List(colCount) { "---" }
-        (listOf(header, sep) + normalized.drop(1)).joinToString("\n") { row ->
-            "| " + row.joinToString(" | ") { it.replace("|", "\\|") } + " |"
-        }
+    fun copyPayload(label: String, text: String, kind: String, toastMessage: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText(label, text))
+        copiedKind = kind
+        if (onShowToast != null) onShowToast(toastMessage)
+        else Toast.makeText(context, toastMessage, Toast.LENGTH_SHORT).show()
     }
 
     val cardFill = if (isDark) Color.White.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.80f)
     val borderColor = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.085f)
     val toolbarBg = if (isDark) Color.White.copy(alpha = 0.045f) else accentColor.copy(alpha = 0.055f)
+    val chipBg = if (isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.045f)
+
+    var inlineScrollable by remember(normalized) { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -557,7 +567,7 @@ private fun MarkdownTableCard(
                 .background(toolbarBg)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(
                 imageVector = Icons.Outlined.TableChart,
@@ -577,37 +587,53 @@ private fun MarkdownTableCard(
             Row(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(if (isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.045f))
-                    .clickable {
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText("Markdown Table", markdownClipboard))
-                        copied = true
-                        if (onShowToast != null) onShowToast("已复制 Markdown 表格")
-                        else Toast.makeText(context, "已复制 Markdown 表格", Toast.LENGTH_SHORT).show()
-                    }
+                    .background(chipBg)
+                    .clickable { copyPayload("Markdown Table", markdownClipboard, "md", "已复制 Markdown 表格") }
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Icon(
-                    imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                    contentDescription = "复制表格",
-                    tint = if (copied) Color(0xFF22C55E) else DswTheme.colors.labelSecondary,
+                    imageVector = if (copiedKind == "md") Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                    contentDescription = "复制 Markdown 表格",
+                    tint = if (copiedKind == "md") Color(0xFF22C55E) else DswTheme.colors.labelSecondary,
                     modifier = Modifier.size(12.dp),
                 )
                 Text(
-                    text = if (copied) "已复制" else "复制",
-                    color = if (copied) Color(0xFF22C55E) else DswTheme.colors.labelSecondary,
+                    text = if (copiedKind == "md") "已复制" else "MD",
+                    color = if (copiedKind == "md") Color(0xFF22C55E) else DswTheme.colors.labelSecondary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
-            if (colCount >= 3 || dataRowCount >= 5) {
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(chipBg)
+                    .clickable { copyPayload("CSV Table", csvClipboard, "csv", "已复制 CSV 表格") }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = if (copiedKind == "csv") Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                    contentDescription = "复制 CSV 表格",
+                    tint = if (copiedKind == "csv") Color(0xFF22C55E) else DswTheme.colors.labelSecondary,
+                    modifier = Modifier.size(12.dp),
+                )
+                Text(
+                    text = if (copiedKind == "csv") "已复制" else "CSV",
+                    color = if (copiedKind == "csv") Color(0xFF22C55E) else DswTheme.colors.labelSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            if (inlineScrollable || colCount >= 3 || dataRowCount >= 5) {
                 Box(
                     modifier = Modifier
                         .size(26.dp, 24.dp)
                         .clip(CircleShape)
-                        .background(if (isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.045f))
+                        .background(chipBg)
                         .clickable { showFullscreen = true },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -623,23 +649,18 @@ private fun MarkdownTableCard(
 
         HorizontalDivider(thickness = 0.6.dp, color = borderColor)
 
-        androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val containerWidth = maxWidth
-            Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                AlignedTableGrid(
-                    rows = normalized,
-                    colCount = colCount,
-                    numericColumns = numericColumns,
-                    accentColor = accentColor,
-                    bodyInk = bodyInk,
-                    isStreaming = isStreaming,
-                    expanded = false,
-                    minStretchWidth = containerWidth,
-                    onOpenLink = onOpenLink,
-                    onShowToast = onShowToast,
-                )
-            }
-        }
+        StickyFreezeTableGrid(
+            rows = normalized,
+            resolvedAlignments = resolvedAlignments,
+            accentColor = accentColor,
+            bodyInk = bodyInk,
+            isStreaming = isStreaming,
+            expanded = false,
+            onScrollableDetected = { inlineScrollable = it },
+            onOpenLink = onOpenLink,
+            onShowToast = onShowToast,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 
     if (showFullscreen) {
@@ -658,11 +679,14 @@ private fun MarkdownTableCard(
                         },
                         actions = {
                             TextButton(onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                cm?.setPrimaryClip(ClipData.newPlainText("Markdown Table", markdownClipboard))
-                                onShowToast?.invoke("已复制 Markdown 表格")
+                                copyPayload("Markdown Table", markdownClipboard, "md", "已复制 Markdown 表格")
                             }) {
-                                Text("复制")
+                                Text("复制 MD")
+                            }
+                            TextButton(onClick = {
+                                copyPayload("CSV Table", csvClipboard, "csv", "已复制 CSV 表格")
+                            }) {
+                                Text("复制 CSV")
                             }
                         },
                     )
@@ -672,136 +696,364 @@ private fun MarkdownTableCard(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(pad)
-                        .verticalScroll(rememberScrollState())
-                        .horizontalScroll(rememberScrollState())
-                        .padding(16.dp),
+                        .padding(12.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(cardFill)
+                        .border(0.7.dp, borderColor, RoundedCornerShape(16.dp)),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(cardFill)
-                            .border(0.7.dp, borderColor, RoundedCornerShape(16.dp)),
-                    ) {
-                        AlignedTableGrid(
-                            rows = normalized,
-                            colCount = colCount,
-                            numericColumns = numericColumns,
-                            accentColor = accentColor,
-                            bodyInk = bodyInk,
-                            isStreaming = isStreaming,
-                            expanded = true,
-                            onOpenLink = onOpenLink,
-                            onShowToast = onShowToast,
-                        )
-                    }
+                    StickyFreezeTableGrid(
+                        rows = normalized,
+                        resolvedAlignments = resolvedAlignments,
+                        accentColor = accentColor,
+                        bodyInk = bodyInk,
+                        isStreaming = isStreaming,
+                        expanded = true,
+                        onOpenLink = onOpenLink,
+                        onShowToast = onShowToast,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AlignedTableGrid(
+private fun StickyFreezeTableGrid(
     rows: List<List<String>>,
-    colCount: Int,
-    numericColumns: BooleanArray,
+    resolvedAlignments: List<MarkdownTableColumnAlignment>,
     accentColor: Color,
     bodyInk: Color,
     isStreaming: Boolean,
     expanded: Boolean,
-    minStretchWidth: androidx.compose.ui.unit.Dp = 0.dp,
+    onScrollableDetected: ((Boolean) -> Unit)? = null,
     onOpenLink: ((String) -> Unit)?,
     onShowToast: ((String) -> Unit)?,
+    modifier: Modifier = Modifier,
 ) {
+    if (rows.isEmpty()) return
     val isDark = !DswTheme.colors.isLight
+    val density = LocalDensity.current.density
+    val fontScale = LocalDensity.current.fontScale
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp.toFloat()
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+
     val headerBg = accentColor.copy(alpha = if (isDark) 0.16f else 0.085f)
+    val frozenColBg = if (isDark) Color(0xFF141923) else Color(0xFFF8FAFC)
+    val frozenHeaderBg = if (isDark) Color(0xFF1B2332) else Color(0xFFEEF2FF)
     val zebraBg = if (isDark) Color.White.copy(alpha = 0.035f) else Color.Black.copy(alpha = 0.022f)
     val rowDivider = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.07f)
-    val colDivider = if (isDark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.045f)
+    val colDivider = if (isDark) Color.White.copy(alpha = 0.055f) else Color.Black.copy(alpha = 0.05f)
+    val headerBottomDivider = accentColor.copy(alpha = if (isDark) 0.28f else 0.18f)
 
-    val colWidths = remember(rows, colCount, expanded, minStretchWidth) {
-        val raw = List(colCount) { cIdx ->
-            val maxVisualChars = rows.maxOfOrNull { row ->
-                val cleaned = row[cIdx].replace("**", "").replace("`", "")
-                cleaned.sumOf { ch -> if (ch.code < 128) 1 else 2 }
-            } ?: 6
-            if (expanded) {
-                (maxVisualChars * 8f + 28f).coerceIn(82f, 320f).dp
-            } else {
-                val cap = when {
-                    colCount <= 2 -> 240f
-                    colCount == 3 -> 195f
-                    else -> 175f
-                }
-                (maxVisualChars * 7.2f + 26f).coerceIn(70f, cap).dp
-            }
+    val headerPaint = remember(density, fontScale) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 13.5f * density * fontScale
+            typeface = Typeface.DEFAULT_BOLD
         }
-        // Exact iOS ViewThatFits parity: stretch compact 2-3 column tables cleanly to fill 100% card width
-        if (!expanded && colCount in 1..3 && minStretchWidth > 0.dp) {
-            val total = raw.fold(0.dp) { acc, w -> acc + w }
-            if (total > 0.dp && total < minStretchWidth) {
-                val ratio = minStretchWidth.value / total.value
-                raw.map { (it.value * ratio).dp }
-            } else raw
-        } else raw
+    }
+    val bodyPaint = remember(density, fontScale) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 14f * density * fontScale
+            typeface = Typeface.DEFAULT
+        }
     }
 
-    Column {
-        rows.forEachIndexed { rIdx, cols ->
-            val isHeader = rIdx == 0
-            val rowBg = when {
-                isHeader -> headerBg
-                rIdx % 2 == 0 -> zebraBg
-                else -> Color.Transparent
+    val colCount = rows.first().size
+    val headerRow = rows.first()
+    val bodyRows = remember(rows) { rows.drop(1) }
+    val inlineMaxBodyHeight = remember(screenHeightDp) {
+        MarkdownTableColumnSizing.inlineMaxTableHeight(screenHeightDp).dp
+    }
+
+    fun copyCell(rawCell: String) {
+        val plain = MarkdownTableFormatting.plainCellCopyText(rawCell)
+        if (plain.isEmpty()) return
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("Table Cell", plain))
+        if (onShowToast != null) onShowToast("已复制单元格")
+        else Toast.makeText(context, "已复制单元格", Toast.LENGTH_SHORT).show()
+    }
+
+    BoxWithConstraints(modifier = modifier) {
+        val containerWidthDp = maxWidth.value.coerceAtLeast(120f)
+        val layoutInfo = remember(rows, containerWidthDp, expanded, density, fontScale) {
+            val measure: (String, Boolean) -> Float = { text, isHeader ->
+                (if (isHeader) headerPaint else bodyPaint).measureText(text) / density
             }
+            val prelim = MarkdownTableColumnSizing.computeColumnWidths(
+                rows = rows,
+                containerWidthDp = containerWidthDp,
+                isExpanded = expanded,
+                freezeFirstColumn = false,
+                measureLineWidth = measure,
+            )
+            val shouldFreeze = colCount >= 4 && prelim.isHorizontallyScrollable
+            val finalMetrics = if (shouldFreeze) {
+                MarkdownTableColumnSizing.computeColumnWidths(
+                    rows = rows,
+                    containerWidthDp = containerWidthDp,
+                    isExpanded = expanded,
+                    freezeFirstColumn = true,
+                    measureLineWidth = measure,
+                )
+            } else {
+                prelim
+            }
+            finalMetrics to shouldFreeze
+        }
+        val metrics = layoutInfo.first
+        val freezeCol0 = layoutInfo.second
+        val colWidths = metrics.widths
+        val isHorizontallyScrollable = metrics.isHorizontallyScrollable
+
+        LaunchedEffect(isHorizontallyScrollable) {
+            onScrollableDetected?.invoke(isHorizontallyScrollable)
+        }
+
+        val hScroll = rememberScrollState()
+        val vScroll = rememberScrollState()
+        val scrollableStartCol = if (freezeCol0) 1 else 0
+        val scrollableWidthDp = remember(colWidths, scrollableStartCol) {
+            colWidths.drop(scrollableStartCol).sum().dp
+        }
+        val showFreezeShadow = freezeCol0 && hScroll.value > 0
+
+        @Composable
+        fun TableCellBox(
+            rawCell: String,
+            colIdx: Int,
+            isHeader: Boolean,
+            cellBg: Color = Color.Transparent,
+        ) {
+            val align = resolvedAlignments.getOrElse(colIdx) { MarkdownTableColumnAlignment.LEADING }
+            val boxAlignment = when (align) {
+                MarkdownTableColumnAlignment.CENTER -> Alignment.TopCenter
+                MarkdownTableColumnAlignment.TRAILING -> Alignment.TopEnd
+                else -> Alignment.TopStart
+            }
+            val textAlign = when (align) {
+                MarkdownTableColumnAlignment.CENTER -> TextAlign.Center
+                MarkdownTableColumnAlignment.TRAILING -> TextAlign.End
+                else -> TextAlign.Start
+            }
+            val displayText = MarkdownTableFormatting.displayCellText(rawCell)
+            val isEmptyDash = displayText == "—" && rawCell.isBlank()
+            Box(
+                modifier = Modifier
+                    .width(colWidths[colIdx].dp)
+                    .fillMaxHeight()
+                    .background(cellBg)
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = { copyCell(rawCell) },
+                    )
+                    .padding(horizontal = 12.dp, vertical = if (isHeader) 10.dp else 9.dp),
+                contentAlignment = boxAlignment,
+            ) {
+                MathRichText(
+                    text = displayText,
+                    inkColor = when {
+                        isHeader -> bodyInk
+                        isEmptyDash -> DswTheme.colors.labelSecondary
+                        else -> bodyInk.copy(alpha = 0.94f)
+                    },
+                    style = TextStyle(
+                        fontWeight = if (isHeader) FontWeight.SemiBold else FontWeight.Normal,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    baseFontSizeSp = if (isHeader) 13.5f else 14f,
+                    lineHeight = 19.sp,
+                    textAlign = textAlign,
+                    interpretMarkdown = true,
+                    allowUnclosedTrailing = isStreaming,
+                    allowSelection = false,
+                    compactDisplayMath = true,
+                    accentColor = accentColor,
+                    onOpenLink = onOpenLink,
+                    onShowToast = onShowToast,
+                )
+            }
+        }
+
+        @Composable
+        fun FreezeEdgeShadow() {
+            Box(
+                modifier = Modifier
+                    .width(if (showFreezeShadow) 5.dp else 0.7.dp)
+                    .fillMaxHeight()
+                    .background(
+                        if (showFreezeShadow) {
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = if (isDark) 0.32f else 0.12f),
+                                    Color.Transparent,
+                                ),
+                            )
+                        } else {
+                            Brush.horizontalGradient(colors = listOf(colDivider, colDivider))
+                        },
+                    ),
+            )
+        }
+
+        @Composable
+        fun TableBodyRow(rowIndex: Int, cols: List<String>) {
+            val rowBg = if (rowIndex % 2 == 1) zebraBg else Color.Transparent
             Row(
                 modifier = Modifier
+                    .fillMaxWidth()
                     .height(IntrinsicSize.Min)
                     .background(rowBg),
             ) {
-                cols.forEachIndexed { cIdx, cell ->
-                    val isNumeric = numericColumns[cIdx]
+                if (freezeCol0) {
+                    TableCellBox(
+                        rawCell = cols.getOrElse(0) { "" },
+                        colIdx = 0,
+                        isHeader = false,
+                        cellBg = if (rowIndex % 2 == 1) frozenColBg else frozenColBg.copy(alpha = 0.96f),
+                    )
+                    FreezeEdgeShadow()
+                }
+                if (isHorizontallyScrollable) {
                     Box(
                         modifier = Modifier
-                            .width(colWidths[cIdx])
+                            .weight(1f)
                             .fillMaxHeight()
-                            .padding(horizontal = 12.dp, vertical = if (isHeader) 10.dp else 9.dp),
-                        contentAlignment = if (isNumeric) Alignment.TopEnd else Alignment.TopStart,
+                            .clipToBounds(),
+                        contentAlignment = Alignment.TopStart,
                     ) {
-                        MathRichText(
-                            text = cell.ifEmpty { "—" },
-                            inkColor = if (isHeader) bodyInk else if (cell.isEmpty()) DswTheme.colors.labelSecondary else bodyInk.copy(alpha = 0.94f),
-                            style = TextStyle(
-                                fontWeight = if (isHeader) FontWeight.SemiBold else FontWeight.Normal,
-                                fontFeatureSettings = "tnum",
-                            ),
-                            baseFontSizeSp = if (isHeader) 13.5f else 14f,
-                            lineHeight = 19.sp,
-                            textAlign = if (isNumeric) TextAlign.End else TextAlign.Start,
-                            interpretMarkdown = true,
-                            allowUnclosedTrailing = isStreaming,
-                            allowSelection = expanded,
-                            compactDisplayMath = true,
-                            accentColor = accentColor,
-                            onOpenLink = onOpenLink,
-                            onShowToast = onShowToast,
-                        )
-                    }
-                    if (cIdx < cols.lastIndex) {
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .width(0.5.dp)
-                                .fillMaxHeight()
-                                .background(colDivider),
-                        )
+                                .wrapContentWidth(align = Alignment.Start, unbounded = true)
+                                .width(scrollableWidthDp)
+                                .height(IntrinsicSize.Min)
+                                .offset { IntOffset(-hScroll.value, 0) },
+                        ) {
+                            for (cIdx in scrollableStartCol until colCount) {
+                                TableCellBox(rawCell = cols.getOrElse(cIdx) { "" }, colIdx = cIdx, isHeader = false)
+                                if (cIdx < colCount - 1) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(0.5.dp)
+                                            .fillMaxHeight()
+                                            .background(colDivider),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    for (cIdx in scrollableStartCol until colCount) {
+                        TableCellBox(rawCell = cols.getOrElse(cIdx) { "" }, colIdx = cIdx, isHeader = false)
+                        if (cIdx < colCount - 1) {
+                            Box(
+                                modifier = Modifier
+                                    .width(0.5.dp)
+                                    .fillMaxHeight()
+                                    .background(colDivider),
+                            )
+                        }
                     }
                 }
             }
-            if (rIdx < rows.lastIndex) {
-                HorizontalDivider(
-                    thickness = if (isHeader) 0.9.dp else 0.5.dp,
-                    color = if (isHeader) accentColor.copy(alpha = if (isDark) 0.28f else 0.18f) else rowDivider,
-                )
+            if (rowIndex < bodyRows.lastIndex) {
+                HorizontalDivider(thickness = 0.5.dp, color = rowDivider)
+            }
+        }
+
+        Column(modifier = if (expanded) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
+            // 1. Sticky Header Row (owns the single horizontalScroll state when scrollable)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .background(headerBg),
+            ) {
+                if (freezeCol0) {
+                    TableCellBox(
+                        rawCell = headerRow.getOrElse(0) { "" },
+                        colIdx = 0,
+                        isHeader = true,
+                        cellBg = frozenHeaderBg,
+                    )
+                    FreezeEdgeShadow()
+                }
+                if (isHorizontallyScrollable) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(hScroll)
+                            .height(IntrinsicSize.Min),
+                    ) {
+                        for (cIdx in scrollableStartCol until colCount) {
+                            TableCellBox(rawCell = headerRow.getOrElse(cIdx) { "" }, colIdx = cIdx, isHeader = true)
+                            if (cIdx < colCount - 1) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(0.5.dp)
+                                        .fillMaxHeight()
+                                        .background(colDivider),
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    for (cIdx in scrollableStartCol until colCount) {
+                        TableCellBox(rawCell = headerRow.getOrElse(cIdx) { "" }, colIdx = cIdx, isHeader = true)
+                        if (cIdx < colCount - 1) {
+                            Box(
+                                modifier = Modifier
+                                    .width(0.5.dp)
+                                    .fillMaxHeight()
+                                    .background(colDivider),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (bodyRows.isNotEmpty()) {
+                HorizontalDivider(thickness = 0.9.dp, color = headerBottomDivider)
+
+                val bodyHorizontalDrag = if (isHorizontallyScrollable) {
+                    Modifier.scrollable(
+                        state = hScroll,
+                        orientation = Orientation.Horizontal,
+                        reverseDirection = true,
+                        flingBehavior = ScrollableDefaults.flingBehavior(),
+                    )
+                } else {
+                    Modifier
+                }
+
+                if (expanded || bodyRows.size > 35) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(if (expanded) Modifier.weight(1f) else Modifier.height(inlineMaxBodyHeight))
+                            .then(bodyHorizontalDrag),
+                    ) {
+                        itemsIndexed(bodyRows, key = { idx, _ -> idx }) { rIdx, row ->
+                            TableBodyRow(rIdx, row)
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = inlineMaxBodyHeight)
+                            .then(bodyHorizontalDrag)
+                            .verticalScroll(vScroll),
+                    ) {
+                        bodyRows.forEachIndexed { rIdx, row ->
+                            TableBodyRow(rIdx, row)
+                        }
+                    }
+                }
             }
         }
     }

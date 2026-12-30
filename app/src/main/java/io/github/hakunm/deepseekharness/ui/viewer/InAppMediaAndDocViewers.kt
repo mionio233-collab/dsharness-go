@@ -1678,6 +1678,7 @@ internal fun InAppMarkdownViewerView(
         else -> {
             val md = loaded.getOrThrow()
             LaunchedEffect(md) { onTextLoaded(md) }
+            val inAppViewer = LocalInAppViewer.current
             val isLight = DswTheme.colors.isLight
             val cardBg = if (isLight) Color.White.copy(alpha = 0.84f) else Color.White.copy(alpha = 0.06f)
             val cardBorder = if (isLight) Color(0xFF0F172A).copy(alpha = 0.07f) else Color.White.copy(alpha = 0.11f)
@@ -1687,35 +1688,21 @@ internal fun InAppMarkdownViewerView(
                     .verticalScroll(rememberScrollState())
                     .padding(14.dp),
             ) {
-                SelectionContainer {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(cardBg)
-                            .border(0.75.dp, cardBorder, RoundedCornerShape(20.dp))
-                            .padding(18.dp),
-                    ) {
-                        Markdown(
-                            content = md,
-                            typography = markdownTypography(
-                                h1 = MaterialTheme.typography.headlineMedium.copy(color = DswTheme.colors.labelPrimary),
-                                h2 = MaterialTheme.typography.headlineSmall.copy(color = DswTheme.colors.labelPrimary),
-                                h3 = MaterialTheme.typography.titleLarge.copy(color = DswTheme.colors.labelPrimary),
-                                text = MaterialTheme.typography.bodyMedium.copy(
-                                    color = DswTheme.colors.labelPrimary,
-                                    lineHeight = 23.sp,
-                                ),
-                                paragraph = MaterialTheme.typography.bodyMedium.copy(
-                                    color = DswTheme.colors.labelPrimary,
-                                    lineHeight = 23.sp,
-                                ),
-                                code = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                inlineCode = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(cardBg)
+                        .border(0.75.dp, cardBorder, RoundedCornerShape(20.dp))
+                        .padding(18.dp),
+                ) {
+                    io.github.hakunm.deepseekharness.ui.markdown.RichMarkdownView(
+                        markdown = md,
+                        isStreaming = false,
+                        workspaceDir = file.parentFile,
+                        onOpenLink = { inAppViewer.openUrl(it) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
         }
