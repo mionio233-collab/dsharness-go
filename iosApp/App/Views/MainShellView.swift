@@ -308,6 +308,41 @@ struct MainShellView: View {
         }
         .background(phoneAlertsHost)
         .background(desktopAlertsHost)
+        .onReceive(NotificationCenter.default.publisher(for: .dshOpenDeepLinkNotification)) { note in
+            guard let route = note.object as? DshDeepLinkRoute else { return }
+            showLeftDrawer = false
+            showRightInspector = false
+            switch route {
+            case let .chat(prompt):
+                activeDestination = nil
+                showDesktopConnect = false
+                if let prompt, !prompt.isEmpty {
+                    store.setComposerText(prompt)
+                }
+            case .newChat:
+                activeDestination = nil
+                showDesktopConnect = false
+                store.createNewConversation()
+            case .theme:
+                showDesktopConnect = false
+                activeDestination = .theme
+            case .plugins:
+                showDesktopConnect = false
+                activeDestination = .plugins
+            case .files:
+                showDesktopConnect = false
+                activeDestination = .files
+            case .automation:
+                showDesktopConnect = false
+                activeDestination = .automation
+            case .settings:
+                showDesktopConnect = false
+                activeDestination = .settings
+            case .desktopConnect:
+                activeDestination = nil
+                showDesktopConnect = true
+            }
+        }
         .background(drawerSyncObserversHost)
         #if canImport(UIKit)
         .background(

@@ -312,6 +312,11 @@ struct DSHarnessGoApp: App {
                         }
                     }
                 }
+                .onOpenURL { url in
+                    if let route = DshDeepLinkRouter.parse(url) {
+                        NotificationCenter.default.post(name: .dshOpenDeepLinkNotification, object: route)
+                    }
+                }
         }
     }
 }

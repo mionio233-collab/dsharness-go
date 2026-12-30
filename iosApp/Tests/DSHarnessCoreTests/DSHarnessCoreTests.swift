@@ -2125,6 +2125,23 @@ struct DSHarnessCoreTests {
         #expect(MarkdownTableFormatting.containsMarkdownTable("```md\n| a | b |\n| - | - |\n| 1 | 2 |\n```") == false)
     }
 
+    @Test("DshDeepLinkRouter parses dsharnessgo:// In-App Event & navigation routes and ignores other schemes")
+    func deepLinkRouterTests() {
+        #expect(DshDeepLinkRouter.parse(URL(string: "dsharnessgo://chat")!) == .chat(prompt: nil))
+        #expect(DshDeepLinkRouter.parse(URL(string: "dsharnessgo://event/v132")!) == .chat(prompt: nil))
+        #expect(DshDeepLinkRouter.parse(URL(string: "dsharnessgo://event/liquid-glass")!) == .theme)
+        #expect(DshDeepLinkRouter.parse(URL(string: "dsharnessgo://themes")!) == .theme)
+        #expect(DshDeepLinkRouter.parse(URL(string: "dsharnessgo://new")!) == .newChat)
+        #expect(DshDeepLinkRouter.parse(URL(string: "dsharnessgo://plugins")!) == .plugins)
+        #expect(DshDeepLinkRouter.parse(URL(string: "dsharnessgo://files")!) == .files)
+        #expect(DshDeepLinkRouter.parse(URL(string: "dsharnessgo://automation")!) == .automation)
+        #expect(DshDeepLinkRouter.parse(URL(string: "dsharnessgo://settings")!) == .settings)
+        #expect(DshDeepLinkRouter.parse(URL(string: "dsharnessgo://desktop")!) == .desktopConnect)
+        #expect(DshDeepLinkRouter.parse(URL(string: "DSHARNESSGO://chat?prompt=Hello%20Table")!) == .chat(prompt: "Hello Table"))
+        #expect(DshDeepLinkRouter.parse(URL(string: "dsharnessgo://unknown-path")!) == .chat(prompt: nil))
+        #expect(DshDeepLinkRouter.parse(URL(string: "https://dsharnessgo.top/event/v132")!) == nil)
+    }
+
     @Test("Round-3 P0-2: ConversationDiskStore body write failure never publishes ghost index entry")
     func conversationDiskStoreBodyWriteFailureDoesNotPublishGhostIndex() throws {
         let fm = FileManager.default

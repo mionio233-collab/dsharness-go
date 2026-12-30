@@ -209,7 +209,7 @@ public enum GoPluginValidationError: Error, LocalizedError, Equatable {
 
 public enum GoPluginCodec {
     public static let maxBytes = 4 * 1024 * 1024
-    public static let currentAppVersion = 10302
+    public static let currentAppVersion = 10303
 
     private static let idRegex = try! NSRegularExpression(pattern: #"^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)+$"#)
     private static let colorRegex = try! NSRegularExpression(pattern: #"^#[0-9a-fA-F]{6}$"#)

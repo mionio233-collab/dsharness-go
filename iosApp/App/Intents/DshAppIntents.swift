@@ -117,4 +117,5 @@ extension Notification.Name {
     static let dshShortcutRunAutomation = Notification.Name("dsh.shortcut.runAutomation")
     static let dshOpenConversationNotification = Notification.Name("dsh.notification.openConversation")
     static let dshRunAutomationNotification = Notification.Name("dsh.notification.runAutomation")
+    static let dshOpenDeepLinkNotification = Notification.Name("dsh.deepLink.open")
 }
