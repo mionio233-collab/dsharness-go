@@ -50,6 +50,26 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        requestHighRefreshRate()
+    }
+
+    /** Prefer the highest refresh-rate mode matching the current physical resolution (e.g. 120Hz LTPO). */
+    private fun requestHighRefreshRate() {
+        val activeDisplay = display ?: return
+        val current = activeDisplay.mode
+        val best = activeDisplay.supportedModes
+            .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+            .maxByOrNull { it.refreshRate }
+            ?: return
+        if (best.refreshRate > current.refreshRate) {
+            window.attributes = window.attributes.apply {
+                preferredDisplayModeId = best.modeId
+            }
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         io.github.hakunm.deepseekharness.agent.PhoneAgentStatus.foreground.value = true

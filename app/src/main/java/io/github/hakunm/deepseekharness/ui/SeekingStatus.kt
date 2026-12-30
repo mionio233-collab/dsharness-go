@@ -16,13 +16,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.LinearGradientShader
-import androidx.compose.ui.graphics.Shader
-import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
@@ -104,28 +101,31 @@ private fun SeekingTail() {
 
 @Composable
 private fun SeekingStatusText(text: String, progress: State<Float>, modifier: Modifier = Modifier) {
-    // Exact iOS DshSeekingStatusView cobalt-sky scanning shimmer + monospaced digits (tnum)
+    // Exact iOS DshSeekingStatusView cobalt-sky scanning shimmer + monospaced digits (tnum),
+    // animated purely in the draw phase so 120Hz frames never recompose or re-allocate ShaderBrush.
     val base = if (DswTheme.colors.isLight) Color(0xFF1DA1F2) else Color(0xFF38BDF8)
     val deepBlue = if (DswTheme.colors.isLight) Color(0xFF0E3074) else Color(0xFF4C7FD1)
-    val phase = progress.value
-    val brush = remember(base, deepBlue, phase) {
-        object : ShaderBrush() {
-            override fun createShader(size: Size): Shader {
-                val halfBand = size.width * 0.18f
-                val center = -halfBand + phase * (size.width + 2 * halfBand)
-                return LinearGradientShader(
-                    from = Offset(center - halfBand, 0f),
-                    to = Offset(center + halfBand, 0f),
-                    colors = listOf(base, deepBlue, base),
-                )
-            }
-        }
-    }
+    val shimmerColors = remember(base, deepBlue) { listOf(base, deepBlue, base) }
     Text(
         text = text,
-        modifier = modifier,
+        modifier = modifier
+            .graphicsLayer(compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen)
+            .drawWithContent {
+                drawContent()
+                val phase = progress.value
+                val halfBand = size.width * 0.18f
+                val center = -halfBand + phase * (size.width + 2f * halfBand)
+                drawRect(
+                    brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                        colors = shimmerColors,
+                        start = Offset(center - halfBand, 0f),
+                        end = Offset(center + halfBand, 0f),
+                    ),
+                    blendMode = androidx.compose.ui.graphics.BlendMode.SrcIn,
+                )
+            },
+        color = base,
         style = LocalTextStyle.current.copy(
-            brush = brush,
             fontFeatureSettings = "tnum",
         ),
         fontSize = 13.5.sp,

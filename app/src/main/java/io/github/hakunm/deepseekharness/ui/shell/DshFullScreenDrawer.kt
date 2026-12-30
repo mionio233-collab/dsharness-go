@@ -314,149 +314,18 @@ internal fun DshFullScreenDrawerContent(
                 .fillMaxSize()
                 .statusBarsPadding(),
         ) {
-            // 1. Top Bar: BrandLogo + DSHarness [GO] left + Merged 2-Button Liquid Glass Capsule (🔍 | ✕) right
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(top = 10.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    GoBrandMark(Modifier.size(24.dp), tint = colors.labelPrimary)
-                    Text(
-                        text = "DSHarness",
-                        color = colors.labelPrimary,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(if (isLight) Color(0xFF111827) else Color.White)
-                            .padding(horizontal = 7.5.dp, vertical = 3.dp),
-                    ) {
-                        Text(
-                            text = "GO",
-                            color = if (isLight) Color.White else Color(0xFF0B1120),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            fontFamily = FontFamily.Monospace,
-                            letterSpacing = 0.5.sp,
-                        )
-                    }
-                }
-
-                // Merged 2-Button Frosted iOS Pill (🔍 | ✕) styled for pure OLED #FFFFFF/#000000 drawer surface
-                val drawerPillBg = if (isLight) Color(0xFFF3F5F8) else Color(0xFF1A1E26)
-                val drawerPillBorder = if (isLight) {
-                    Brush.linearGradient(listOf(Color.White, Color(0xFF0F172A).copy(alpha = 0.10f)))
-                } else {
-                    Brush.linearGradient(listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f)))
-                }
-                Box(
-                    modifier = Modifier
-                        .shadow(
-                            elevation = if (isLight) 10.dp else 6.dp,
-                            shape = CircleShape,
-                            ambientColor = Color.Black.copy(alpha = if (isLight) 0.10f else 0.35f),
-                            spotColor = Color.Black.copy(alpha = if (isLight) 0.12f else 0.35f),
-                        )
-                        .clip(CircleShape)
-                        .background(drawerPillBg)
-                        .border(0.8.dp, drawerPillBorder, CircleShape),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(width = 46.dp, height = 42.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    showSearch = !showSearch
-                                    if (!showSearch) searchQuery = ""
-                                }
-                                .semantics { contentDescription = "搜索会话" },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            SfIcon(
-                                systemName = "magnifyingglass",
-                                contentDescription = null,
-                                size = 16.5.dp,
-                                tint = if (showSearch) accent else colors.labelPrimary,
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(width = 46.dp, height = 42.dp)
-                                .clip(CircleShape)
-                                .clickable(onClick = onClose)
-                                .semantics { contentDescription = "关闭侧栏" },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            SfIcon(
-                                systemName = "xmark",
-                                contentDescription = null,
-                                size = 15.5.dp,
-                                tint = colors.labelPrimary,
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Expandable Search Bar
-            AnimatedVisibility(
-                visible = showSearch,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .padding(bottom = 10.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(colors.labelPrimary.copy(alpha = if (isLight) 0.05f else 0.08f))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    SfIcon("magnifyingglass", null, size = 14.dp, tint = colors.labelSecondary)
-                    Box(Modifier.weight(1f)) {
-                        if (searchQuery.isEmpty()) {
-                            Text(
-                                "搜索会话…",
-                                color = colors.labelTertiary,
-                                fontSize = 14.5.sp,
-                            )
-                        }
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            singleLine = true,
-                            textStyle = TextStyle(color = colors.labelPrimary, fontSize = 14.5.sp),
-                            cursorBrush = SolidColor(accent),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    if (searchQuery.isNotEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(CircleShape)
-                                .clickable { searchQuery = "" },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            SfIcon("xmark", null, size = 12.dp, tint = colors.labelSecondary)
-                        }
-                    }
-                }
-            }
+            DrawerTopHeaderAndSearch(
+                isLight = isLight,
+                accent = accent,
+                showSearch = showSearch,
+                searchQuery = searchQuery,
+                onToggleSearch = {
+                    showSearch = !showSearch
+                    if (!showSearch) searchQuery = ""
+                },
+                onSearchQueryChange = { searchQuery = it },
+                onClose = onClose,
+            )
 
             // 2. Scrollable Clean Minimalist Navigation + Collapsible Workspaces + Conversations
             Column(
@@ -467,36 +336,17 @@ internal fun DshFullScreenDrawerContent(
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 112.dp),
             ) {
-                // Monochrome Minimalist Navigation Rows (exact iOS MainShellView.swift:998-1051)
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    DrawerMinimalNavRow("folder", if (isDesktopMode) "电脑端文件" else "文件库") {
-                        onClose(); onOpenFiles()
-                    }
-                    DrawerMinimalNavRow("clock", "已排定") {
-                        onClose(); onOpenAutomation()
-                    }
-                    DrawerMinimalNavRow("puzzlepiece.extension", "插件广场") {
-                        onClose(); onOpenPlugins()
-                    }
-                    if (!isDesktopMode) {
-                        DrawerMinimalNavRow("photo.on.rectangle", "多模态") {
-                            onClose(); onOpenMultimodal()
-                        }
-                    }
-                    if (isDesktopMode && onSwitchToLocal != null) {
-                        DrawerMinimalNavRow("iphone", "切回手机端") {
-                            onClose(); onSwitchToLocal()
-                        }
-                    } else if (signedInAccount != null || state.connected) {
-                        DrawerMinimalNavRow(
-                            sfSymbol = "desktopcomputer",
-                            label = if (state.connected) "回到电脑端" else "连接电脑端",
-                            statusDot = if (state.connected) Color(0xFF22C55E) else null,
-                        ) {
-                            onClose(); onConnect()
-                        }
-                    }
-                }
+                DrawerNavigationRows(
+                    isDesktopMode = isDesktopMode,
+                    connected = state.connected,
+                    hasSignedInAccount = signedInAccount != null,
+                    onOpenFiles = { onClose(); onOpenFiles() },
+                    onOpenAutomation = { onClose(); onOpenAutomation() },
+                    onOpenPlugins = { onClose(); onOpenPlugins() },
+                    onOpenMultimodal = { onClose(); onOpenMultimodal() },
+                    onSwitchToLocal = onSwitchToLocal?.let { cb -> { onClose(); cb() } },
+                    onConnect = { onClose(); onConnect() },
+                )
 
                 Spacer(Modifier.height(18.dp))
 
@@ -542,375 +392,659 @@ internal fun DshFullScreenDrawerContent(
                 }
 
                 if (localWorkspaceMode && local != null) {
-                    val localSessions = local.sessions
-                        .filterNot { it.archived }
-                        .filter { s ->
-                            normalizedQuery.isBlank() ||
-                                s.title.contains(normalizedQuery, ignoreCase = true) ||
-                                (s.workspace ?: "").contains(normalizedQuery, ignoreCase = true)
-                        }
-                        .let { list ->
-                            if (sortByTitle) list.sortedWith(compareByDescending<LocalSession> { it.pinned }.thenBy { it.title.lowercase() })
-                            else list.sortedWith(compareByDescending<LocalSession> { it.pinned }.thenByDescending { it.updatedAt })
-                        }
-
-                    val orgStore = remember(context) { WorkspaceOrganizerStore.get(context) }
-                    val orgState by orgStore.state.collectAsState()
-                    val sessionGroups = localSessions.groupBy { it.workspace ?: "" }
-                    val namedWorkspaces = orgState.ordered((local.workspaces + sessionGroups.keys).filter { it.isNotBlank() }.distinct())
-                    val ungrouped = sessionGroups[""].orEmpty()
-
-                    // Named Workspace Folders (collapsible accordion with 1dp tree guide line)
-                    namedWorkspaces.forEach { wsName ->
-                        val wsSessions = sessionGroups[wsName].orEmpty()
-                        val expanded = expandedFolders[wsName] ?: (wsName == local.activeWorkspace || normalizedQuery.isNotBlank())
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { expandedFolders[wsName] = !expanded }
-                                .padding(horizontal = 6.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            SfIcon(
-                                systemName = if (expanded) "chevron.down" else "chevron.right",
-                                contentDescription = null,
-                                size = 11.dp,
-                                tint = colors.labelTertiary,
-                            )
-                            SfIcon("folder", null, size = 16.dp, tint = colors.labelSecondary)
-                            Text(
-                                text = wsName,
-                                color = colors.labelPrimary,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (wsSessions.isNotEmpty()) {
-                                Text(
-                                    text = "${wsSessions.size}",
-                                    color = colors.labelTertiary,
-                                    fontSize = 12.sp,
-                                )
-                            }
-                        }
-                        if (expanded && wsSessions.isNotEmpty()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(IntrinsicSize.Min)
-                                    .padding(start = 15.dp, bottom = 6.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(1.dp)
-                                        .fillMaxHeight()
-                                        .background(colors.labelPrimary.copy(alpha = if (isLight) 0.10f else 0.14f)),
-                                )
-                                Column(
-                                    modifier = Modifier.weight(1f).padding(start = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    wsSessions.forEach { session ->
-                                        DrawerLocalSessionRow(
-                                            session = session,
-                                            selected = session.id == local.currentId,
-                                            running = session.id in local.runningSessionIds,
-                                            menuOpen = localSessionMenu?.id == session.id,
-                                            busy = local.busy,
-                                            onSelect = { local.switchSession(session.id); onClose() },
-                                            onOpenMenu = { localSessionMenu = session },
-                                            onDismissMenu = { localSessionMenu = null },
-                                            onPin = { local.togglePinned(session.id); localSessionMenu = null },
-                                            onRename = { renameSession = session; localSessionMenu = null },
-                                            onFork = { local.forkSession(session.id); localSessionMenu = null },
-                                            onArchive = { local.archiveSession(session.id); localSessionMenu = null },
-                                            onDelete = { confirmDeleteSession = session; localSessionMenu = null },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Ungrouped / All Recent Conversations
-                    if (ungrouped.isNotEmpty()) {
-                        if (namedWorkspaces.isNotEmpty()) {
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                text = "最近对话",
-                                color = colors.labelSecondary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(bottom = 6.dp),
-                            )
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            ungrouped.forEach { session ->
-                                DrawerLocalSessionRow(
-                                    session = session,
-                                    selected = session.id == local.currentId,
-                                    running = session.id in local.runningSessionIds,
-                                    menuOpen = localSessionMenu?.id == session.id,
-                                    busy = local.busy,
-                                    onSelect = { local.switchSession(session.id); onClose() },
-                                    onOpenMenu = { localSessionMenu = session },
-                                    onDismissMenu = { localSessionMenu = null },
-                                    onPin = { local.togglePinned(session.id); localSessionMenu = null },
-                                    onRename = { renameSession = session; localSessionMenu = null },
-                                    onFork = { local.forkSession(session.id); localSessionMenu = null },
-                                    onArchive = { local.archiveSession(session.id); localSessionMenu = null },
-                                    onDelete = { confirmDeleteSession = session; localSessionMenu = null },
-                                )
-                            }
-                        }
-                    }
-
-                    if (localSessions.isEmpty() && namedWorkspaces.isEmpty()) {
-                        Text(
-                            text = if (normalizedQuery.isBlank()) "暂无对话记录" else "未找到匹配会话",
-                            color = colors.labelTertiary,
-                            fontSize = 14.sp,
-                            modifier = Modifier.padding(vertical = 18.dp),
-                        )
-                    }
+                    DrawerLocalWorkspaceSection(
+                        local = local,
+                        isLight = isLight,
+                        normalizedQuery = normalizedQuery,
+                        sortByTitle = sortByTitle,
+                        expandedFolders = expandedFolders,
+                        localSessionMenu = localSessionMenu,
+                        onOpenMenu = { localSessionMenu = it },
+                        onDismissMenu = { localSessionMenu = null },
+                        onRenameSession = { renameSession = it; localSessionMenu = null },
+                        onConfirmDeleteSession = { confirmDeleteSession = it; localSessionMenu = null },
+                        onClose = onClose,
+                    )
                 } else {
-                    // Remote Desktop Sessions grouped by workspace
-                    val visibleRemote = state.sessions.filter { s ->
-                        s.origin != "subagent" &&
-                            (!s.blank || s.id == state.selectedSessionId) &&
-                            (normalizedQuery.isBlank() || listOfNotNull(s.title, s.workspaceTitle, s.cwd)
-                                .any { it.contains(normalizedQuery, ignoreCase = true) })
-                    }.let { list ->
-                        if (sortByTitle) list.sortedBy { (it.title ?: "").lowercase() }
-                        else list.sortedByDescending { it.updatedAt }
-                    }
-                    val groupedRemote = visibleRemote.groupBy { s ->
-                        s.workspaceTitle ?: state.chatWorkspaces.firstOrNull { it.id == s.workspaceId }?.title ?: "未分组"
-                    }
-                    if (visibleRemote.isEmpty()) {
-                        Text(
-                            text = if (normalizedQuery.isBlank()) "暂无桌面会话" else "未找到匹配会话",
-                            color = colors.labelTertiary,
-                            fontSize = 14.sp,
-                            modifier = Modifier.padding(vertical = 18.dp),
-                        )
-                    } else {
-                        groupedRemote.forEach { (wsTitle, sessions) ->
-                            val expanded = expandedFolders[wsTitle] ?: true
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { expandedFolders[wsTitle] = !expanded }
-                                    .padding(horizontal = 6.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                SfIcon(if (expanded) "chevron.down" else "chevron.right", null, size = 11.dp, tint = colors.labelTertiary)
-                                SfIcon("folder", null, size = 16.dp, tint = Color(0xFF10B981))
-                                Text(
-                                    text = wsTitle,
-                                    color = colors.labelPrimary,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Text("${sessions.size}", color = colors.labelTertiary, fontSize = 12.sp)
-                            }
-                            if (expanded) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(IntrinsicSize.Min)
-                                        .padding(start = 15.dp, bottom = 6.dp),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(1.dp)
-                                            .fillMaxHeight()
-                                            .background(colors.labelPrimary.copy(alpha = if (isLight) 0.10f else 0.14f)),
-                                    )
-                                    Column(
-                                        modifier = Modifier.weight(1f).padding(start = 12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                                    ) {
-                                        sessions.forEach { s ->
-                                            val isCurrent = s.id == state.selectedSessionId
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .background(
-                                                        if (isCurrent) colors.labelPrimary.copy(alpha = if (isLight) 0.06f else 0.12f)
-                                                        else Color.Transparent,
-                                                    )
-                                                    .clickable {
-                                                        viewModel.selectSession(s.id)
-                                                        onClose()
-                                                    }
-                                                    .padding(horizontal = 10.dp, vertical = 10.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            ) {
-                                                if (s.running) {
-                                                    Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF10B981)))
-                                                }
-                                                Text(
-                                                    text = s.title?.takeIf { it.isNotBlank() } ?: "未命名会话",
-                                                    color = colors.labelPrimary,
-                                                    fontSize = 15.5.sp,
-                                                    fontWeight = if (isCurrent) FontWeight.Medium else FontWeight.Normal,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f),
-                                                )
-                                                Box {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(28.dp)
-                                                            .clip(CircleShape)
-                                                            .clickable { onlineMenu = s },
-                                                        contentAlignment = Alignment.Center,
-                                                    ) {
-                                                        Icon(Icons.Outlined.MoreHoriz, null, Modifier.size(17.dp), tint = colors.labelTertiary)
-                                                    }
-                                                    DropdownMenu(
-                                                        expanded = onlineMenu?.id == s.id,
-                                                        onDismissRequest = { onlineMenu = null },
-                                                    ) {
-                                                        DropdownMenuItem(text = { Text("重命名") }, onClick = { onlineRename = s; onlineMenu = null })
-                                                        DropdownMenuItem(text = { Text("分支对话") }, onClick = { viewModel.forkSession(s.id); onlineMenu = null })
-                                                        DropdownMenuItem(text = { Text("归档") }, onClick = { viewModel.archiveSession(s.id); onlineMenu = null })
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    DrawerRemoteWorkspaceSection(
+                        state = state,
+                        viewModel = viewModel,
+                        isLight = isLight,
+                        normalizedQuery = normalizedQuery,
+                        sortByTitle = sortByTitle,
+                        expandedFolders = expandedFolders,
+                        onlineMenu = onlineMenu,
+                        onOpenMenu = { onlineMenu = it },
+                        onDismissMenu = { onlineMenu = null },
+                        onRenameOnline = { onlineRename = it; onlineMenu = null },
+                        onClose = onClose,
+                    )
                 }
             }
         }
 
-        // 3. Bottom 36dp Soft Fade Scrim + Floating Thumb Bar (Left 48dp ⚙️ Glass Circle + Right Primary Blue/Emerald Capsule)
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth(),
+        DrawerBottomActionBar(
+            isLight = isLight,
+            isDesktopMode = isDesktopMode,
+            surfaceBg = surfaceBg,
+            onOpenSettings = { onClose(); onOpenSettings() },
+            onCreate = { onCreate(); onClose() },
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
+    }
+
+    DrawerManagementDialogs(
+        local = local,
+        viewModel = viewModel,
+        showNewWsSheet = showNewWsSheet,
+        onDismissNewWsSheet = { showNewWsSheet = false },
+        renameWorkspace = renameWorkspace,
+        onDismissRenameWorkspace = { renameWorkspace = null },
+        renameSession = renameSession,
+        onDismissRenameSession = { renameSession = null },
+        confirmDeleteSession = confirmDeleteSession,
+        onDismissDeleteSession = { confirmDeleteSession = null },
+        onlineRename = onlineRename,
+        onDismissOnlineRename = { onlineRename = null },
+    )
+}
+
+@Composable
+private fun DrawerTopHeaderAndSearch(
+    isLight: Boolean,
+    accent: Color,
+    showSearch: Boolean,
+    searchQuery: String,
+    onToggleSearch: () -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    val colors = DswTheme.colors
+    // 1. Top Bar: BrandLogo + DSHarness [GO] left + Merged 2-Button Liquid Glass Capsule (🔍 | ✕) right
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f),
         ) {
+            GoBrandMark(Modifier.size(24.dp), tint = colors.labelPrimary)
+            Text(
+                text = "DSHarness",
+                color = colors.labelPrimary,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(36.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to surfaceBg.copy(alpha = 0f),
-                            0.65f to surfaceBg.copy(alpha = 0.86f),
-                            1.0f to surfaceBg,
-                        ),
-                    ),
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(surfaceBg)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 14.dp, top = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (isLight) Color(0xFF111827) else Color.White)
+                    .padding(horizontal = 7.5.dp, vertical = 3.dp),
             ) {
-                val gearBg = if (isLight) Color(0xFFF3F5F8) else Color(0xFF1A1E26)
-                val gearBorder = if (isLight) {
-                    Brush.linearGradient(listOf(Color.White, Color(0xFF0F172A).copy(alpha = 0.10f)))
-                } else {
-                    Brush.linearGradient(listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f)))
+                Text(
+                    text = "GO",
+                    color = if (isLight) Color.White else Color(0xFF0B1120),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontFamily.Monospace,
+                    letterSpacing = 0.5.sp,
+                )
+            }
+        }
+
+        val drawerPillBg = if (isLight) Color(0xFFF3F5F8) else Color(0xFF1A1E26)
+        val drawerPillBorder = if (isLight) {
+            Brush.linearGradient(listOf(Color.White, Color(0xFF0F172A).copy(alpha = 0.10f)))
+        } else {
+            Brush.linearGradient(listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f)))
+        }
+        Box(
+            modifier = Modifier
+                .shadow(
+                    elevation = if (isLight) 10.dp else 6.dp,
+                    shape = CircleShape,
+                    ambientColor = Color.Black.copy(alpha = if (isLight) 0.10f else 0.35f),
+                    spotColor = Color.Black.copy(alpha = if (isLight) 0.12f else 0.35f),
+                )
+                .clip(CircleShape)
+                .background(drawerPillBg)
+                .border(0.8.dp, drawerPillBorder, CircleShape),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 46.dp, height = 42.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onToggleSearch)
+                        .semantics { contentDescription = "搜索会话" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SfIcon(
+                        systemName = "magnifyingglass",
+                        contentDescription = null,
+                        size = 16.5.dp,
+                        tint = if (showSearch) accent else colors.labelPrimary,
+                    )
                 }
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
-                        .shadow(
-                            elevation = if (isLight) 10.dp else 6.dp,
-                            shape = CircleShape,
-                            ambientColor = Color.Black.copy(alpha = if (isLight) 0.10f else 0.35f),
-                            spotColor = Color.Black.copy(alpha = if (isLight) 0.12f else 0.35f),
-                        )
+                        .size(width = 46.dp, height = 42.dp)
                         .clip(CircleShape)
-                        .background(gearBg)
-                        .border(0.8.dp, gearBorder, CircleShape)
-                        .clickable { onClose(); onOpenSettings() }
-                        .semantics { contentDescription = "设置" },
+                        .clickable(onClick = onClose)
+                        .semantics { contentDescription = "关闭侧栏" },
                     contentAlignment = Alignment.Center,
                 ) {
-                    SfIcon("gearshape", null, size = 19.dp, tint = colors.labelPrimary)
-                }
-
-                Spacer(Modifier.weight(1f))
-
-                val gradColors = if (isDesktopMode) {
-                    listOf(Color(0xFF10B981), Color(0xFF059669))
-                } else {
-                    listOf(Color(0xFF398DFF), Color(0xFF2472F5))
-                }
-                val glowShadow = if (isDesktopMode) Color(0xFF059669) else Color(0xFF2472F5)
-                Row(
-                    modifier = Modifier
-                        .height(48.dp)
-                        .shadow(
-                            elevation = 14.dp,
-                            shape = CircleShape,
-                            ambientColor = glowShadow.copy(alpha = if (isLight) 0.28f else 0.45f),
-                            spotColor = glowShadow.copy(alpha = if (isLight) 0.28f else 0.45f),
-                        )
-                        .clip(CircleShape)
-                        .background(Brush.verticalGradient(gradColors))
-                        .border(
-                            width = 0.7.dp,
-                            brush = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.08f))),
-                            shape = CircleShape,
-                        )
-                        .clickable {
-                            onCreate()
-                            onClose()
-                        }
-                        .padding(horizontal = 22.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
                     SfIcon(
-                        systemName = if (isDesktopMode) "desktopcomputer" else "square.and.pencil",
+                        systemName = "xmark",
                         contentDescription = null,
-                        size = 16.5.dp,
-                        tint = Color.White,
-                    )
-                    Text(
-                        text = if (isDesktopMode) "新桌面会话" else "聊天",
-                        color = Color.White,
-                        fontSize = 16.5.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        size = 15.5.dp,
+                        tint = colors.labelPrimary,
                     )
                 }
             }
         }
     }
 
-    // Dialogs for session/workspace management
+    AnimatedVisibility(
+        visible = showSearch,
+        enter = fadeIn() + expandVertically(),
+        exit = fadeOut() + shrinkVertically(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 10.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(colors.labelPrimary.copy(alpha = if (isLight) 0.05f else 0.08f))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SfIcon("magnifyingglass", null, size = 14.dp, tint = colors.labelSecondary)
+            Box(Modifier.weight(1f)) {
+                if (searchQuery.isEmpty()) {
+                    Text(
+                        "搜索会话…",
+                        color = colors.labelTertiary,
+                        fontSize = 14.5.sp,
+                    )
+                }
+                BasicTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChange,
+                    singleLine = true,
+                    textStyle = TextStyle(color = colors.labelPrimary, fontSize = 14.5.sp),
+                    cursorBrush = SolidColor(accent),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (searchQuery.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .clickable { onSearchQueryChange("") },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SfIcon("xmark", null, size = 12.dp, tint = colors.labelSecondary)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerNavigationRows(
+    isDesktopMode: Boolean,
+    connected: Boolean,
+    hasSignedInAccount: Boolean,
+    onOpenFiles: () -> Unit,
+    onOpenAutomation: () -> Unit,
+    onOpenPlugins: () -> Unit,
+    onOpenMultimodal: () -> Unit,
+    onSwitchToLocal: (() -> Unit)?,
+    onConnect: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        DrawerMinimalNavRow("folder", if (isDesktopMode) "电脑端文件" else "文件库", onClick = onOpenFiles)
+        DrawerMinimalNavRow("clock", "已排定", onClick = onOpenAutomation)
+        DrawerMinimalNavRow("puzzlepiece.extension", "插件广场", onClick = onOpenPlugins)
+        if (!isDesktopMode) {
+            DrawerMinimalNavRow("photo.on.rectangle", "多模态", onClick = onOpenMultimodal)
+        }
+        if (isDesktopMode && onSwitchToLocal != null) {
+            DrawerMinimalNavRow("iphone", "切回手机端", onClick = onSwitchToLocal)
+        } else if (hasSignedInAccount || connected) {
+            DrawerMinimalNavRow(
+                sfSymbol = "desktopcomputer",
+                label = if (connected) "回到电脑端" else "连接电脑端",
+                statusDot = if (connected) Color(0xFF22C55E) else null,
+                onClick = onConnect,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DrawerLocalWorkspaceSection(
+    local: LocalModeController,
+    isLight: Boolean,
+    normalizedQuery: String,
+    sortByTitle: Boolean,
+    expandedFolders: MutableMap<String, Boolean>,
+    localSessionMenu: LocalSession?,
+    onOpenMenu: (LocalSession) -> Unit,
+    onDismissMenu: () -> Unit,
+    onRenameSession: (LocalSession) -> Unit,
+    onConfirmDeleteSession: (LocalSession) -> Unit,
+    onClose: () -> Unit,
+) {
+    val colors = DswTheme.colors
+    val context = LocalContext.current
+    val localSessions = local.sessions
+        .filterNot { it.archived }
+        .filter { s ->
+            normalizedQuery.isBlank() ||
+                s.title.contains(normalizedQuery, ignoreCase = true) ||
+                (s.workspace ?: "").contains(normalizedQuery, ignoreCase = true)
+        }
+        .let { list ->
+            if (sortByTitle) list.sortedWith(compareByDescending<LocalSession> { it.pinned }.thenBy { it.title.lowercase() })
+            else list.sortedWith(compareByDescending<LocalSession> { it.pinned }.thenByDescending { it.updatedAt })
+        }
+
+    val orgStore = remember(context) { WorkspaceOrganizerStore.get(context) }
+    val orgState by orgStore.state.collectAsState()
+    val sessionGroups = localSessions.groupBy { it.workspace ?: "" }
+    val namedWorkspaces = orgState.ordered((local.workspaces + sessionGroups.keys).filter { it.isNotBlank() }.distinct())
+    val ungrouped = sessionGroups[""].orEmpty()
+
+    namedWorkspaces.forEach { wsName ->
+        val wsSessions = sessionGroups[wsName].orEmpty()
+        val expanded = expandedFolders[wsName] ?: (wsName == local.activeWorkspace || normalizedQuery.isNotBlank())
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { expandedFolders[wsName] = !expanded }
+                .padding(horizontal = 6.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            SfIcon(
+                systemName = if (expanded) "chevron.down" else "chevron.right",
+                contentDescription = null,
+                size = 11.dp,
+                tint = colors.labelTertiary,
+            )
+            SfIcon("folder", null, size = 16.dp, tint = colors.labelSecondary)
+            Text(
+                text = wsName,
+                color = colors.labelPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (wsSessions.isNotEmpty()) {
+                Text(
+                    text = "${wsSessions.size}",
+                    color = colors.labelTertiary,
+                    fontSize = 12.sp,
+                )
+            }
+        }
+        if (expanded && wsSessions.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .padding(start = 15.dp, bottom = 6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(colors.labelPrimary.copy(alpha = if (isLight) 0.10f else 0.14f)),
+                )
+                Column(
+                    modifier = Modifier.weight(1f).padding(start = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    wsSessions.forEach { session ->
+                        DrawerLocalSessionRow(
+                            session = session,
+                            selected = session.id == local.currentId,
+                            running = session.id in local.runningSessionIds,
+                            menuOpen = localSessionMenu?.id == session.id,
+                            busy = local.busy,
+                            onSelect = { local.switchSession(session.id); onClose() },
+                            onOpenMenu = { onOpenMenu(session) },
+                            onDismissMenu = onDismissMenu,
+                            onPin = { local.togglePinned(session.id); onDismissMenu() },
+                            onRename = { onRenameSession(session) },
+                            onFork = { local.forkSession(session.id); onDismissMenu() },
+                            onArchive = { local.archiveSession(session.id); onDismissMenu() },
+                            onDelete = { onConfirmDeleteSession(session) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (ungrouped.isNotEmpty()) {
+        if (namedWorkspaces.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "最近对话",
+                color = colors.labelSecondary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            ungrouped.forEach { session ->
+                DrawerLocalSessionRow(
+                    session = session,
+                    selected = session.id == local.currentId,
+                    running = session.id in local.runningSessionIds,
+                    menuOpen = localSessionMenu?.id == session.id,
+                    busy = local.busy,
+                    onSelect = { local.switchSession(session.id); onClose() },
+                    onOpenMenu = { onOpenMenu(session) },
+                    onDismissMenu = onDismissMenu,
+                    onPin = { local.togglePinned(session.id); onDismissMenu() },
+                    onRename = { onRenameSession(session) },
+                    onFork = { local.forkSession(session.id); onDismissMenu() },
+                    onArchive = { local.archiveSession(session.id); onDismissMenu() },
+                    onDelete = { onConfirmDeleteSession(session) },
+                )
+            }
+        }
+    }
+
+    if (localSessions.isEmpty() && namedWorkspaces.isEmpty()) {
+        Text(
+            text = if (normalizedQuery.isBlank()) "暂无对话记录" else "未找到匹配会话",
+            color = colors.labelTertiary,
+            fontSize = 14.sp,
+            modifier = Modifier.padding(vertical = 18.dp),
+        )
+    }
+}
+
+@Composable
+private fun DrawerRemoteWorkspaceSection(
+    state: HarnessState,
+    viewModel: HarnessViewModel,
+    isLight: Boolean,
+    normalizedQuery: String,
+    sortByTitle: Boolean,
+    expandedFolders: MutableMap<String, Boolean>,
+    onlineMenu: ChatSession?,
+    onOpenMenu: (ChatSession) -> Unit,
+    onDismissMenu: () -> Unit,
+    onRenameOnline: (ChatSession) -> Unit,
+    onClose: () -> Unit,
+) {
+    val colors = DswTheme.colors
+    val visibleRemote = state.sessions.filter { s ->
+        s.origin != "subagent" &&
+            (!s.blank || s.id == state.selectedSessionId) &&
+            (normalizedQuery.isBlank() || listOfNotNull(s.title, s.workspaceTitle, s.cwd)
+                .any { it.contains(normalizedQuery, ignoreCase = true) })
+    }.let { list ->
+        if (sortByTitle) list.sortedBy { (it.title ?: "").lowercase() }
+        else list.sortedByDescending { it.updatedAt }
+    }
+    val groupedRemote = visibleRemote.groupBy { s ->
+        s.workspaceTitle ?: state.chatWorkspaces.firstOrNull { it.id == s.workspaceId }?.title ?: "未分组"
+    }
+    if (visibleRemote.isEmpty()) {
+        Text(
+            text = if (normalizedQuery.isBlank()) "暂无桌面会话" else "未找到匹配会话",
+            color = colors.labelTertiary,
+            fontSize = 14.sp,
+            modifier = Modifier.padding(vertical = 18.dp),
+        )
+        return
+    }
+    groupedRemote.forEach { (wsTitle, sessions) ->
+        val expanded = expandedFolders[wsTitle] ?: true
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { expandedFolders[wsTitle] = !expanded }
+                .padding(horizontal = 6.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            SfIcon(if (expanded) "chevron.down" else "chevron.right", null, size = 11.dp, tint = colors.labelTertiary)
+            SfIcon("folder", null, size = 16.dp, tint = Color(0xFF10B981))
+            Text(
+                text = wsTitle,
+                color = colors.labelPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text("${sessions.size}", color = colors.labelTertiary, fontSize = 12.sp)
+        }
+        if (expanded) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .padding(start = 15.dp, bottom = 6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(colors.labelPrimary.copy(alpha = if (isLight) 0.10f else 0.14f)),
+                )
+                Column(
+                    modifier = Modifier.weight(1f).padding(start = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    sessions.forEach { s ->
+                        val isCurrent = s.id == state.selectedSessionId
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (isCurrent) colors.labelPrimary.copy(alpha = if (isLight) 0.06f else 0.12f)
+                                    else Color.Transparent,
+                                )
+                                .clickable {
+                                    viewModel.selectSession(s.id)
+                                    onClose()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (s.running) {
+                                Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF10B981)))
+                            }
+                            Text(
+                                text = s.title?.takeIf { it.isNotBlank() } ?: "未命名会话",
+                                color = colors.labelPrimary,
+                                fontSize = 15.5.sp,
+                                fontWeight = if (isCurrent) FontWeight.Medium else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Box {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onOpenMenu(s) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Outlined.MoreHoriz, null, Modifier.size(17.dp), tint = colors.labelTertiary)
+                                }
+                                DropdownMenu(
+                                    expanded = onlineMenu?.id == s.id,
+                                    onDismissRequest = onDismissMenu,
+                                ) {
+                                    DropdownMenuItem(text = { Text("重命名") }, onClick = { onRenameOnline(s) })
+                                    DropdownMenuItem(text = { Text("分支对话") }, onClick = { viewModel.forkSession(s.id); onDismissMenu() })
+                                    DropdownMenuItem(text = { Text("归档") }, onClick = { viewModel.archiveSession(s.id); onDismissMenu() })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerBottomActionBar(
+    isLight: Boolean,
+    isDesktopMode: Boolean,
+    surfaceBg: Color,
+    onOpenSettings: () -> Unit,
+    onCreate: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = DswTheme.colors
+    Column(modifier = modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(36.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to surfaceBg.copy(alpha = 0f),
+                        0.65f to surfaceBg.copy(alpha = 0.86f),
+                        1.0f to surfaceBg,
+                    ),
+                ),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(surfaceBg)
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 14.dp, top = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val gearBg = if (isLight) Color(0xFFF3F5F8) else Color(0xFF1A1E26)
+            val gearBorder = if (isLight) {
+                Brush.linearGradient(listOf(Color.White, Color(0xFF0F172A).copy(alpha = 0.10f)))
+            } else {
+                Brush.linearGradient(listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f)))
+            }
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .shadow(
+                        elevation = if (isLight) 10.dp else 6.dp,
+                        shape = CircleShape,
+                        ambientColor = Color.Black.copy(alpha = if (isLight) 0.10f else 0.35f),
+                        spotColor = Color.Black.copy(alpha = if (isLight) 0.12f else 0.35f),
+                    )
+                    .clip(CircleShape)
+                    .background(gearBg)
+                    .border(0.8.dp, gearBorder, CircleShape)
+                    .clickable(onClick = onOpenSettings)
+                    .semantics { contentDescription = "设置" },
+                contentAlignment = Alignment.Center,
+            ) {
+                SfIcon("gearshape", null, size = 19.dp, tint = colors.labelPrimary)
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            val gradColors = if (isDesktopMode) {
+                listOf(Color(0xFF10B981), Color(0xFF059669))
+            } else {
+                listOf(Color(0xFF398DFF), Color(0xFF2472F5))
+            }
+            val glowShadow = if (isDesktopMode) Color(0xFF059669) else Color(0xFF2472F5)
+            Row(
+                modifier = Modifier
+                    .height(48.dp)
+                    .shadow(
+                        elevation = 14.dp,
+                        shape = CircleShape,
+                        ambientColor = glowShadow.copy(alpha = if (isLight) 0.28f else 0.45f),
+                        spotColor = glowShadow.copy(alpha = if (isLight) 0.28f else 0.45f),
+                    )
+                    .clip(CircleShape)
+                    .background(Brush.verticalGradient(gradColors))
+                    .border(
+                        width = 0.7.dp,
+                        brush = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.08f))),
+                        shape = CircleShape,
+                    )
+                    .clickable(onClick = onCreate)
+                    .padding(horizontal = 22.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SfIcon(
+                    systemName = if (isDesktopMode) "desktopcomputer" else "square.and.pencil",
+                    contentDescription = null,
+                    size = 16.5.dp,
+                    tint = Color.White,
+                )
+                Text(
+                    text = if (isDesktopMode) "新桌面会话" else "聊天",
+                    color = Color.White,
+                    fontSize = 16.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerManagementDialogs(
+    local: LocalModeController?,
+    viewModel: HarnessViewModel,
+    showNewWsSheet: Boolean,
+    onDismissNewWsSheet: () -> Unit,
+    renameWorkspace: String?,
+    onDismissRenameWorkspace: () -> Unit,
+    renameSession: LocalSession?,
+    onDismissRenameSession: () -> Unit,
+    confirmDeleteSession: LocalSession?,
+    onDismissDeleteSession: () -> Unit,
+    onlineRename: ChatSession?,
+    onDismissOnlineRename: () -> Unit,
+) {
+    val colors = DswTheme.colors
     if (showNewWsSheet && local != null) {
-        LocalWorkspaceSheet(local) { showNewWsSheet = false }
+        LocalWorkspaceSheet(local) { onDismissNewWsSheet() }
     }
     renameWorkspace?.let { old ->
         if (local != null) {
             var name by remember(old) { mutableStateOf(old) }
             var err by remember(old) { mutableStateOf<String?>(null) }
             AlertDialog(
-                onDismissRequest = { renameWorkspace = null },
+                onDismissRequest = onDismissRenameWorkspace,
                 title = { Text("重命名工作区") },
                 text = {
                     Column {
@@ -921,55 +1055,55 @@ internal fun DshFullScreenDrawerContent(
                 confirmButton = {
                     TextButton(onClick = {
                         err = local.renameWorkspace(old, name)
-                        if (err == null) renameWorkspace = null
+                        if (err == null) onDismissRenameWorkspace()
                     }) { Text("保存") }
                 },
-                dismissButton = { TextButton(onClick = { renameWorkspace = null }) { Text("取消") } },
+                dismissButton = { TextButton(onClick = onDismissRenameWorkspace) { Text("取消") } },
             )
         }
     }
     renameSession?.let { s ->
         var title by remember(s.id) { mutableStateOf(s.title) }
         AlertDialog(
-            onDismissRequest = { renameSession = null },
+            onDismissRequest = onDismissRenameSession,
             title = { Text("重命名会话") },
             text = { OutlinedTextField(value = title, onValueChange = { title = it }, singleLine = true) },
             confirmButton = {
                 TextButton(onClick = {
                     local?.renameSession(s.id, title)
-                    renameSession = null
+                    onDismissRenameSession()
                 }) { Text("保存") }
             },
-            dismissButton = { TextButton(onClick = { renameSession = null }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = onDismissRenameSession) { Text("取消") } },
         )
     }
     confirmDeleteSession?.let { s ->
         AlertDialog(
-            onDismissRequest = { confirmDeleteSession = null },
+            onDismissRequest = onDismissDeleteSession,
             title = { Text("删除会话") },
             text = { Text("确定要删除「${s.title}」吗？此操作无法撤销。") },
             confirmButton = {
                 TextButton(onClick = {
                     local?.deleteSession(s.id)
-                    confirmDeleteSession = null
+                    onDismissDeleteSession()
                 }) { Text("删除", color = colors.danger) }
             },
-            dismissButton = { TextButton(onClick = { confirmDeleteSession = null }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = onDismissDeleteSession) { Text("取消") } },
         )
     }
     onlineRename?.let { s ->
         var title by remember(s.id) { mutableStateOf(s.title.orEmpty()) }
         AlertDialog(
-            onDismissRequest = { onlineRename = null },
+            onDismissRequest = onDismissOnlineRename,
             title = { Text("重命名桌面会话") },
             text = { OutlinedTextField(value = title, onValueChange = { title = it }, singleLine = true) },
             confirmButton = {
                 TextButton(onClick = {
                     viewModel.renameSession(s.id, title.ifBlank { s.title.orEmpty() })
-                    onlineRename = null
+                    onDismissOnlineRename()
                 }) { Text("保存") }
             },
-            dismissButton = { TextButton(onClick = { onlineRename = null }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = onDismissOnlineRename) { Text("取消") } },
         )
     }
 }

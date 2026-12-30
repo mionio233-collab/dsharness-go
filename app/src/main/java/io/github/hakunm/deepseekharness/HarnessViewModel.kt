@@ -161,8 +161,14 @@ class HarnessViewModel(application: Application) : AndroidViewModel(application)
     @Volatile private var chatSessionRefreshPending = false
     private val liveBuffersBySession = java.util.concurrent.ConcurrentHashMap<String, LiveChatState>()
     private val liveFinalizeTargetsBySession = java.util.concurrent.ConcurrentHashMap<String, LiveKey>()
-    private var liveFlushJob: Job? = null
-    private val liveFlushLock = Any()
+    private val liveFlushCoalescer = io.github.hakunm.deepseekharness.ui.StreamFlushCoalescer(
+        scope = viewModelScope,
+        intervalMs = 55L,
+    ) {
+        val selected = mutableState.value.selectedSessionId ?: return@StreamFlushCoalescer
+        val latest = liveBuffersBySession[selected]
+        update { if (selectedSessionId == selected) copy(liveChat = latest) else this }
+    }
 
     init {
         viewModelScope.launch {
@@ -288,7 +294,7 @@ class HarnessViewModel(application: Application) : AndroidViewModel(application)
         chatRefreshJob?.cancel(); chatRefreshJob = null
         fileLoadJob?.cancel(); fileLoadJob = null
         fileLoadGeneration.incrementAndGet()
-        synchronized(liveFlushLock) { liveFlushJob?.cancel(); liveFlushJob = null }
+        liveFlushCoalescer.cancel()
         liveBuffersBySession.clear()
         liveFinalizeTargetsBySession.clear()
         conversationCaches.clear(); dirtySessions.clear()
@@ -1370,23 +1376,7 @@ class HarnessViewModel(application: Application) : AndroidViewModel(application)
     /** Publishes buffered live stream state for the currently selected session (0ms on first delta / step change, 55ms coalesced on rapid deltas). */
     private fun scheduleLiveChatFlush(sessionId: String, immediate: Boolean) {
         if (mutableState.value.selectedSessionId != sessionId) return
-        if (immediate) {
-            synchronized(liveFlushLock) { liveFlushJob?.cancel(); liveFlushJob = null }
-            val latest = liveBuffersBySession[sessionId]
-            update { if (selectedSessionId == sessionId) copy(liveChat = latest) else this }
-            return
-        }
-        synchronized(liveFlushLock) {
-            if (liveFlushJob?.isActive == true) return
-            liveFlushJob = viewModelScope.launch {
-                delay(55)
-                val selected = mutableState.value.selectedSessionId
-                if (selected != null) {
-                    val latest = liveBuffersBySession[selected]
-                    update { if (selectedSessionId == selected) copy(liveChat = latest) else this }
-                }
-            }
-        }
+        liveFlushCoalescer.request(immediate = immediate)
     }
 
     private fun connectEvents(api: DshClient) {

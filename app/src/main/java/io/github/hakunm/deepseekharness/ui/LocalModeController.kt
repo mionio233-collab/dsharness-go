@@ -1476,7 +1476,6 @@ class LocalModeController(
 
                     while (completionResult == null) {
                         val preview = io.github.hakunm.deepseekharness.local.LocalRoundPreview(request, progressRound)
-                        val updates = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
                         var flushedRawPartial: LocalMessage? = null
                         val mergePreview: (LocalMessage?) -> LocalMessage? = { raw ->
                             if (raw == null && accumulatedContent.isEmpty() && accumulatedReasoning.isEmpty()) null
@@ -1505,19 +1504,23 @@ class LocalModeController(
                             }
                         }
                         flushPendingPartial = flushPartial
-                        val progressJob = launch(Dispatchers.Main) {
-                            for (ignored in updates) {
-                                val rawPartial = mergePreview(preview.preview(requestGeneration, round))
-                                val checkpoint = usage.checkpoint(current.name, modelName, rawPartial?.usage, pending = true)
-                                val partial = rawPartial?.copy(usage = checkpoint, usageTokens = checkpoint.total,
-                                    contextInputTokens = rawPartial.usage?.input)
-                                if (partial != null && busy) {
-                                    liveStats = liveStats?.copy(partial = rawPartial,
-                                        requestInput = rawPartial?.usage?.input ?: liveStats?.requestInput)
-                                    messages = roundHistory + partial.copy(timestampMillis = System.currentTimeMillis(),
-                                        elapsedMillis = android.os.SystemClock.elapsedRealtime() - started, runStatus = "running")
-                                }
-                                kotlinx.coroutines.delay(80)
+                        val hasFlushedFirst = java.util.concurrent.atomic.AtomicBoolean(false)
+                        val progressCoalescer = StreamFlushCoalescer(
+                            scope = this,
+                            intervalMs = 55L,
+                            dispatchImmediateOnScope = true,
+                        ) {
+                            if (request != requestGeneration || round != progressRound || !busy) return@StreamFlushCoalescer
+                            val snapshot = preview.preview(requestGeneration, round) ?: return@StreamFlushCoalescer
+                            val rawPartial = mergePreview(snapshot)
+                            val checkpoint = usage.checkpoint(current.name, modelName, rawPartial?.usage, pending = true)
+                            val partial = rawPartial?.copy(usage = checkpoint, usageTokens = checkpoint.total,
+                                contextInputTokens = rawPartial.usage?.input)
+                            if (partial != null) {
+                                liveStats = liveStats?.copy(partial = rawPartial,
+                                    requestInput = rawPartial?.usage?.input ?: liveStats?.requestInput)
+                                messages = roundHistory + partial.copy(timestampMillis = System.currentTimeMillis(),
+                                    elapsedMillis = android.os.SystemClock.elapsedRealtime() - started, runStatus = "running")
                             }
                         }
                         val imageSent = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -1532,7 +1535,7 @@ class LocalModeController(
                                     // Keep provider-returned reasoning separate; partial tools never enter history.
                                     if (request == requestGeneration && preview.accept(partial)) {
                                         phoneTools.preparePublicProgress(partial.content, phoneOffered)
-                                        updates.trySend(Unit)
+                                        progressCoalescer.request(immediate = hasFlushedFirst.compareAndSet(false, true))
                                     }
                                 },
                                 fastBoost = fastMode).getOrThrow()
@@ -1551,13 +1554,10 @@ class LocalModeController(
                         } catch (failure: Exception) {
                             attemptFailure = failure
                         } finally {
-                            // Flush and revoke ownership before joining. This also retains the newest
-                            // callback if cancellation arrives while the consumer is being joined.
+                            // Cancel pending coalesced tick before final flush and ownership release.
+                            progressCoalescer.cancel()
                             flushPartial()
                             if (flushPendingPartial === flushPartial) flushPendingPartial = null
-                            updates.close()
-                            progressJob.cancel()
-                            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { progressJob.join() }
                             visualRequestActive = false; phoneTools.clearVisual(); visualCallId = null
                         }
 

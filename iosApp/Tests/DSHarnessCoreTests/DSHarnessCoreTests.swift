@@ -2665,4 +2665,43 @@ extension DSHarnessCoreTests {
         #expect(!OpenAIChatClient.isTransientNetworkDrop(URLError(.cancelled)))
         #expect(!OpenAIChatClient.isTransientNetworkDrop(ChatClientError.httpStatus(401, "unauthorized")))
     }
+
+    @Test("StreamingDeltaCoalescer delivers 0ms first flush, batches bursts, fires trailing timer, and honors cancel")
+    @MainActor
+    func streamingDeltaCoalescerTests() async throws {
+        var flushCount = 0
+        let coalescer = StreamingDeltaCoalescer(minInterval: 0.03) {
+            flushCount += 1
+        }
+        // First request flushes immediately (0ms TTFT)
+        coalescer.request()
+        #expect(flushCount == 1)
+
+        // Burst within interval coalesces into one trailing flush
+        coalescer.request()
+        coalescer.request()
+        coalescer.request()
+        #expect(flushCount == 1)
+
+        // Sleep > 2x minInterval so trailing timer fires AND cooldown elapses cleanly
+        try await Task.sleep(for: .milliseconds(110))
+        #expect(flushCount == 2)
+
+        // Request after cooldown flushes immediately, then cancel suppresses the next pending timer
+        coalescer.request()
+        #expect(flushCount == 3)
+        coalescer.request()
+        coalescer.cancel()
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(flushCount == 3)
+
+        // flushNow executes synchronously and cancels any pending timer
+        coalescer.request()
+        #expect(flushCount == 4)
+        coalescer.request()
+        coalescer.flushNow()
+        #expect(flushCount == 5)
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(flushCount == 5)
+    }
 }

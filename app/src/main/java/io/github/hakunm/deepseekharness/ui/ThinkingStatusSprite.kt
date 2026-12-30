@@ -26,13 +26,18 @@ internal fun ThinkingStatusSprite(thinking: GoThinkingStatus, modifier: Modifier
     val bitmap = rememberPluginImage(thinking.imageBase64, maxPixelEdge = 0)
     Box(modifier.size(thinking.sizeDp.dp).testTag("thinking-status-sprite")) {
         if (bitmap != null) key(thinking) {
-            val elapsedMs = if (!pauseAnimations) {
+            val totalDurationMs = thinking.frameDurations.sum()
+            val elapsedState = if (!pauseAnimations && totalDurationMs > 0) {
                 val motion = rememberInfiniteTransition(label = "thinking-sprite")
-                motion.animateFloat(0f, thinking.frameDurations.sum().toFloat(),
-                    infiniteRepeatable(tween(thinking.frameDurations.sum(), easing = LinearEasing)),
-                    label = "thinking-sprite-clock").value.toLong()
-            } else 0L
+                motion.animateFloat(
+                    0f,
+                    totalDurationMs.toFloat(),
+                    infiniteRepeatable(tween(totalDurationMs, easing = LinearEasing)),
+                    label = "thinking-sprite-clock",
+                )
+            } else null
             Canvas(Modifier.size(thinking.sizeDp.dp)) {
+                val elapsedMs = elapsedState?.value?.toLong() ?: 0L
                 val frame = thinking.frameAt(elapsedMs)
                 val cell = IntSize(bitmap.width / thinking.columns, bitmap.height / thinking.rows)
                 drawImage(bitmap,

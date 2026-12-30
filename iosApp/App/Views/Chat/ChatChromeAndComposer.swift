@@ -4,6 +4,20 @@ import SwiftUI
 import UIKit
 #endif
 
+/// Isolates `@Observable` reads of `ComposerDraftModel.text` inside its own `body`
+/// so typing in the composer does not invalidate the outer `ChatView` hierarchy.
+struct ChatComposerDockScope<Content: View>: View {
+    private let content: () -> Content
+
+    init(@ViewBuilder content: @escaping () -> Content) {
+        self.content = content
+    }
+
+    var body: some View {
+        content()
+    }
+}
+
 extension ChatView {
     /// Gemini-style centered floating neutral Liquid Glass workspace pill anchored cleanly beneath the top header bar.
     @ViewBuilder
@@ -765,7 +779,7 @@ extension ChatView {
         dictationFinishTask = Task { @MainActor in
             let spoken = await voiceRecorder.finishDictationAndTranscribe()
             guard !Task.isCancelled else { return }
-            let existing = store.composerStatesByConv[targetConvId]?.text ?? ""
+            let existing = store.composerText(for: targetConvId)
             let merged = DictationTextMerger.merge(existing: existing, spoken: spoken)
             withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
                 store.setComposerText(merged, for: targetConvId)
@@ -988,7 +1002,7 @@ extension ChatView {
             if showComposerMathQuickBar && dictationPhase == .idle {
                 ComposerMathQuickBar(accentColor: activeTint, dark: dark) { snippet in
                     let convId = store.activeConversation.id
-                    let current = store.composerStatesByConv[convId]?.text ?? ""
+                    let current = store.composerText(for: convId)
                     let nextText = current.isEmpty ? snippet : (current + snippet)
                     store.setComposerText(nextText, for: convId)
                     isComposerMathPreviewCollapsed = false

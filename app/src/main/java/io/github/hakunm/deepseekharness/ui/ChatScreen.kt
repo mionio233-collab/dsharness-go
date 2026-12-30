@@ -1768,7 +1768,12 @@ private fun HeroScreen(
                     }
                 }
             } else if (local?.active == true) {
-                val localPresented = local.messages.localDisplayItems(local.busy, local.activeTurnIndex)
+                val localPresented = remember(local.messages, local.busy, local.activeTurnIndex) {
+                    local.messages.localDisplayItems(local.busy, local.activeTurnIndex)
+                }
+                val latestLocalUserIndex = remember(local.messages) {
+                    local.messages.indexOfLast { it.role == "user" }
+                }
                 val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                 Box(Modifier.fillMaxSize()) {
                     LazyColumn(
@@ -1788,7 +1793,10 @@ private fun HeroScreen(
                             val index = reply.index
                             val message = reply.message
                             val isUser = message.role == "user"
-                            item(key = "${local.currentId}:${reply.key}") {
+                            item(
+                                key = "${local.currentId}:${reply.key}",
+                                contentType = if (isUser) "local_user" else "local_assistant",
+                            ) {
                                 Column(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
@@ -1807,7 +1815,7 @@ private fun HeroScreen(
                                         }
                                     }
                                 }
-                                val isLatestLocalUser = isUser && index == local.messages.indexOfLast { it.role == "user" }
+                                val isLatestLocalUser = isUser && index == latestLocalUserIndex
                                 var userBubbleMenu by remember(local.currentId, index) { mutableStateOf(false) }
                                 val userClipboard = androidx.compose.ui.platform.LocalClipboardManager.current
                                 Box {
@@ -1889,7 +1897,16 @@ private fun HeroScreen(
                                                 onSelectPlace = { selectedPlace = it },
                                             )
                                         }
-                                        val imagePrompt = local.messages.take(index + 1).lastOrNull { it.role == "user" }?.content.orEmpty()
+                                        val imagePrompt = remember(local.messages, index) {
+                                            var prompt = ""
+                                            for (i in index.coerceAtMost(local.messages.lastIndex) downTo 0) {
+                                                if (local.messages[i].role == "user") {
+                                                    prompt = local.messages[i].content
+                                                    break
+                                                }
+                                            }
+                                            prompt
+                                        }
                                         ConversationAttachments(message.attachments.map { attachment ->
                                             if (!isUser && attachment.isImage) attachment.copy(name = imageDisplayName(attachment.name, imagePrompt)) else attachment
                                         })
@@ -3619,7 +3636,6 @@ private fun RunningStateDot(color: Color, modifier: Modifier = Modifier) {
     } else {
         remember { mutableStateOf(0f) }
     }
-    val angle by animatedAngle
     val runningLabel = stringResource(R.string.session_running)
     Canvas(
         modifier
@@ -3635,7 +3651,7 @@ private fun RunningStateDot(color: Color, modifier: Modifier = Modifier) {
         drawCircle(color = color.copy(alpha = 0.25f), radius = diameter / 2f, style = Stroke(width = stroke))
         drawArc(
             color = color,
-            startAngle = angle - 90f,
+            startAngle = animatedAngle.value - 90f,
             sweepAngle = sweep,
             useCenter = false,
             topLeft = topLeft,
@@ -4255,7 +4271,18 @@ private fun ChatDetail(
 
     val context = LocalContext.current
     val localController = remember { LocalModeController.get(context) }
-    val scrolledUnder = listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8
+    val scrolledUnder by remember(listState) {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8 }
+    }
+    val canScrollForwardRemote by remember(listState) {
+        derivedStateOf { listState.canScrollForward }
+    }
+    val latestRemoteAssistantId = remember(displayItems) {
+        displayItems.lastOrNull { it.kind == ChatItemKind.ASSISTANT }?.id
+    }
+    val latestRemoteUserId = remember(displayItems) {
+        displayItems.lastOrNull { it.kind == ChatItemKind.USER }?.id
+    }
     val currentSel = state.sessionModels?.current
     val currentModelView = remember(state.sessionModels, currentSel) {
         currentSel?.let { sel ->
@@ -4356,16 +4383,16 @@ private fun ChatDetail(
                             )
                         }
                     }
-                    items(displayItems, key = { it.id }) { item ->
+                    items(displayItems, key = { it.id }, contentType = { it.kind }) { item ->
                         Column {
                             ChatItem(
                                 item,
                                 "${selected.id}:${item.id}",
-                                latestReply = item.id == displayItems.lastOrNull { it.kind == ChatItemKind.ASSISTANT }?.id,
-                                stats = if (item.id == displayItems.lastOrNull { it.kind == ChatItemKind.ASSISTANT }?.id) stats else null,
-                                onEdit = if (item.kind == ChatItemKind.USER && item.id == displayItems.lastOrNull { it.kind == ChatItemKind.USER }?.id && !selected.running && !state.busy && "chat.write" in state.device?.scopes.orEmpty()) ({
+                                latestReply = item.id == latestRemoteAssistantId,
+                                stats = if (item.id == latestRemoteAssistantId) stats else null,
+                                onEdit = if (item.kind == ChatItemKind.USER && item.id == latestRemoteUserId && !selected.running && !state.busy && "chat.write" in state.device?.scopes.orEmpty()) ({
                                     if (editing == null) savedDraft = message
-                                    editing = item.seq; message = item.body.replace(Regex("!\\[[^\\]]*]\\(attachment:[^)]+\\)"), "").trim()
+                                    editing = item.seq; message = item.body.replace(ATTACHMENT_IMAGE_REGEX, "").trim()
                                 }) else null,
                                 media = { RemoteConversationMedia(item.body, selected.id, viewModel) },
                                 remoteSessionId = selected.id,
@@ -4488,7 +4515,7 @@ private fun ChatDetail(
 
             // Centered animated Liquid Glass Scroll-to-Bottom droplet
             io.github.hakunm.deepseekharness.ui.chat.DshScrollToBottomButton(
-                visible = listState.canScrollForward,
+                visible = canScrollForwardRemote,
                 streaming = remoteRunning,
                 onClick = {
                     remoteAutoFollowBottom = true
@@ -6145,10 +6172,14 @@ private fun boundedMarkdown(content: String): String =
 
 private data class RemoteImageOccurrence(val start: Int, val end: Int, val reference: String)
 
+private val ATTACHMENT_IMAGE_REGEX = Regex("!\\[[^\\]]*]\\(attachment:[^)]+\\)")
+private val REMOTE_IMAGE_MARKDOWN_REGEX = Regex("!\\[[^\\]]*]\\(\\s*(<[^>]+>|[^\\n]+?)\\s*\\)")
+private val REMOTE_IMAGE_EXT_REGEX = Regex("\\.(png|jpe?g|gif|webp|svg)(?:[?#].*)?$", RegexOption.IGNORE_CASE)
+
 private fun remoteImageOccurrences(content: String): List<RemoteImageOccurrence> =
-    Regex("!\\[[^\\]]*]\\(\\s*(<[^>]+>|[^\\n]+?)\\s*\\)").findAll(content).mapNotNull { match ->
+    REMOTE_IMAGE_MARKDOWN_REGEX.findAll(content).mapNotNull { match ->
         val reference = match.groupValues[1].trim().removeSurrounding("<", ">").substringBefore(" \"")
-        reference.takeIf { Regex("\\.(png|jpe?g|gif|webp|svg)(?:[?#].*)?$", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+        reference.takeIf { REMOTE_IMAGE_EXT_REGEX.containsMatchIn(it) }
             ?.let { RemoteImageOccurrence(match.range.first, match.range.last + 1, it) }
     }.toList()
 

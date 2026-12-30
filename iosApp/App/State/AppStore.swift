@@ -47,6 +47,12 @@ public struct WorkspaceFileEntry: Identifiable, Sendable, Equatable {
 
 @Observable
 @MainActor
+final class ComposerDraftModel {
+    var text: String = ""
+}
+
+@Observable
+@MainActor
 final class AppStore {
     static let automationBGTaskId = "top.dsharnessgo.ios.automation"
     static weak var sharedLiveInstance: AppStore?
@@ -112,7 +118,13 @@ final class AppStore {
     var conversations: [ChatConversation] = []
     var unhydratedConversationIds: Set<String> = []
     var folders: [WorkspaceFolder] = []
-    var activeConversationId: String?
+    var activeConversationId: String? {
+        didSet {
+            if activeConversationId != oldValue {
+                syncActiveComposerDraft()
+            }
+        }
+    }
     var temporaryConversationId: String?
     var isTemporaryChat: Bool {
         !isDesktopMode && temporaryConversationId != nil && activeConversationId == temporaryConversationId
@@ -122,6 +134,8 @@ final class AppStore {
         conversations.filter { !$0.isRemote && $0.id != temporaryConversationId }
     }
     var permissionMode: LocalPermissionMode = .auto
+    let composerDraft = ComposerDraftModel()
+    @ObservationIgnored private var draftTextsByConv: [String: String] = [:]
     var composerStatesByConv: [String: ConversationComposerState] = [:]
     var messageQueuesByConv: [String: [QueuedPrompt]] = [:]
     var timelinesByConv: [String: ExecutionTimelineSnapshot] = [:]
@@ -194,10 +208,22 @@ final class AppStore {
     }
     var activeDevicesRefreshTask: Task<Void, Never>?
     var desktopCredential: DesktopCredential?
-    var workspaceEnvironment: AppWorkspaceEnvironment = .phone
+    var workspaceEnvironment: AppWorkspaceEnvironment = .phone {
+        didSet {
+            if workspaceEnvironment != oldValue {
+                syncActiveComposerDraft()
+            }
+        }
+    }
     var remoteWorkspaces: [RemoteChatWorkspace] = []
     var selectedRemoteWorkspaceId: String?
-    var activeRemoteSessionId: String?
+    var activeRemoteSessionId: String? {
+        didSet {
+            if activeRemoteSessionId != oldValue {
+                syncActiveComposerDraft()
+            }
+        }
+    }
     var remoteSessions: [RemoteSessionSummary] = []
     var remoteMessagesBySessionId: [String: [ChatMessage]] = [:]
     var remoteHasMoreBySessionId: [String: Bool] = [:]
@@ -235,8 +261,7 @@ final class AppStore {
     var remoteLiveTurnKeysBySessionId: [String: (turn: Int, step: Int)] = [:]
     @ObservationIgnored var remoteLiveBlocksBySessionId: [String: [Int: (isReasoning: Bool, text: String)]] = [:]
     var remoteLiveToolCallsBySessionId: [String: [ToolCallRecord]] = [:]
-    @ObservationIgnored var remoteLiveLastFlushAtBySessionId: [String: Date] = [:]
-    var remoteLiveFlushTasksBySessionId: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored var remoteLiveCoalescersBySessionId: [String: StreamingDeltaCoalescer] = [:]
     /// Per-session active outbound desktop send request IDs so failed sends only roll back their own request.
     var activeDesktopSendRequestIdsBySessionId: [String: Set<String>] = [:]
 
@@ -516,13 +541,28 @@ final class AppStore {
         return pendingLocalApprovalsByConv[activeConversation.id]
     }
 
-    /// Per-conversation composer state (text, attachments, editing target) strictly scoped to `activeConversation.id`.
+    /// Per-conversation composer state (attachments, formulas, editing target) strictly scoped to `activeConversation.id`.
+    /// Draft text is isolated in `composerDraft` so keystrokes never invalidate `ChatView.body`.
     var activeComposerState: ConversationComposerState {
         composerStatesByConv[activeConversation.id] ?? ConversationComposerState()
     }
 
+    func composerText(for conversationId: String) -> String {
+        if conversationId == activeConversation.id {
+            return composerDraft.text
+        }
+        return draftTextsByConv[conversationId] ?? ""
+    }
+
+    func syncActiveComposerDraft() {
+        let next = draftTextsByConv[activeConversation.id] ?? ""
+        if composerDraft.text != next {
+            composerDraft.text = next
+        }
+    }
+
     var activeComposerText: String {
-        get { activeComposerState.text }
+        get { composerDraft.text }
         set { setComposerText(newValue, for: activeConversation.id) }
     }
 
@@ -543,13 +583,16 @@ final class AppStore {
 
     func setComposerText(_ text: String, for conversationId: String? = nil) {
         let key = conversationId ?? activeConversation.id
-        var state = composerStatesByConv[key] ?? ConversationComposerState()
-        guard state.text != text else { return }
-        state.text = text
-        if state.isEmpty {
-            composerStatesByConv.removeValue(forKey: key)
-        } else {
-            composerStatesByConv[key] = state
+        let previous = draftTextsByConv[key] ?? ""
+        if previous != text {
+            if text.isEmpty {
+                draftTextsByConv.removeValue(forKey: key)
+            } else {
+                draftTextsByConv[key] = text
+            }
+        }
+        if key == activeConversation.id, composerDraft.text != text {
+            composerDraft.text = text
         }
     }
 
@@ -601,7 +644,7 @@ final class AppStore {
     @discardableResult
     func confirmComposerFormula(for conversationId: String? = nil) -> Bool {
         let key = conversationId ?? activeConversation.id
-        let raw = composerStatesByConv[key]?.text ?? ""
+        let raw = composerText(for: key)
         guard let extracted = MathMarkdownParser.extractFormulaAttachment(from: raw) else {
             return false
         }
@@ -611,12 +654,13 @@ final class AppStore {
             return false
         }
         state.attachedFormulas.append(AttachedFormula(latex: extracted.latex))
-        state.text = extracted.remainingText
+        state.text = ""
         if state.isEmpty {
             composerStatesByConv.removeValue(forKey: key)
         } else {
             composerStatesByConv[key] = state
         }
+        setComposerText(extracted.remainingText, for: key)
         return true
     }
 
@@ -624,22 +668,24 @@ final class AppStore {
         let key = conversationId ?? activeConversation.id
         var state = composerStatesByConv[key] ?? ConversationComposerState()
         if state.editingMessageId == nil {
-            state.editingOriginalDraft = state.text
+            state.editingOriginalDraft = composerText(for: key)
             state.editingOriginalAttachments = state.attachments
             state.editingOriginalFormulas = state.attachedFormulas
         }
         state.editingMessageId = message.id
-        state.text = message.content
+        state.text = ""
         state.attachments = message.attachments
         state.attachedFormulas = message.attachedFormulas
         composerStatesByConv[key] = state
+        setComposerText(message.content, for: key)
     }
 
     func cancelEditingMessage(for conversationId: String? = nil) {
         let key = conversationId ?? activeConversation.id
         var state = composerStatesByConv[key] ?? ConversationComposerState()
         guard state.editingMessageId != nil else { return }
-        state.text = state.editingOriginalDraft
+        let restoredDraft = state.editingOriginalDraft
+        state.text = ""
         state.editingMessageId = nil
         state.editingOriginalDraft = ""
         state.attachments = state.editingOriginalAttachments
@@ -651,10 +697,21 @@ final class AppStore {
         } else {
             composerStatesByConv[key] = state
         }
+        setComposerText(restoredDraft, for: key)
     }
 
     func clearComposerState(for conversationId: String) {
         composerStatesByConv.removeValue(forKey: conversationId)
+        draftTextsByConv.removeValue(forKey: conversationId)
+        if conversationId == activeConversation.id, !composerDraft.text.isEmpty {
+            composerDraft.text = ""
+        }
+    }
+
+    func clearDesktopComposerDrafts() {
+        composerStatesByConv = composerStatesByConv.filter { !$0.key.hasPrefix("desktop-") }
+        draftTextsByConv = draftTextsByConv.filter { !$0.key.hasPrefix("desktop-") }
+        syncActiveComposerDraft()
     }
 
     func setDebugPreviewStreaming(conversationId: String, active: Bool) {

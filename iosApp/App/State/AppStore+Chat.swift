@@ -15,7 +15,7 @@ extension AppStore {
         let conv = ChatConversation(title: "新会话", folderId: folderId, taskMode: taskMode)
         conversations.insert(conv, at: 0)
         activeConversationId = conv.id
-        composerStatesByConv.removeValue(forKey: conv.id)
+        clearComposerState(for: conv.id)
         persistConversation(conv.id)
     }
 
@@ -34,7 +34,7 @@ extension AppStore {
             temporaryConversationId = temp.id
             conversations.insert(temp, at: 0)
             activeConversationId = temp.id
-            composerStatesByConv.removeValue(forKey: temp.id)
+            clearComposerState(for: temp.id)
             showToast(t("已进入临时对话，不保存记录"))
         }
     }
@@ -50,7 +50,7 @@ extension AppStore {
         if let cont = localApprovalContinuationsByConv.removeValue(forKey: id) {
             cont.resume(returning: false)
         }
-        composerStatesByConv.removeValue(forKey: id)
+        clearComposerState(for: id)
         messageQueuesByConv.removeValue(forKey: id)
         conversationStepHistory.removeValue(forKey: id)
     }
@@ -697,7 +697,7 @@ extension AppStore {
         formulas: [AttachedFormula] = [],
         for convId: String
     ) {
-        let currentText = (composerStatesByConv[convId]?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let currentText = composerText(for: convId).trimmingCharacters(in: .whitespacesAndNewlines)
         if currentText.isEmpty && !text.isEmpty {
             setComposerText(text, for: convId)
         }
@@ -1338,20 +1338,14 @@ extension AppStore {
                     var pendingCompletionTokens: Int?
                     var pendingCachedTokens: Int?
                     var pendingTotalTokens: Int?
-                    var lastFlushAt = Date.distantPast
                     var hasFlushedFirstDelta = false
                     var hasFlushedFirstContent = false
 
-                    @MainActor func flushStreamingDeltas(force: Bool = false) {
+                    @MainActor func drainPendingStreamingDeltas() {
                         guard activeStreamTokensByConv[convId] == streamToken else { return }
                         let hasText = !pendingContentBuf.isEmpty || !pendingReasoningBuf.isEmpty
                         let hasUsage = pendingPromptTokens != nil || pendingCompletionTokens != nil || pendingCachedTokens != nil || pendingTotalTokens != nil
                         guard hasText || hasUsage else { return }
-                        let now = Date()
-                        let minInterval: TimeInterval = liveVoiceMode ? 0.0 : 0.055
-                        if !force && hasFlushedFirstDelta && now.timeIntervalSince(lastFlushAt) < minInterval {
-                            return
-                        }
                         let contentChunk = pendingContentBuf
                         let reasoningChunk = pendingReasoningBuf
                         let pTok = pendingPromptTokens
@@ -1364,7 +1358,6 @@ extension AppStore {
                         pendingCompletionTokens = nil
                         pendingCachedTokens = nil
                         pendingTotalTokens = nil
-                        lastFlushAt = now
                         if !contentChunk.isEmpty || !reasoningChunk.isEmpty { hasFlushedFirstDelta = true }
                         if !contentChunk.isEmpty { hasFlushedFirstContent = true }
 
@@ -1381,6 +1374,13 @@ extension AppStore {
                             if let tokens = tTok { msg.tokenCount = tokens }
                         }
                     }
+
+                    let streamCoalescer = StreamingDeltaCoalescer(
+                        minInterval: liveVoiceMode ? 0.0 : 0.055
+                    ) {
+                        drainPendingStreamingDeltas()
+                    }
+                    defer { streamCoalescer.cancel() }
 
                     // Resilient streaming with automatic recovery from transient iOS app-switch / screen-lock / Wi-Fi-to-5G drops
                     var attempt = 0
@@ -1434,12 +1434,12 @@ extension AppStore {
 
                                 let forceFirst = (!hasFlushedFirstDelta && !pendingReasoningBuf.isEmpty)
                                     || (!hasFlushedFirstContent && !pendingContentBuf.isEmpty)
-                                flushStreamingDeltas(force: forceFirst)
+                                streamCoalescer.request(immediate: forceFirst)
                             }
-                            flushStreamingDeltas(force: true)
+                            streamCoalescer.flushNow()
                             break
                         } catch {
-                            flushStreamingDeltas(force: true)
+                            streamCoalescer.flushNow()
                             guard !Task.isCancelled,
                                   activeStreamTokensByConv[convId] == streamToken,
                                   OpenAIChatClient.isTransientNetworkDrop(error) else {
@@ -1447,6 +1447,7 @@ extension AppStore {
                             }
                             if roundContent.isEmpty && roundTools.isEmpty && attempt < maxTransientRetries {
                                 attempt += 1
+                                streamCoalescer.cancel()
                                 roundReasoning = ""
                                 pendingContentBuf = ""
                                 pendingReasoningBuf = ""

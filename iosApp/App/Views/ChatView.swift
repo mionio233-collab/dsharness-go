@@ -222,9 +222,11 @@ struct ChatView: View {
 
             ZStack {
                 if isEmptyCanvas {
-                    emptyHeroSection(accentColor: accentColor)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
+                    ChatComposerDockScope {
+                        emptyHeroSection(accentColor: accentColor)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture {
                             composerFocused = false
                             DshKeyboardDismiss.dismiss()
                             if showModelPopover {
@@ -306,7 +308,9 @@ struct ChatView: View {
                                     .dshGlassCard(cornerRadius: 20, theme: store.visualTheme, intensity: store.glassIntensity)
                                     .padding(.top, 90)
                                 } else if conversation.messages.isEmpty {
-                                    emptyHeroSection(accentColor: accentColor)
+                                    ChatComposerDockScope {
+                                        emptyHeroSection(accentColor: accentColor)
+                                    }
                                 } else {
                                     let messages = conversation.messages
                                     let lastAssistantId = messages.last(where: { $0.role == .assistant })?.id
@@ -648,92 +652,96 @@ struct ChatView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
-                // `@` Quick Tool Mention Popover (matching Fig. 1 "输入 @ 可选择更多工具")
-                if composerText.hasPrefix("@") {
-                    let mentionQuery = String(composerText.dropFirst()).lowercased()
-                    let quickTools: [(icon: String, name: String, desc: String, action: () -> Void)] = [
-                        ("photo.badge.plus", store.t("生成图片"), store.t("做图与修图"), {
-                            DshKeyboardDismiss.suppressBriefly()
-                            store.setComposerText("\(store.t("帮我生成一张图片"))：")
-                            composerFocused = true
-                        }),
-                        ("rectangle.stack.badge.plus", "Canvas", store.t("编写代码、撰写内容或制作网页"), {
-                            DshKeyboardDismiss.suppressBriefly()
-                            store.setTaskMode(.workspace)
-                            store.setComposerText("\(store.t("用 Canvas 帮我制作"))：")
-                            composerFocused = true
-                        }),
-                        ("sparkles", "Deep Research", store.t("获取详细报告"), {
-                            DshKeyboardDismiss.suppressBriefly()
-                            store.setReasoningEffort(.high)
-                            store.setComposerText("\(store.t("深度研究并撰写报告"))：")
-                            composerFocused = true
-                        }),
-                        ("laptopcomputer", store.t("电脑"), store.t("在电脑端开始任务"), {
-                            store.setComposerText("")
-                            onOpenDesktopConnect()
-                        }),
-                        ("folder", store.t("工作区"), store.t("查看或引用工作区文件"), {
-                            store.setComposerText("")
-                            showWorkspaceQuick = true
-                        }),
-                    ]
-                    let filteredTools = quickTools.filter {
-                        mentionQuery.isEmpty || $0.name.lowercased().contains(mentionQuery) || $0.desc.lowercased().contains(mentionQuery)
-                    }
-                    if !filteredTools.isEmpty {
-                        VStack(alignment: .leading, spacing: 2) {
-                            ForEach(Array(filteredTools.enumerated()), id: \.offset) { _, tool in
-                                Button(action: tool.action) {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: tool.icon)
-                                            .font(.subheadline)
-                                            .foregroundStyle(accentColor)
-                                            .frame(width: 22)
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            Text("@\(tool.name)").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                                            Text(tool.desc).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                // `@` Quick Tool Mention Popover & Remote `/` Slash Command Popover
+                // Isolated inside `ChatComposerDockScope` so typing never invalidates `ChatView.body`.
+                ChatComposerDockScope {
+                    VStack(spacing: 8) {
+                        if composerText.hasPrefix("@") {
+                            let mentionQuery = String(composerText.dropFirst()).lowercased()
+                            let quickTools: [(icon: String, name: String, desc: String, action: () -> Void)] = [
+                                ("photo.badge.plus", store.t("生成图片"), store.t("做图与修图"), {
+                                    DshKeyboardDismiss.suppressBriefly()
+                                    store.setComposerText("\(store.t("帮我生成一张图片"))：")
+                                    composerFocused = true
+                                }),
+                                ("rectangle.stack.badge.plus", "Canvas", store.t("编写代码、撰写内容或制作网页"), {
+                                    DshKeyboardDismiss.suppressBriefly()
+                                    store.setTaskMode(.workspace)
+                                    store.setComposerText("\(store.t("用 Canvas 帮我制作"))：")
+                                    composerFocused = true
+                                }),
+                                ("sparkles", "Deep Research", store.t("获取详细报告"), {
+                                    DshKeyboardDismiss.suppressBriefly()
+                                    store.setReasoningEffort(.high)
+                                    store.setComposerText("\(store.t("深度研究并撰写报告"))：")
+                                    composerFocused = true
+                                }),
+                                ("laptopcomputer", store.t("电脑"), store.t("在电脑端开始任务"), {
+                                    store.setComposerText("")
+                                    onOpenDesktopConnect()
+                                }),
+                                ("folder", store.t("工作区"), store.t("查看或引用工作区文件"), {
+                                    store.setComposerText("")
+                                    showWorkspaceQuick = true
+                                }),
+                            ]
+                            let filteredTools = quickTools.filter {
+                                mentionQuery.isEmpty || $0.name.lowercased().contains(mentionQuery) || $0.desc.lowercased().contains(mentionQuery)
+                            }
+                            if !filteredTools.isEmpty {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    ForEach(Array(filteredTools.enumerated()), id: \.offset) { _, tool in
+                                        Button(action: tool.action) {
+                                            HStack(spacing: 10) {
+                                                Image(systemName: tool.icon)
+                                                    .font(.subheadline)
+                                                    .foregroundStyle(accentColor)
+                                                    .frame(width: 22)
+                                                VStack(alignment: .leading, spacing: 1) {
+                                                    Text("@\(tool.name)").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                                                    Text(tool.desc).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                                }
+                                                Spacer()
+                                            }
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 8)
+                                            .contentShape(Rectangle())
                                         }
-                                        Spacer()
+                                        .buttonStyle(.plain)
                                     }
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
-                                    .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .padding(6)
+                                .dshGlassCard(cornerRadius: 20, theme: store.visualTheme, intensity: store.glassIntensity)
+                                .padding(.horizontal, 14)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
                             }
                         }
-                        .padding(6)
-                        .dshGlassCard(cornerRadius: 20, theme: store.visualTheme, intensity: store.glassIntensity)
-                        .padding(.horizontal, 14)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
-                }
 
-                // Remote `/` Slash Command Autocomplete Popover
-                if conversation.isRemote && composerText.hasPrefix("/") && !store.remoteCommands.isEmpty {
-                    let query = String(composerText.dropFirst()).lowercased()
-                    let matches = store.remoteCommands.filter { query.isEmpty || $0.name.lowercased().contains(query) }
-                    if !matches.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(matches.prefix(5)) { cmd in
-                                Button {
-                                    store.setComposerText("/\(cmd.name) ")
-                                } label: {
-                                    HStack {
-                                        Text("/\(cmd.name)").font(.caption.monospaced().weight(.bold)).foregroundStyle(accentColor)
-                                        Text(cmd.description).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                                        Spacer()
+                        if conversation.isRemote && composerText.hasPrefix("/") && !store.remoteCommands.isEmpty {
+                            let query = String(composerText.dropFirst()).lowercased()
+                            let matches = store.remoteCommands.filter { query.isEmpty || $0.name.lowercased().contains(query) }
+                            if !matches.isEmpty {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    ForEach(matches.prefix(5)) { cmd in
+                                        Button {
+                                            store.setComposerText("/\(cmd.name) ")
+                                        } label: {
+                                            HStack {
+                                                Text("/\(cmd.name)").font(.caption.monospaced().weight(.bold)).foregroundStyle(accentColor)
+                                                Text(cmd.description).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                                Spacer()
+                                            }
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 6)
+                                        }
+                                        .buttonStyle(.plain)
                                     }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
                                 }
-                                .buttonStyle(.plain)
+                                .padding(6)
+                                .dshGlassCard(cornerRadius: 16, theme: store.visualTheme, intensity: store.glassIntensity)
+                                .padding(.horizontal, 14)
                             }
                         }
-                        .padding(6)
-                        .dshGlassCard(cornerRadius: 16, theme: store.visualTheme, intensity: store.glassIntensity)
-                        .padding(.horizontal, 14)
                     }
                 }
 
@@ -915,9 +923,11 @@ struct ChatView: View {
                     .padding(.bottom, 6)
                 }
 
-                composerPill(accentColor: accentColor, hasMessages: !conversation.messages.isEmpty)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 10)
+                ChatComposerDockScope {
+                    composerPill(accentColor: accentColor, hasMessages: !conversation.messages.isEmpty)
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
             }
             .background {
                 if !conversation.messages.isEmpty {
@@ -1210,13 +1220,11 @@ struct ChatView: View {
                   store.taskMode == .chat,
                   store.activeConversation.messages.isEmpty,
                   !composerFocused else { return }
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(4.2))
-                guard !Task.isCancelled else { break }
-                if composerText.isEmpty && !composerFocused {
-                    withAnimation(.easeInOut(duration: 0.30)) {
-                        showMentionHintPlaceholder.toggle()
-                    }
+            try? await Task.sleep(for: .seconds(4.2))
+            guard !Task.isCancelled else { return }
+            if store.composerDraft.text.isEmpty && !composerFocused {
+                withAnimation(.easeInOut(duration: 0.30)) {
+                    showMentionHintPlaceholder = true
                 }
             }
         }

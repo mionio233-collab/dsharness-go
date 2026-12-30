@@ -86,14 +86,13 @@ extension AppStore {
         remoteHistoryVerifiedAtBySessionId = [:]
         remoteExtrasSyncedAtBySessionId = [:]
         hasSyncedDesktopListInSession = false
-        for task in remoteLiveFlushTasksBySessionId.values { task.cancel() }
-        remoteLiveFlushTasksBySessionId = [:]
-        remoteLiveLastFlushAtBySessionId = [:]
+        for coalescer in remoteLiveCoalescersBySessionId.values { coalescer.cancel() }
+        remoteLiveCoalescersBySessionId = [:]
         liveRemoteStreamMessagesBySessionId = [:]
         remoteLiveTurnKeysBySessionId = [:]
         remoteLiveBlocksBySessionId = [:]
         remoteLiveToolCallsBySessionId = [:]
-        composerStatesByConv = composerStatesByConv.filter { !$0.key.hasPrefix("desktop-") }
+        clearDesktopComposerDrafts()
         remoteSessionModels = nil
         remoteModelCatalog = nil
         remoteAgentPresets = []
@@ -771,8 +770,7 @@ extension AppStore {
                 remoteLiveTurnKeysBySessionId[sessionId] = (turn, step)
                 remoteLiveBlocksBySessionId[sessionId] = [:]
                 remoteLiveToolCallsBySessionId[sessionId] = []
-                remoteLiveLastFlushAtBySessionId.removeValue(forKey: sessionId)
-                remoteLiveFlushTasksBySessionId.removeValue(forKey: sessionId)?.cancel()
+                remoteLiveCoalescersBySessionId.removeValue(forKey: sessionId)?.cancel()
             }
             var blocks = remoteLiveBlocksBySessionId[sessionId] ?? [:]
             if let existing = blocks[index], existing.isReasoning == isReasoning {
@@ -883,35 +881,21 @@ extension AppStore {
     /// Coalesces high-frequency Desktop WebSocket delta frames to ~55 ms (matching local streaming)
     /// while delivering 0 ms first-token latency and instant flushes on tool calls / turn commit.
     private func scheduleLiveRemoteMessageFlush(for sessionId: String, immediate: Bool = false) {
-        let minInterval: TimeInterval = 0.055
-        let now = Date()
-        if immediate || remoteLiveLastFlushAtBySessionId[sessionId] == nil {
-            remoteLiveFlushTasksBySessionId.removeValue(forKey: sessionId)?.cancel()
-            remoteLiveLastFlushAtBySessionId[sessionId] = now
-            rebuildLiveRemoteMessage(for: sessionId)
-            return
+        let coalescer: StreamingDeltaCoalescer
+        if let existing = remoteLiveCoalescersBySessionId[sessionId] {
+            coalescer = existing
+        } else {
+            let created = StreamingDeltaCoalescer(minInterval: 0.055) { [weak self] in
+                self?.rebuildLiveRemoteMessage(for: sessionId)
+            }
+            remoteLiveCoalescersBySessionId[sessionId] = created
+            coalescer = created
         }
-        let elapsed = now.timeIntervalSince(remoteLiveLastFlushAtBySessionId[sessionId] ?? .distantPast)
-        if elapsed >= minInterval {
-            remoteLiveFlushTasksBySessionId.removeValue(forKey: sessionId)?.cancel()
-            remoteLiveLastFlushAtBySessionId[sessionId] = now
-            rebuildLiveRemoteMessage(for: sessionId)
-            return
-        }
-        guard remoteLiveFlushTasksBySessionId[sessionId] == nil else { return }
-        let delayMs = max(8, Int(((minInterval - elapsed) * 1000).rounded(.up)))
-        remoteLiveFlushTasksBySessionId[sessionId] = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(delayMs))
-            guard let self, !Task.isCancelled else { return }
-            self.remoteLiveFlushTasksBySessionId.removeValue(forKey: sessionId)
-            self.remoteLiveLastFlushAtBySessionId[sessionId] = Date()
-            self.rebuildLiveRemoteMessage(for: sessionId)
-        }
+        coalescer.request(immediate: immediate)
     }
 
     func clearLiveRemoteStreamState(for sessionId: String) {
-        remoteLiveFlushTasksBySessionId.removeValue(forKey: sessionId)?.cancel()
-        remoteLiveLastFlushAtBySessionId.removeValue(forKey: sessionId)
+        remoteLiveCoalescersBySessionId.removeValue(forKey: sessionId)?.cancel()
         liveRemoteStreamMessagesBySessionId.removeValue(forKey: sessionId)
         remoteLiveTurnKeysBySessionId.removeValue(forKey: sessionId)
         remoteLiveBlocksBySessionId.removeValue(forKey: sessionId)
