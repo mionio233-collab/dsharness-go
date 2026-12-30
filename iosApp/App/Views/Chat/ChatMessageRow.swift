@@ -113,10 +113,24 @@ struct ChatMessageRow: View {
                 }
                 if !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     let userInk = dark ? Color.white : Color(hex: 0x1F2937)
+                    let hasMarkdownTable = MarkdownTableFormatting.containsMarkdownTable(message.content)
                     HStack {
-                        Spacer(minLength: 48)
+                        Spacer(minLength: hasMarkdownTable ? 20 : 48)
                         Group {
-                            if MathMarkdownParser.containsMath(message.content, detectBareLaTeX: true) {
+                            if hasMarkdownTable {
+                                RichMarkdownView(
+                                    markdown: message.content,
+                                    theme: theme,
+                                    accentColor: accentColor,
+                                    isStreaming: false,
+                                    streamKey: nil,
+                                    boundWorkspaceName: boundWorkspaceName,
+                                    onOpenLink: onOpenLink,
+                                    onOpenFile: onOpenFile,
+                                    onSaveImageToWorkspace: onSaveImageToWorkspace,
+                                    onShowToast: onShowToast
+                                )
+                            } else if MathMarkdownParser.containsMath(message.content, detectBareLaTeX: true) {
                                 MathRichTextView(
                                     text: message.content,
                                     font: .body,
@@ -137,8 +151,8 @@ struct ChatMessageRow: View {
                                     .foregroundStyle(userInk)
                             }
                         }
-                        .padding(.horizontal, 17)
-                        .padding(.vertical, 11)
+                        .padding(.horizontal, hasMarkdownTable ? 12 : 17)
+                        .padding(.vertical, hasMarkdownTable ? 10 : 11)
                         .background(
                             RoundedRectangle(cornerRadius: 22, style: .continuous)
                                 .fill(dark ? Color.white.opacity(0.13) : Color(hex: 0xF1F3F5))

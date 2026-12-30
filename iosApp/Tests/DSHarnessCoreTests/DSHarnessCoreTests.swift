@@ -1407,7 +1407,7 @@ struct DSHarnessCoreTests {
         #expect(blocks.contains(.mathBlock("\\int_{-\\infty}^{\\infty} e^{-x^2}\\,dx = \\sqrt{\\pi}")))
         #expect(blocks.contains(.mathBlock("E = mc^2")))
         #expect(blocks.contains(.mathBlock("A = \\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}")))
-        #expect(blocks.contains(.table([["名称", "公式"], ["欧拉公式", "$e^{i\\pi} + 1 = 0$"]])))
+        #expect(blocks.contains(.table([["名称", "公式"], ["欧拉公式", "$e^{i\\pi} + 1 = 0$"]], alignments: [.unspecified, .unspecified])))
 
         // 5. Streaming unclosed display math renders cleanly instead of dumping raw backslashes
         let streamingDoc = "推导中：\n$$\n\\sum_{k=1}^{n} k"
@@ -1993,8 +1993,136 @@ struct DSHarnessCoreTests {
                 ["表达式", "含义", "取值"],
                 ["$|x| \\le 1$", "绝对值不等式", "100%"],
                 ["`a | b`", "按位或", "42"],
-            ])
+            ], alignments: [.unspecified, .center, .trailing])
         ])
+    }
+
+    @Test("MarkdownTableFormatting & MarkdownTableColumnSizing handle alignments, <br>, CSV/Markdown export, and column width bounds")
+    func markdownTableLayoutAndFormattingTests() {
+        // 1. Explicit Markdown alignment parsing + streaming cursor parity
+        let alignedMD = """
+        | 序号 | 模块 | 进度 | 备注 |
+        | :--- | :---: | ---: | --- |
+        | 1 | 核心引擎 | 92% | 第一行<br>第二行 |
+        | 2 | 表格组件 | 100% | 保留 `<br>` 代码 |
+        """
+        let oneShot = MarkdownBlockParser.parse(alignedMD, isStreaming: false)
+        var cursor = MarkdownBlockParser.StreamingCursor()
+        var streamed: [MarkdownBlock] = []
+        for idx in alignedMD.indices {
+            let prefix = String(alignedMD[...idx])
+            streamed = cursor.update(with: prefix, isStreaming: true)
+        }
+        streamed = cursor.update(with: alignedMD, isStreaming: false)
+        #expect(oneShot == streamed)
+        guard case let .table(rows, alignments) = oneShot.first else {
+            Issue.record("Expected parsed table block")
+            return
+        }
+        #expect(alignments == [.leading, .center, .trailing, .unspecified])
+
+        // 2. Resolved alignments respect explicit markers and fall back to smart numeric right-alignment
+        let numericFallbackRows = [
+            ["项目", "数值", "说明"],
+            ["A", "18.5%", "常规"],
+            ["B", "42ms", "达标"],
+        ]
+        let resolvedFallback = MarkdownTableFormatting.resolvedColumnAlignments(
+            rows: numericFallbackRows,
+            explicit: [.unspecified, .unspecified, .unspecified]
+        )
+        #expect(resolvedFallback == [.leading, .trailing, .leading])
+        let resolvedOverride = MarkdownTableFormatting.resolvedColumnAlignments(
+            rows: numericFallbackRows,
+            explicit: [.center, .leading, .trailing]
+        )
+        #expect(resolvedOverride == [.center, .leading, .trailing])
+
+        // 3. `<br>` display conversion respects inline code backticks, while Markdown export stays single-line valid
+        #expect(MarkdownTableFormatting.displayCellText("第一行<br>第二行<BR />第三行") == "第一行\n第二行\n第三行")
+        #expect(MarkdownTableFormatting.displayCellText("保留 `<br>` 标签") == "保留 `<br>` 标签")
+        #expect(MarkdownTableFormatting.displayCellText("   ") == "—")
+
+        let exportedMD = MarkdownTableFormatting.markdownString(rows: rows, alignments: alignments)
+        #expect(exportedMD.contains("| :--- | :---: | ---: | --- |"))
+        #expect(exportedMD.contains("第一行<br>第二行"))
+        #expect(exportedMD.components(separatedBy: "\n").count == 4)
+
+        let exportedCSV = MarkdownTableFormatting.csvString(rows: [
+            ["列A", "列B"],
+            ["含,逗号", "第一行<br>第二行 \"引用\""],
+        ])
+        #expect(exportedCSV == "列A,列B\n\"含,逗号\",\"第一行\n第二行 \"\"引用\"\"\"")
+
+        // 4. Deterministic column sizing: narrow table stretches cleanly, wide long-text table caps columns & frozen col 0
+        let measure: (String, Bool) -> CGFloat = { text, _ in
+            CGFloat(text.reduce(0) { acc, c in acc + (c.isASCII ? 8 : 15) })
+        }
+        let narrowMetrics = MarkdownTableColumnSizing.computeColumnWidths(
+            rows: [
+                ["指标", "当前", "目标"],
+                ["转化率", "14.8%", "15.0%"],
+            ],
+            containerWidth: 360,
+            isExpanded: false,
+            freezeFirstColumn: false,
+            measureLineWidth: measure
+        )
+        #expect(narrowMetrics.isHorizontallyScrollable == false)
+        #expect(abs(narrowMetrics.totalWidth - 360) < 1.0)
+
+        let longProse = "样本中低线城市用户占比偏低，结论代表性有限，需要补充一二线样本并做分层抽样与复盘。"
+        let wideRows = [
+            ["非常长的一列模块标题用来测试冻结首列限宽", "状态", "截止日期", "风险与问题", "下一步计划"],
+            ["核心业务模块超长名称描述项", "P0", "2026-05-01", longProse, longProse],
+        ]
+        let inlineWide = MarkdownTableColumnSizing.computeColumnWidths(
+            rows: wideRows,
+            containerWidth: 360,
+            isExpanded: false,
+            freezeFirstColumn: false,
+            measureLineWidth: measure
+        )
+        #expect(inlineWide.isHorizontallyScrollable == true)
+        #expect(inlineWide.widths[3] <= 210)
+        #expect(inlineWide.widths[4] <= 210)
+        #expect(inlineWide.widths[2] >= 100) // date column fits without awkward wrapping
+
+        // Frame-0 (containerWidth == 0) MUST still mark wide tables as horizontally scrollable so parent VStack never inflates
+        let frameZeroWide = MarkdownTableColumnSizing.computeColumnWidths(
+            rows: wideRows,
+            containerWidth: 0,
+            isExpanded: false,
+            freezeFirstColumn: false,
+            measureLineWidth: measure
+        )
+        #expect(frameZeroWide.isHorizontallyScrollable == true)
+
+        let frozenWide = MarkdownTableColumnSizing.computeColumnWidths(
+            rows: wideRows,
+            containerWidth: 360,
+            isExpanded: false,
+            freezeFirstColumn: true,
+            measureLineWidth: measure
+        )
+        #expect(frozenWide.widths[0] <= 124)
+
+        let expandedWide = MarkdownTableColumnSizing.computeColumnWidths(
+            rows: wideRows,
+            containerWidth: 390,
+            isExpanded: true,
+            freezeFirstColumn: false,
+            measureLineWidth: measure
+        )
+        #expect(expandedWide.widths[3] <= 310)
+        #expect(expandedWide.widths[3] > inlineWide.widths[3])
+
+        // 5. Inline max height clamp & user-message Markdown table detector
+        #expect(MarkdownTableColumnSizing.inlineMaxTableHeight(viewportHeight: 932) == 400)
+        #expect(MarkdownTableColumnSizing.inlineMaxTableHeight(viewportHeight: 667) == 320)
+        #expect(MarkdownTableFormatting.containsMarkdownTable(alignedMD) == true)
+        #expect(MarkdownTableFormatting.containsMarkdownTable("普通句子 | 带一个竖线") == false)
+        #expect(MarkdownTableFormatting.containsMarkdownTable("```md\n| a | b |\n| - | - |\n| 1 | 2 |\n```") == false)
     }
 
     @Test("Round-3 P0-2: ConversationDiskStore body write failure never publishes ghost index entry")

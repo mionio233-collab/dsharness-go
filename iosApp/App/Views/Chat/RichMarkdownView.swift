@@ -210,9 +210,10 @@ struct RichMarkdownView: View {
             .padding(.leading, 2)
         case let .code(lang, code):
             CodeBlockCard(language: lang, code: code, accentColor: accentColor)
-        case let .table(rows):
+        case let .table(rows, alignments):
             MarkdownTableCard(
                 rows: rows,
+                explicitAlignments: alignments,
                 accentColor: accentColor,
                 bodyInk: bodyInk,
                 isStreaming: isStreaming,
@@ -239,11 +240,78 @@ struct RichMarkdownView: View {
     }
 }
 
-// MARK: - Editorial Markdown Table Card (Aligned SwiftUI Grid, Smart Column Sizing, Zebra Striping, Copy & Fullscreen)
+// MARK: - Editorial Markdown Table Card (Deterministic Column Layout, Bounded 2D Scroll, Sticky Header & Optional Frozen First Column)
+
+/// Deterministic row layout that proposes exact finite width + nil height to each cell during
+/// `sizeThatFits`, then places every cell with the exact max wrapped row height in `placeSubviews`.
+/// This eliminates SwiftUI `Grid` multi-line height collapse and guarantees zero vertical overlap.
+private struct TableRowLayout: Layout {
+    let columnWidths: [CGFloat]
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let count = min(subviews.count, columnWidths.count)
+        let totalWidth = columnWidths.reduce(0, +)
+        var maxHeight: CGFloat = 0
+        for i in 0..<count {
+            let sz = subviews[i].sizeThatFits(ProposedViewSize(width: columnWidths[i], height: nil))
+            if sz.height > maxHeight {
+                maxHeight = sz.height
+            }
+        }
+        return CGSize(width: totalWidth, height: maxHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let count = min(subviews.count, columnWidths.count)
+        var x = bounds.minX
+        for i in 0..<count {
+            let w = columnWidths[i]
+            subviews[i].place(
+                at: CGPoint(x: x, y: bounds.minY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: w, height: bounds.height)
+            )
+            x += w
+        }
+    }
+}
+
+private struct StickyHeaderVisualModifier: ViewModifier {
+    let enabled: Bool
+    let spaceName: String
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.visualEffect { view, proxy in
+                let minY = proxy.frame(in: .named(spaceName)).minY
+                return view.offset(y: minY < 0 ? -minY : 0)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+private struct FrozenColumnVisualModifier: ViewModifier {
+    let enabled: Bool
+    let spaceName: String
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.visualEffect { view, proxy in
+                let minX = proxy.frame(in: .named(spaceName)).minX
+                return view.offset(x: minX < 0 ? -minX : 0)
+            }
+        } else {
+            content
+        }
+    }
+}
 
 private struct MarkdownTableCard: View {
     @Environment(AppStore.self) private var store
     let rows: [[String]]
+    let explicitAlignments: [MarkdownTableColumnAlignment]
     let accentColor: Color
     let bodyInk: Color
     let isStreaming: Bool
@@ -253,81 +321,78 @@ private struct MarkdownTableCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var copied = false
     @State private var showFullscreen = false
-
-    private var columnCount: Int {
-        max(1, rows.map(\.count).max() ?? 0)
-    }
+    @State private var freezeFirstColumn = false
+    @State private var fullscreenFreezeFirstColumn = false
+    @State private var cardWidth: CGFloat = 0
+    @State private var measuredInlineHeight: CGFloat = 0
 
     private var normalizedRows: [[String]] {
-        let cols = columnCount
-        return rows.map { row in
-            if row.count >= cols { return Array(row.prefix(cols)) }
-            return row + Array(repeating: "", count: cols - row.count)
-        }
+        MarkdownTableFormatting.normalizeRows(rows)
+    }
+
+    private var columnCount: Int {
+        max(1, normalizedRows.first?.count ?? 1)
     }
 
     private var dataRowCount: Int {
         max(0, normalizedRows.count - 1)
     }
 
-    /// Detects predominantly numeric/percentage/currency columns so numbers right-align neatly with tabular digits.
-    private var columnAlignments: [Alignment] {
-        let norm = normalizedRows
-        let cols = columnCount
-        guard norm.count > 1 else { return Array(repeating: .leading, count: cols) }
-        return (0..<cols).map { cIdx in
-            let samples = norm.dropFirst().map { $0[cIdx].trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-            guard !samples.isEmpty else { return .leading }
-            let numericCount = samples.filter(Self.isNumericValueCell).count
-            return (Double(numericCount) / Double(samples.count) >= 0.72) ? .trailing : .leading
+    private var resolvedAlignments: [MarkdownTableColumnAlignment] {
+        MarkdownTableFormatting.resolvedColumnAlignments(rows: normalizedRows, explicit: explicitAlignments)
+    }
+
+    private var inlineMaxHeight: CGFloat {
+        MarkdownTableColumnSizing.inlineMaxTableHeight(viewportHeight: Self.activeViewportHeight())
+    }
+
+    private static func activeViewportHeight() -> CGFloat {
+        #if canImport(UIKit)
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        if let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first {
+            let h = scene.screen.bounds.height
+            if h > 200 { return h }
+        }
+        #endif
+        return 852
+    }
+
+    private static func measureSingleLineWidth(_ text: String, isHeader: Bool) -> CGFloat {
+        #if canImport(UIKit)
+        let font = UIFont.systemFont(ofSize: isHeader ? 13.5 : 14, weight: isHeader ? .semibold : .regular)
+        let size = (text as NSString).size(withAttributes: [.font: font])
+        return ceil(size.width)
+        #else
+        return CGFloat(text.count) * (isHeader ? 8.5 : 8.8)
+        #endif
+    }
+
+    private func copyMarkdown() {
+        let md = MarkdownTableFormatting.markdownString(rows: normalizedRows, alignments: explicitAlignments)
+        #if canImport(UIKit)
+        UIPasteboard.general.string = md
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        #endif
+        copied = true
+        onShowToast?(store.t("已复制 Markdown 表格"))
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            copied = false
         }
     }
 
-    private static func isNumericValueCell(_ raw: String) -> Bool {
-        let stripped = raw
-            .replacingOccurrences(of: "**", with: "")
-            .replacingOccurrences(of: "`", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !stripped.isEmpty, stripped.count <= 24, !stripped.contains("$") || stripped.hasPrefix("$") else { return false }
-        var hasDigit = false
-        for ch in stripped {
-            if ch.isNumber {
-                hasDigit = true
-            } else if "+-.,:%¥$€£~–—() /msKBMBGBHz次秒行ms/s".contains(ch) {
-                continue
-            } else {
-                return false
-            }
+    private func copyCSV() {
+        let csv = MarkdownTableFormatting.csvString(rows: normalizedRows)
+        #if canImport(UIKit)
+        UIPasteboard.general.string = csv
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        #endif
+        copied = true
+        onShowToast?(store.t("已复制 CSV 表格"))
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            copied = false
         }
-        return hasDigit
-    }
-
-    /// Computes comfortable column min/max bounds so compact status/number columns stay crisp while long prose wraps cleanly.
-    private func columnWidthBounds(for colIndex: Int, expanded: Bool) -> (minW: CGFloat, maxW: CGFloat) {
-        let norm = normalizedRows
-        let maxVisualChars = norm.map { row -> Int in
-            let s = row[colIndex]
-            // Estimate rendered length (Chinese chars ~1.7x ASCII width, strip common Markdown markers)
-            let cleaned = s.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
-            return cleaned.reduce(0) { acc, c in acc + (c.isASCII ? 1 : 2) }
-        }.max() ?? 6
-        if expanded {
-            let minW = max(72, min(220, CGFloat(maxVisualChars) * 8.0 + 28))
-            return (minW, 340)
-        }
-        let minW = max(62, min(148, CGFloat(maxVisualChars) * 7.2 + 24))
-        let maxW: CGFloat = columnCount <= 2 ? 250 : (columnCount == 3 ? 215 : 195)
-        return (minW, max(minW, maxW))
-    }
-
-    private var markdownClipboardText: String {
-        let norm = normalizedRows
-        guard let header = norm.first else { return "" }
-        let sep = Array(repeating: "---", count: columnCount)
-        let allLines = ([header, sep] + norm.dropFirst()).map { row in
-            "| " + row.map { $0.replacingOccurrences(of: "|", with: "\\|") }.joined(separator: " | ") + " |"
-        }
-        return allLines.joined(separator: "\n")
     }
 
     var body: some View {
@@ -335,10 +400,39 @@ private struct MarkdownTableCard: View {
         let cardFill = dark ? Color.white.opacity(0.055) : Color.white.opacity(0.76)
         let borderColor = dark ? Color.white.opacity(0.12) : Color.black.opacity(0.085)
         let toolbarBg = dark ? Color.white.opacity(0.045) : accentColor.opacity(0.055)
+        let norm = normalizedRows
+        let alignments = resolvedAlignments
+        let effectiveFreeze = freezeFirstColumn && columnCount >= 4
+        let inlineMetrics = MarkdownTableColumnSizing.computeColumnWidths(
+            rows: norm,
+            containerWidth: cardWidth,
+            isExpanded: false,
+            freezeFirstColumn: effectiveFreeze,
+            measureLineWidth: Self.measureSingleLineWidth
+        )
+        let estimatedH = MarkdownTableColumnSizing.estimateContentHeight(
+            rows: norm,
+            widths: inlineMetrics.widths,
+            measureLineWidth: Self.measureSingleLineWidth
+        )
+        let isInlineVerticallyScrollable = (measuredInlineHeight > 0 ? measuredInlineHeight : estimatedH) > inlineMaxHeight + 1
+        let showFullscreenButton = columnCount >= 3 || dataRowCount >= 4 || inlineMetrics.isHorizontallyScrollable || isInlineVerticallyScrollable
 
         VStack(alignment: .leading, spacing: 0) {
-            // Sleek Editorial Table Header Bar (matches CodeBlockCard design language)
-            HStack(spacing: 8) {
+            // Zero-height width probe so cardWidth strictly reflects parent's proposed width
+            // and can NEVER be inflated by wide child table content on frame 0.
+            Color.clear
+                .frame(height: 0)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.width
+                } action: { newWidth in
+                    if newWidth > 40, abs(newWidth - cardWidth) > 0.5 {
+                        cardWidth = newWidth
+                    }
+                }
+
+            // Sleek Editorial Table Header Bar (preserves original CodeBlockCard / MarkdownTableCard design language)
+            HStack(spacing: 6) {
                 Image(systemName: "tablecells")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(accentColor)
@@ -346,18 +440,41 @@ private struct MarkdownTableCard: View {
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
-                Spacer()
-                Button {
-                    #if canImport(UIKit)
-                    UIPasteboard.general.string = markdownClipboardText
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    #endif
-                    copied = true
-                    onShowToast?(store.t("已复制 Markdown 表格"))
-                    Task {
-                        try? await Task.sleep(for: .seconds(1.5))
-                        copied = false
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+                Spacer(minLength: 4)
+
+                if columnCount >= 4 {
+                    Button {
+                        #if canImport(UIKit)
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        #endif
+                        freezeFirstColumn.toggle()
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: freezeFirstColumn ? "pin.fill" : "pin")
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text(store.t("冻结首列"))
+                        }
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(freezeFirstColumn ? accentColor : Color.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule().fill(
+                                freezeFirstColumn
+                                    ? accentColor.opacity(dark ? 0.20 : 0.12)
+                                    : (dark ? Color.white.opacity(0.07) : Color.black.opacity(0.045))
+                            )
+                        )
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(freezeFirstColumn ? store.t("取消冻结首列") : store.t("冻结首列"))
+                    .accessibilityIdentifier("btn_table_freeze_first_col")
+                }
+
+                Button {
+                    copyMarkdown()
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: copied ? "checkmark" : "doc.on.doc")
@@ -370,9 +487,22 @@ private struct MarkdownTableCard: View {
                     .background(Capsule().fill(dark ? Color.white.opacity(0.07) : Color.black.opacity(0.045)))
                 }
                 .buttonStyle(.plain)
-
-                if columnCount >= 3 || dataRowCount >= 5 {
+                .contextMenu {
                     Button {
+                        copyMarkdown()
+                    } label: {
+                        Label(store.t("复制 Markdown"), systemImage: "doc.on.doc")
+                    }
+                    Button {
+                        copyCSV()
+                    } label: {
+                        Label(store.t("复制 CSV"), systemImage: "tablecells")
+                    }
+                }
+
+                if showFullscreenButton {
+                    Button {
+                        fullscreenFreezeFirstColumn = freezeFirstColumn
                         showFullscreen = true
                     } label: {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
@@ -383,6 +513,7 @@ private struct MarkdownTableCard: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(store.t("全屏查看表格"))
+                    .accessibilityIdentifier("btn_table_fullscreen")
                 }
             }
             .padding(.horizontal, 12)
@@ -393,24 +524,28 @@ private struct MarkdownTableCard: View {
                 .fill(borderColor)
                 .frame(height: 0.6)
 
-            // Adaptive Table Body: compact 2-3 column tables fit full card width cleanly; wide/4+ column tables scroll smoothly!
-            if columnCount <= 3 {
-                ViewThatFits(in: .horizontal) {
-                    alignedGrid(expanded: false, stretchToWidth: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                    ScrollView(.horizontal, showsIndicators: true) {
-                        alignedGrid(expanded: false, stretchToWidth: false)
+            MarkdownTableViewport(
+                normalizedRows: norm,
+                alignments: alignments,
+                metrics: inlineMetrics,
+                accentColor: accentColor,
+                bodyInk: bodyInk,
+                isStreaming: isStreaming,
+                expanded: false,
+                freezeFirstColumn: effectiveFreeze,
+                inlineMaxHeight: inlineMaxHeight,
+                estimatedContentHeight: estimatedH,
+                onMeasuredHeightChange: { h in
+                    if abs(h - measuredInlineHeight) > 0.5 {
+                        measuredInlineHeight = h
                     }
-                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                }
-            } else {
-                ScrollView(.horizontal, showsIndicators: true) {
-                    alignedGrid(expanded: false, stretchToWidth: false)
-                }
-                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            }
+                },
+                onOpenLink: onOpenLink,
+                onShowToast: onShowToast
+            )
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .background(cardFill)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
@@ -419,98 +554,438 @@ private struct MarkdownTableCard: View {
         )
         .shadow(color: Color.black.opacity(dark ? 0.18 : 0.04), radius: 8, y: 2)
         .sheet(isPresented: $showFullscreen) {
-            NavigationStack {
-                ScrollView([.horizontal, .vertical], showsIndicators: true) {
-                    alignedGrid(expanded: true, stretchToWidth: false)
-                        .background(cardFill)
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .strokeBorder(borderColor, lineWidth: 0.7)
-                        )
-                        .padding(16)
+            MarkdownTableFullscreenSheet(
+                normalizedRows: norm,
+                alignments: alignments,
+                columnCount: columnCount,
+                dataRowCount: dataRowCount,
+                accentColor: accentColor,
+                bodyInk: bodyInk,
+                isStreaming: isStreaming,
+                freezeFirstColumn: $fullscreenFreezeFirstColumn,
+                onCopyMarkdown: copyMarkdown,
+                onCopyCSV: copyCSV,
+                onDismiss: { showFullscreen = false },
+                onOpenLink: onOpenLink,
+                onShowToast: onShowToast
+            )
+        }
+    }
+}
+
+private struct MarkdownTableFullscreenSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var colorScheme
+    let normalizedRows: [[String]]
+    let alignments: [MarkdownTableColumnAlignment]
+    let columnCount: Int
+    let dataRowCount: Int
+    let accentColor: Color
+    let bodyInk: Color
+    let isStreaming: Bool
+    @Binding var freezeFirstColumn: Bool
+    let onCopyMarkdown: () -> Void
+    let onCopyCSV: () -> Void
+    let onDismiss: () -> Void
+    let onOpenLink: (URL) -> Void
+    let onShowToast: ((String) -> Void)?
+
+    @State private var sheetWidth: CGFloat = 0
+
+    private static func measureSingleLineWidth(_ text: String, isHeader: Bool) -> CGFloat {
+        #if canImport(UIKit)
+        let font = UIFont.systemFont(ofSize: isHeader ? 13.5 : 14, weight: isHeader ? .semibold : .regular)
+        return ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        #else
+        return CGFloat(text.count) * (isHeader ? 8.5 : 8.8)
+        #endif
+    }
+
+    var body: some View {
+        let dark = colorScheme == .dark
+        let cardFill = dark ? Color.white.opacity(0.055) : Color.white.opacity(0.92)
+        let borderColor = dark ? Color.white.opacity(0.12) : Color.black.opacity(0.085)
+        let effectiveFreeze = freezeFirstColumn && columnCount >= 4
+        let availableW = max(0, sheetWidth - 24)
+        let metrics = MarkdownTableColumnSizing.computeColumnWidths(
+            rows: normalizedRows,
+            containerWidth: availableW,
+            isExpanded: true,
+            freezeFirstColumn: effectiveFreeze,
+            measureLineWidth: Self.measureSingleLineWidth
+        )
+        let estimatedH = MarkdownTableColumnSizing.estimateContentHeight(
+            rows: normalizedRows,
+            widths: metrics.widths,
+            measureLineWidth: Self.measureSingleLineWidth
+        )
+
+        NavigationStack {
+            ZStack(alignment: .topLeading) {
+                (dark ? Color(hex: 0x0D1117) : Color(hex: 0xF5F7FA))
+                    .ignoresSafeArea()
+
+                MarkdownTableViewport(
+                    normalizedRows: normalizedRows,
+                    alignments: alignments,
+                    metrics: metrics,
+                    accentColor: accentColor,
+                    bodyInk: bodyInk,
+                    isStreaming: isStreaming,
+                    expanded: true,
+                    freezeFirstColumn: effectiveFreeze,
+                    inlineMaxHeight: .greatestFiniteMagnitude,
+                    estimatedContentHeight: estimatedH,
+                    onMeasuredHeightChange: { _ in },
+                    onOpenLink: onOpenLink,
+                    onShowToast: onShowToast
+                )
+                .background(cardFill)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(borderColor, lineWidth: 0.7)
+                )
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+            }
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.width
+            } action: { w in
+                if w > 40, abs(w - sheetWidth) > 0.5 {
+                    sheetWidth = w
                 }
-                .navigationTitle(String(format: store.t("表格详情（%@ 行 × %@ 列）"), "\(dataRowCount)", "\(columnCount)"))
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button(store.t("复制")) {
+            }
+            .navigationTitle(String(format: store.t("表格详情（%@ 行 × %@ 列）"), "\(dataRowCount)", "\(columnCount)"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        Button {
+                            onCopyMarkdown()
+                        } label: {
+                            Label(store.t("复制 Markdown"), systemImage: "doc.on.doc")
+                        }
+                        Button {
+                            onCopyCSV()
+                        } label: {
+                            Label(store.t("复制 CSV"), systemImage: "tablecells")
+                        }
+                    } label: {
+                        Text(store.t("复制"))
+                    }
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if columnCount >= 4 {
+                        Button {
                             #if canImport(UIKit)
-                            UIPasteboard.general.string = markdownClipboardText
+                            UISelectionFeedbackGenerator().selectionChanged()
                             #endif
-                            onShowToast?(store.t("已复制 Markdown 表格"))
+                            freezeFirstColumn.toggle()
+                        } label: {
+                            Image(systemName: freezeFirstColumn ? "pin.fill" : "pin")
+                                .foregroundStyle(freezeFirstColumn ? accentColor : Color.secondary)
+                        }
+                        .accessibilityLabel(freezeFirstColumn ? store.t("取消冻结首列") : store.t("冻结首列"))
+                        .accessibilityIdentifier("btn_fullscreen_freeze_first_col")
+                    }
+                    Button(store.t("完成")) { onDismiss() }
+                        .bold()
+                }
+            }
+        }
+    }
+}
+
+private struct MarkdownTableViewport: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var colorScheme
+
+    let normalizedRows: [[String]]
+    let alignments: [MarkdownTableColumnAlignment]
+    let metrics: MarkdownTableColumnMetrics
+    let accentColor: Color
+    let bodyInk: Color
+    let isStreaming: Bool
+    let expanded: Bool
+    let freezeFirstColumn: Bool
+    let inlineMaxHeight: CGFloat
+    let estimatedContentHeight: CGFloat
+    let onMeasuredHeightChange: (CGFloat) -> Void
+    let onOpenLink: (URL) -> Void
+    let onShowToast: ((String) -> Void)?
+
+    @State private var spaceID = UUID()
+    @State private var measuredHeight: CGFloat = 0
+    @State private var hasScrolledDown = false
+    @State private var hasScrolledRight = false
+
+    private var scrollSpaceName: String {
+        "dsh_tbl_\(spaceID.uuidString)"
+    }
+
+    private var effectiveContentHeight: CGFloat {
+        measuredHeight > 0 ? measuredHeight : estimatedContentHeight
+    }
+
+    private var isVerticallyScrollable: Bool {
+        if expanded { return true }
+        return effectiveContentHeight > inlineMaxHeight + 1
+    }
+
+    private var isHorizontallyScrollable: Bool {
+        metrics.isHorizontallyScrollable
+    }
+
+    private var pinHeaderVertically: Bool {
+        expanded || isVerticallyScrollable
+    }
+
+    private var pinFirstColumnHorizontally: Bool {
+        freezeFirstColumn && metrics.widths.count >= 4 && isHorizontallyScrollable
+    }
+
+    var body: some View {
+        if expanded {
+            ScrollView([.horizontal, .vertical], showsIndicators: true) {
+                tableRowsStack
+                    .frame(minWidth: metrics.totalWidth, alignment: .topLeading)
+            }
+            .coordinateSpace(.named(scrollSpaceName))
+            .scrollBounceBehavior(.basedOnSize)
+            .onScrollGeometryChange(for: CGPoint.self) { geo in
+                CGPoint(
+                    x: geo.contentOffset.x + geo.contentInsets.leading,
+                    y: geo.contentOffset.y + geo.contentInsets.top
+                )
+            } action: { _, offset in
+                let down = offset.y > 2
+                if down != hasScrolledDown { hasScrolledDown = down }
+                let right = offset.x > 2
+                if right != hasScrolledRight { hasScrolledRight = right }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else if isVerticallyScrollable {
+            ScrollView(isHorizontallyScrollable ? [.horizontal, .vertical] : [.vertical], showsIndicators: true) {
+                tableRowsStack
+            }
+            .coordinateSpace(.named(scrollSpaceName))
+            .scrollBounceBehavior(.basedOnSize)
+            .onScrollGeometryChange(for: CGPoint.self) { geo in
+                CGPoint(
+                    x: geo.contentOffset.x + geo.contentInsets.leading,
+                    y: geo.contentOffset.y + geo.contentInsets.top
+                )
+            } action: { _, offset in
+                let down = offset.y > 2
+                if down != hasScrolledDown { hasScrolledDown = down }
+                let right = offset.x > 2
+                if right != hasScrolledRight { hasScrolledRight = right }
+            }
+            .frame(height: inlineMaxHeight)
+        } else if isHorizontallyScrollable {
+            ScrollView(.horizontal, showsIndicators: true) {
+                tableRowsStack
+            }
+            .coordinateSpace(.named(scrollSpaceName))
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                geo.contentOffset.x + geo.contentInsets.leading
+            } action: { _, offsetX in
+                let right = offsetX > 2
+                if right != hasScrolledRight { hasScrolledRight = right }
+            }
+        } else {
+            tableRowsStack
+        }
+    }
+
+    private var tableRowsStack: some View {
+        let dark = colorScheme == .dark
+        let solidSurface: Color = dark ? Color(hex: 0x161B25) : Color(hex: 0xFAFBFD)
+        let headerTint = dark ? accentColor.opacity(0.18) : accentColor.opacity(0.09)
+        let zebraTint = dark ? Color.white.opacity(0.038) : Color.black.opacity(0.024)
+        let rowDivider = dark ? Color.white.opacity(0.09) : Color.black.opacity(0.07)
+        let headerDivider = accentColor.opacity(dark ? 0.30 : 0.20)
+        let colDivider = dark ? Color.white.opacity(0.055) : Color.black.opacity(0.048)
+        let frozenDivider = dark ? Color.white.opacity(0.16) : Color.black.opacity(0.12)
+
+        return VStack(alignment: .leading, spacing: 0) {
+            if let headerCols = normalizedRows.first {
+                VStack(alignment: .leading, spacing: 0) {
+                    TableRowLayout(columnWidths: metrics.widths) {
+                        ForEach(Array(headerCols.enumerated()), id: \.offset) { cIdx, rawCell in
+                            let isFrozenCol = pinFirstColumnHorizontally && cIdx == 0
+                            cellView(
+                                rawCell: rawCell,
+                                isHeader: true,
+                                colIndex: cIdx,
+                                totalCols: headerCols.count,
+                                alignment: cIdx < alignments.count ? alignments[cIdx] : .leading,
+                                solidSurface: solidSurface,
+                                rowTint: headerTint,
+                                useOpaqueBackground: true,
+                                colDivider: isFrozenCol ? frozenDivider : colDivider,
+                                showFrozenRightShadow: isFrozenCol && hasScrolledRight
+                            )
+                            .modifier(FrozenColumnVisualModifier(enabled: isFrozenCol, spaceName: scrollSpaceName))
+                            .zIndex(isFrozenCol ? 10 : 0)
                         }
                     }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button(store.t("完成")) { showFullscreen = false }
-                            .bold()
+
+                    if normalizedRows.count > 1 {
+                        Rectangle()
+                            .fill(headerDivider)
+                            .frame(height: 0.9)
                     }
                 }
+                .overlay(alignment: .bottom) {
+                    if pinHeaderVertically && hasScrolledDown {
+                        LinearGradient(
+                            colors: [Color.black.opacity(dark ? 0.30 : 0.08), .clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 6)
+                        .offset(y: 6)
+                        .allowsHitTesting(false)
+                    }
+                }
+                .modifier(StickyHeaderVisualModifier(enabled: pinHeaderVertically, spaceName: scrollSpaceName))
+                .zIndex(20)
+            }
+
+            ForEach(Array(normalizedRows.dropFirst().enumerated()), id: \.offset) { bodyOffset, cols in
+                let rIdx = bodyOffset + 1
+                let isEvenBodyRow = (rIdx % 2 == 0)
+                let rowTint: Color = isEvenBodyRow ? zebraTint : .clear
+
+                VStack(alignment: .leading, spacing: 0) {
+                    TableRowLayout(columnWidths: metrics.widths) {
+                        ForEach(Array(cols.enumerated()), id: \.offset) { cIdx, rawCell in
+                            let isFrozenCol = pinFirstColumnHorizontally && cIdx == 0
+                            cellView(
+                                rawCell: rawCell,
+                                isHeader: false,
+                                colIndex: cIdx,
+                                totalCols: cols.count,
+                                alignment: cIdx < alignments.count ? alignments[cIdx] : .leading,
+                                solidSurface: solidSurface,
+                                rowTint: rowTint,
+                                useOpaqueBackground: isFrozenCol,
+                                colDivider: isFrozenCol ? frozenDivider : colDivider,
+                                showFrozenRightShadow: isFrozenCol && hasScrolledRight
+                            )
+                            .modifier(FrozenColumnVisualModifier(enabled: isFrozenCol, spaceName: scrollSpaceName))
+                            .zIndex(isFrozenCol ? 10 : 0)
+                        }
+                    }
+
+                    if rIdx < normalizedRows.count - 1 {
+                        Rectangle()
+                            .fill(rowDivider)
+                            .frame(height: 0.5)
+                    }
+                }
+            }
+        }
+        .frame(width: metrics.totalWidth, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { newHeight in
+            if newHeight > 0, abs(newHeight - measuredHeight) > 0.5 {
+                measuredHeight = newHeight
+                onMeasuredHeightChange(newHeight)
             }
         }
     }
 
     @ViewBuilder
-    private func alignedGrid(expanded: Bool, stretchToWidth: Bool) -> some View {
+    private func cellView(
+        rawCell: String,
+        isHeader: Bool,
+        colIndex: Int,
+        totalCols: Int,
+        alignment: MarkdownTableColumnAlignment,
+        solidSurface: Color,
+        rowTint: Color,
+        useOpaqueBackground: Bool,
+        colDivider: Color,
+        showFrozenRightShadow: Bool
+    ) -> some View {
         let dark = colorScheme == .dark
-        let norm = normalizedRows
-        let alignments = columnAlignments
-        let headerBg = dark ? accentColor.opacity(0.16) : accentColor.opacity(0.085)
-        let zebraBg = dark ? Color.white.opacity(0.035) : Color.black.opacity(0.022)
-        let rowDivider = dark ? Color.white.opacity(0.09) : Color.black.opacity(0.07)
-        let colDivider = dark ? Color.white.opacity(0.05) : Color.black.opacity(0.045)
+        let displayText = MarkdownTableFormatting.displayCellText(rawCell)
+        let isEmptyCell = displayText == "—" && rawCell.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let textAlign: TextAlignment = switch alignment {
+        case .trailing: .trailing
+        case .center: .center
+        case .leading, .unspecified: .leading
+        }
+        let horizontalAlign: HorizontalAlignment = switch alignment {
+        case .trailing: .trailing
+        case .center: .center
+        case .leading, .unspecified: .leading
+        }
 
-        Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
-            ForEach(Array(norm.enumerated()), id: \.offset) { rIdx, cols in
-                let isHeader = (rIdx == 0)
-                let rowBg: Color = isHeader ? headerBg : (rIdx % 2 == 0 ? zebraBg : .clear)
-
-                GridRow(alignment: .top) {
-                    ForEach(Array(cols.enumerated()), id: \.offset) { cIdx, cell in
-                        let colAlign = alignments[cIdx]
-                        let bounds = columnWidthBounds(for: cIdx, expanded: expanded)
-                        let textAlign: TextAlignment = (colAlign == .trailing) ? .trailing : .leading
-
-                        MathRichTextView(
-                            text: cell.isEmpty ? "—" : cell,
-                            font: isHeader ? .system(size: 13.5, weight: .semibold) : .system(size: 14, weight: .regular),
-                            basePointSize: isHeader ? 13.5 : 14,
-                            lineSpacing: 3.5,
-                            inkColor: isHeader ? bodyInk : (cell.isEmpty ? .secondary : bodyInk.opacity(0.94)),
-                            interpretMarkdown: true,
-                            allowUnclosedTrailing: isStreaming,
-                            allowSelection: expanded,
-                            compactDisplayMath: true,
-                            onOpenLink: onOpenLink,
-                            onShowToast: onShowToast
+        MathRichTextView(
+            text: displayText,
+            font: isHeader ? .system(size: 13.5, weight: .semibold) : .system(size: 14, weight: .regular),
+            basePointSize: isHeader ? 13.5 : 14,
+            lineSpacing: isHeader ? 2.5 : 3.5,
+            inkColor: isHeader ? bodyInk : (isEmptyCell ? .secondary : bodyInk.opacity(0.94)),
+            interpretMarkdown: true,
+            allowUnclosedTrailing: isStreaming,
+            allowSelection: expanded,
+            compactDisplayMath: true,
+            lineLimit: isHeader ? 2 : nil,
+            onOpenLink: onOpenLink,
+            onShowToast: onShowToast
+        )
+        .multilineTextAlignment(textAlign)
+        .monospacedDigit()
+        .padding(.horizontal, 12)
+        .padding(.vertical, isHeader ? 10 : 9)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: Alignment(horizontal: horizontalAlign, vertical: .top))
+        .background {
+            if useOpaqueBackground {
+                ZStack {
+                    solidSurface
+                    rowTint
+                }
+            } else {
+                rowTint
+            }
+        }
+        .clipped()
+        .overlay(alignment: .trailing) {
+            if colIndex < totalCols - 1 {
+                ZStack(alignment: .leading) {
+                    Rectangle()
+                        .fill(colDivider)
+                        .frame(width: showFrozenRightShadow ? 0.8 : 0.5)
+                    if showFrozenRightShadow {
+                        LinearGradient(
+                            colors: [Color.black.opacity(dark ? 0.28 : 0.08), .clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
                         )
-                        .multilineTextAlignment(textAlign)
-                        .monospacedDigit()
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, isHeader ? 10 : 9.5)
-                        .frame(
-                            minWidth: bounds.minW,
-                            maxWidth: stretchToWidth ? .infinity : bounds.maxW,
-                            maxHeight: .infinity,
-                            alignment: Alignment(horizontal: colAlign.horizontal, vertical: .top)
-                        )
-                        .background(rowBg)
-                        .overlay(alignment: .trailing) {
-                            if cIdx < cols.count - 1 {
-                                Rectangle()
-                                    .fill(colDivider)
-                                    .frame(width: 0.5)
-                            }
-                        }
+                        .frame(width: 6)
+                        .offset(x: 0.8)
+                        .allowsHitTesting(false)
                     }
                 }
-
-                if rIdx < norm.count - 1 {
-                    Rectangle()
-                        .fill(isHeader ? accentColor.opacity(dark ? 0.28 : 0.18) : rowDivider)
-                        .frame(height: isHeader ? 0.9 : 0.5)
-                        .gridCellUnsizedAxes(.horizontal)
-                }
+            }
+        }
+        .contextMenu {
+            Button {
+                let text = MarkdownTableFormatting.plainCellCopyText(rawCell)
+                #if canImport(UIKit)
+                UIPasteboard.general.string = text
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                #endif
+                onShowToast?(store.t("已复制单元格内容"))
+            } label: {
+                Label(store.t("复制单元格"), systemImage: "doc.on.doc")
             }
         }
     }

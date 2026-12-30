@@ -27,7 +27,7 @@ public enum MarkdownBlock: Equatable, Sendable {
     case mathBlock(String)
     case image(String, String)
     case code(String, String)
-    case table([[String]])
+    case table([[String]], alignments: [MarkdownTableColumnAlignment])
     case divider
 
     public var kindTag: String {
@@ -908,6 +908,7 @@ public enum MarkdownBlockParser {
         private var blockquoteLines: [String]? = nil
         private var pendingPipeHeaderLine: String? = nil
         private var tableRows: [[String]]? = nil
+        private var tableAlignments: [MarkdownTableColumnAlignment] = []
 
         // Exact UTF-8 offset immediately after the last consumed `\n`
         private var consumedUTF8Offset: Int = 0
@@ -926,6 +927,7 @@ public enum MarkdownBlockParser {
             blockquoteLines = nil
             pendingPipeHeaderLine = nil
             tableRows = nil
+            tableAlignments = []
             consumedUTF8Offset = 0
             lastScannedTrailingUTF8Offset = 0
             consumedPrefixSnapshot = ""
@@ -1020,9 +1022,10 @@ public enum MarkdownBlockParser {
         private mutating func flushTableIntoCommitted() {
             if let rows = tableRows {
                 if !rows.isEmpty {
-                    committedBlocks.append(.table(rows))
+                    committedBlocks.append(.table(rows, alignments: tableAlignments))
                 }
                 tableRows = nil
+                tableAlignments = []
             }
             if let pendingHeader = pendingPipeHeaderLine {
                 pendingPipeHeaderLine = nil
@@ -1119,11 +1122,13 @@ public enum MarkdownBlockParser {
                 if MarkdownBlockParser.isTableSeparatorRow(trimmed) {
                     flushProseIntoCommitted()
                     let headerCells = MarkdownBlockParser.splitTableRowCells(headerLine.trimmingCharacters(in: .whitespaces))
+                    let sepCells = MarkdownBlockParser.splitTableRowCells(trimmed)
                     var rows: [[String]] = []
                     if !headerCells.isEmpty && !MarkdownBlockParser.isTableSeparatorCells(headerCells) {
                         rows.append(headerCells)
                     }
                     tableRows = rows
+                    tableAlignments = MarkdownTableFormatting.parseSeparatorAlignments(sepCells)
                     return
                 } else {
                     appendProseLine(headerLine)
@@ -1614,6 +1619,8 @@ public enum MarkdownBlockParser {
                i + 1 < lines.count,
                isTableSeparatorRow(lines[i + 1].trimmingCharacters(in: .whitespaces)) {
                 flushProse()
+                let sepCells = splitTableRowCells(lines[i + 1].trimmingCharacters(in: .whitespaces))
+                let alignments = MarkdownTableFormatting.parseSeparatorAlignments(sepCells)
                 var rows: [[String]] = []
                 while i < lines.count {
                     let rowLine = lines[i].trimmingCharacters(in: .whitespaces)
@@ -1625,7 +1632,7 @@ public enum MarkdownBlockParser {
                     i += 1
                 }
                 if !rows.isEmpty {
-                    blocks.append(.table(rows))
+                    blocks.append(.table(rows, alignments: alignments))
                 }
                 continue
             }

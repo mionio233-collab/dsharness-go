@@ -1169,6 +1169,7 @@ struct MathRichTextView: View {
     var detectBareLaTeX: Bool = false
     var allowSelection: Bool = true
     var compactDisplayMath: Bool = false
+    var lineLimit: Int? = nil
     var onOpenLink: ((URL) -> Void)? = nil
     var onShowToast: ((String) -> Void)? = nil
 
@@ -1258,6 +1259,8 @@ struct MathRichTextView: View {
                 .font(font)
                 .lineSpacing(lineSpacing)
                 .foregroundStyle(inkColor)
+                .lineLimit(lineLimit)
+                .truncationMode(.tail)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         } else {
@@ -1265,6 +1268,8 @@ struct MathRichTextView: View {
                 .font(font)
                 .lineSpacing(lineSpacing)
                 .foregroundStyle(inkColor)
+                .lineLimit(lineLimit)
+                .truncationMode(.tail)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

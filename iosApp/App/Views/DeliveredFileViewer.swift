@@ -24,7 +24,10 @@ struct DeliveredFileViewer: View {
     let file: DeliveredFile
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.openURL) private var openURL
     @State private var showSource = false
+    @State private var toastMessage: String? = nil
     @State private var svgBgMode: Int = 0 // 0=light, 1=dark, 2=checker
     @State private var imageScale: CGFloat = 1.0
     @State private var imageRotation: Double = 0
@@ -155,10 +158,22 @@ struct DeliveredFileViewer: View {
                             codeScrollView(textContent)
                         } else {
                             ScrollView {
-                                Text(LocalizedStringKey(textContent))
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(18)
+                                RichMarkdownView(
+                                    markdown: textContent,
+                                    theme: store.visualTheme,
+                                    accentColor: Color(dsh: store.activeAccent.seedColor(dark: colorScheme == .dark)),
+                                    isStreaming: false,
+                                    onOpenLink: { url in openURL(url) },
+                                    onShowToast: { msg in
+                                        toastMessage = msg
+                                        Task { @MainActor in
+                                            try? await Task.sleep(for: .seconds(1.8))
+                                            if toastMessage == msg { toastMessage = nil }
+                                        }
+                                    }
+                                )
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(16)
                             }
                         }
                     case .code, .text:
@@ -170,6 +185,21 @@ struct DeliveredFileViewer: View {
                             codeScrollView(String(format: store.t("（二进制文件：%@）"), "\(file.formattedSize)"))
                         }
                     }
+                }
+
+                if let toastMessage {
+                    VStack {
+                        Spacer()
+                        Text(toastMessage)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(Capsule().fill(Color.black.opacity(0.76)))
+                            .padding(.bottom, 24)
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .allowsHitTesting(false)
                 }
             }
             .task(id: fileURL) {
