@@ -145,9 +145,12 @@ struct DshAuroraBackdrop: View {
         let dark = colorScheme == .dark
         ZStack {
             if theme.isLiquidGlass {
-                // Flatten the static base canvas + vertical wash + 3 Gaussian radial clouds into a single
-                // Metal-rasterized texture (`.drawingGroup(opaque: true)`), eliminating repeated CPU
-                // `CG::DisplayListExecutor::drawGradient` work when foreground lists or sheets scroll.
+                // Render the static base canvas + vertical wash + 3 Gaussian radial clouds directly as
+                // native SwiftUI GPU gradients without `.drawingGroup(opaque: true)`. On iOS 26+ floating
+                // partial-height sheets, `.drawingGroup(opaque: true)` sizes its offscreen Metal layer
+                // (`CGDrawingView`) to the safe-area-inset rect anchored at top-left, leaving translucent
+                // strips along the trailing and bottom edges. These gradients use zero blur passes and
+                // zero idle timers while preserving smooth mood/aura animations.
                 ZStack {
                     switch theme {
                     case .obsidianOptical:
@@ -260,7 +263,7 @@ struct DshAuroraBackdrop: View {
                         .animation(.easeInOut(duration: 0.32), value: showBottomAura)
                     }
                 }
-                .drawingGroup(opaque: true)
+                .clipped()
 
                 // Task Mode Entry Signature: Lime-Emerald-Cyan Halftone Dot-Matrix Wave dissolving into Indigo Aurora
                 if showBottomAura && mood == .task && !reduceMotion, let waveStart = activeWaveStart {
@@ -276,6 +279,7 @@ struct DshAuroraBackdrop: View {
                 pluginBackgroundOverlay(bg, dark: dark)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
         .onChange(of: taskWaveTrigger) { _, _ in
             triggerTaskWave()

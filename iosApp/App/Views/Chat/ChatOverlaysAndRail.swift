@@ -388,169 +388,169 @@ struct DshPlusActionSheet: View {
         let isChatMode = store.taskMode == .chat
         let accent = Color(dsh: store.resolvedAccent(dark: dark).seedColor(dark: dark))
 
-        ZStack {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                // Fig. 2 & Fig. 5: Horizontal large rounded glass media squares (照片 / 相机 / 文件 / 工作区)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        plusSquareTile(icon: "photo.badge.plus", label: store.t("照片"), action: onPickPhotos)
+                        plusSquareTile(icon: "camera", label: store.t("相机"), action: onCaptureCamera)
+                        plusSquareTile(icon: "paperclip", label: store.t("文件"), action: onPickFile)
+                        plusSquareTile(icon: "folder", label: store.t("工作区"), action: onOpenWorkspace)
+                    }
+                    .padding(.horizontal, 18)
+                }
+
+                // Context-Adaptive Clean Borderless List (Fig. 2 Chat Tools vs Fig. 5 Task Execution)
+                VStack(alignment: .leading, spacing: 2) {
+                    if isChatMode {
+                        plusCleanRow(
+                            icon: "photo.artframe",
+                            title: store.t("生成图片"),
+                            subtitle: store.t("做图与修图")
+                        ) {
+                            store.setTaskMode(.smart)
+                            onInsertPrompt("\(store.t("帮我生成一张图片"))：")
+                        }
+                        plusCleanRow(
+                            icon: "film",
+                            title: store.t("生成视频"),
+                            subtitle: store.t("让奇思妙想成为现实")
+                        ) {
+                            store.setTaskMode(.smart)
+                            onInsertPrompt("\(store.t("帮我生成一段视频"))：")
+                        }
+                        plusCleanRow(
+                            icon: "music.note",
+                            title: store.t("创作音乐"),
+                            subtitle: store.t("制作音轨")
+                        ) {
+                            store.setTaskMode(.smart)
+                            onInsertPrompt("\(store.t("帮我创作一段音乐"))：")
+                        }
+                        plusCleanRow(
+                            icon: "rectangle.stack.badge.plus",
+                            title: "Canvas",
+                            subtitle: store.t("编写代码、撰写内容或制作网页")
+                        ) {
+                            store.setTaskMode(.workspace)
+                            onInsertPrompt("\(store.t("用 Canvas 帮我制作"))：")
+                        }
+                        plusCleanRow(
+                            icon: "atom",
+                            title: "Deep Research",
+                            subtitle: store.t("获取详细报告")
+                        ) {
+                            store.setReasoningEffort(.high)
+                            store.setTaskMode(.smart)
+                            onInsertPrompt("\(store.t("深度研究并撰写报告"))：")
+                        }
+                        plusCleanRow(
+                            icon: "paintpalette",
+                            title: store.t("主题与液态玻璃"),
+                            subtitle: "\(store.visualTheme.displayName) · \(store.t(store.glassIntensity.labelZh))",
+                            action: onOpenTheme
+                        )
+                        plusCleanRow(
+                            icon: "slider.horizontal.3",
+                            title: store.t("打开工作台"),
+                            subtitle: store.t("终端、实时时间线、内置浏览器与插件"),
+                            action: onOpenWorkbench
+                        )
+                    } else {
+                        // Task Mode Sheet: 绑定任务文件夹 + 电脑(仅登录后展示) + 自动执行(Labs Switch) + 手机能力 + 工作台
+                        if !store.isDesktopMode {
+                            plusCleanRow(
+                                icon: store.activeBoundWorkspace?.isExternal == true ? "externaldrive.fill" : "folder.badge.gearshape",
+                                title: store.t("绑定任务文件夹"),
+                                subtitle: store.activeBoundWorkspace.map { "\($0.name) · \(store.t(store.permissionMode.labelZh))" }
+                                    ?? store.t("选择手机真实目录或沙箱文件夹并设置修改权限"),
+                                action: onOpenTaskFolderPicker
+                            )
+                        }
+
+                        if store.hasUsableAccountSession {
+                            plusCleanRow(
+                                icon: "laptopcomputer",
+                                title: store.t("电脑"),
+                                subtitle: store.hasActiveDesktopConnection
+                                    ? "\(store.t("电脑端已连接")) · \(store.desktopDisplayName)"
+                                    : store.t("在电脑端开始任务"),
+                                action: onOpenDesktopConnect
+                            )
+                        }
+
+                        HStack(spacing: 14) {
+                            Image(systemName: "person.badge.shield.checkmark")
+                                .font(.system(size: 19, weight: .regular))
+                                .foregroundStyle(.primary.opacity(0.84))
+                                .frame(width: 28)
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(store.t("工作区自动执行"))
+                                        .font(.body.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                    Text("Labs")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(Color.primary.opacity(dark ? 0.14 : 0.08)))
+                                }
+                                Text(store.t("工作区内文件与网络自动执行"))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+
+                            Spacer()
+
+                            Toggle("", isOn: Binding(
+                                get: { store.permissionMode == .auto || store.permissionMode == .fullAccess },
+                                set: { enabled in
+                                    store.setPermissionMode(enabled ? .auto : .ask)
+                                }
+                            ))
+                            .labelsHidden()
+                            .tint(accent)
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 12)
+
+                        plusCleanRow(
+                            icon: "clock",
+                            title: store.t("自动化任务"),
+                            subtitle: store.t("管理定时任务与手机系统能力"),
+                            action: onOpenAutomation
+                        )
+                        plusCleanRow(
+                            icon: "cpu",
+                            title: store.t("思考等级"),
+                            subtitle: store.activeSelectablePhoneModel.map {
+                                "\(ModelNameFormatter.displayTitle(for: $0.modelId)) · \(store.t(store.reasoningEffort.labelZh))"
+                            } ?? store.t("尚未配置模型"),
+                            action: onOpenModelPicker
+                        )
+                        plusCleanRow(
+                            icon: "slider.horizontal.3",
+                            title: store.t("打开工作台"),
+                            subtitle: store.t("终端、实时时间线、内置浏览器与插件"),
+                            action: onOpenWorkbench
+                        )
+                    }
+                }
+            }
+            .padding(.top, 22)
+            .padding(.bottom, 24)
+        }
+        .presentationBackground {
             DshAuroraBackdrop(
                 theme: store.visualTheme,
                 accent: store.resolvedAccent(dark: dark),
                 mood: isChatMode ? .chat : .task
             )
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    // Fig. 2 & Fig. 5: Horizontal large rounded glass media squares (照片 / 相机 / 文件 / 工作区)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 10) {
-                            plusSquareTile(icon: "photo.badge.plus", label: store.t("照片"), action: onPickPhotos)
-                            plusSquareTile(icon: "camera", label: store.t("相机"), action: onCaptureCamera)
-                            plusSquareTile(icon: "paperclip", label: store.t("文件"), action: onPickFile)
-                            plusSquareTile(icon: "folder", label: store.t("工作区"), action: onOpenWorkspace)
-                        }
-                        .padding(.horizontal, 18)
-                    }
-
-                    // Context-Adaptive Clean Borderless List (Fig. 2 Chat Tools vs Fig. 5 Task Execution)
-                    VStack(alignment: .leading, spacing: 2) {
-                        if isChatMode {
-                            plusCleanRow(
-                                icon: "photo.artframe",
-                                title: store.t("生成图片"),
-                                subtitle: store.t("做图与修图")
-                            ) {
-                                store.setTaskMode(.smart)
-                                onInsertPrompt("\(store.t("帮我生成一张图片"))：")
-                            }
-                            plusCleanRow(
-                                icon: "film",
-                                title: store.t("生成视频"),
-                                subtitle: store.t("让奇思妙想成为现实")
-                            ) {
-                                store.setTaskMode(.smart)
-                                onInsertPrompt("\(store.t("帮我生成一段视频"))：")
-                            }
-                            plusCleanRow(
-                                icon: "music.note",
-                                title: store.t("创作音乐"),
-                                subtitle: store.t("制作音轨")
-                            ) {
-                                store.setTaskMode(.smart)
-                                onInsertPrompt("\(store.t("帮我创作一段音乐"))：")
-                            }
-                            plusCleanRow(
-                                icon: "rectangle.stack.badge.plus",
-                                title: "Canvas",
-                                subtitle: store.t("编写代码、撰写内容或制作网页")
-                            ) {
-                                store.setTaskMode(.workspace)
-                                onInsertPrompt("\(store.t("用 Canvas 帮我制作"))：")
-                            }
-                            plusCleanRow(
-                                icon: "atom",
-                                title: "Deep Research",
-                                subtitle: store.t("获取详细报告")
-                            ) {
-                                store.setReasoningEffort(.high)
-                                store.setTaskMode(.smart)
-                                onInsertPrompt("\(store.t("深度研究并撰写报告"))：")
-                            }
-                            plusCleanRow(
-                                icon: "paintpalette",
-                                title: store.t("主题与液态玻璃"),
-                                subtitle: "\(store.visualTheme.displayName) · \(store.t(store.glassIntensity.labelZh))",
-                                action: onOpenTheme
-                            )
-                            plusCleanRow(
-                                icon: "slider.horizontal.3",
-                                title: store.t("打开工作台"),
-                                subtitle: store.t("终端、实时时间线、内置浏览器与插件"),
-                                action: onOpenWorkbench
-                            )
-                        } else {
-                            // Task Mode Sheet: 绑定任务文件夹 + 电脑(仅登录后展示) + 自动执行(Labs Switch) + 手机能力 + 工作台
-                            if !store.isDesktopMode {
-                                plusCleanRow(
-                                    icon: store.activeBoundWorkspace?.isExternal == true ? "externaldrive.fill" : "folder.badge.gearshape",
-                                    title: store.t("绑定任务文件夹"),
-                                    subtitle: store.activeBoundWorkspace.map { "\($0.name) · \(store.t(store.permissionMode.labelZh))" }
-                                        ?? store.t("选择手机真实目录或沙箱文件夹并设置修改权限"),
-                                    action: onOpenTaskFolderPicker
-                                )
-                            }
-
-                            if store.hasUsableAccountSession {
-                                plusCleanRow(
-                                    icon: "laptopcomputer",
-                                    title: store.t("电脑"),
-                                    subtitle: store.hasActiveDesktopConnection
-                                        ? "\(store.t("电脑端已连接")) · \(store.desktopDisplayName)"
-                                        : store.t("在电脑端开始任务"),
-                                    action: onOpenDesktopConnect
-                                )
-                            }
-
-                            HStack(spacing: 14) {
-                                Image(systemName: "person.badge.shield.checkmark")
-                                    .font(.system(size: 19, weight: .regular))
-                                    .foregroundStyle(.primary.opacity(0.84))
-                                    .frame(width: 28)
-
-                                VStack(alignment: .leading, spacing: 3) {
-                                    HStack(spacing: 6) {
-                                        Text(store.t("工作区自动执行"))
-                                            .font(.body.weight(.medium))
-                                            .foregroundStyle(.primary)
-                                        Text("Labs")
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundStyle(.secondary)
-                                            .padding(.horizontal, 7)
-                                            .padding(.vertical, 2)
-                                            .background(Capsule().fill(Color.primary.opacity(dark ? 0.14 : 0.08)))
-                                    }
-                                    Text(store.t("工作区内文件与网络自动执行"))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(2)
-                                }
-
-                                Spacer()
-
-                                Toggle("", isOn: Binding(
-                                    get: { store.permissionMode == .auto || store.permissionMode == .fullAccess },
-                                    set: { enabled in
-                                        store.setPermissionMode(enabled ? .auto : .ask)
-                                    }
-                                ))
-                                .labelsHidden()
-                                .tint(accent)
-                            }
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 12)
-
-                            plusCleanRow(
-                                icon: "clock",
-                                title: store.t("自动化任务"),
-                                subtitle: store.t("管理定时任务与手机系统能力"),
-                                action: onOpenAutomation
-                            )
-                            plusCleanRow(
-                                icon: "cpu",
-                                title: store.t("思考等级"),
-                                subtitle: store.activeSelectablePhoneModel.map {
-                                    "\(ModelNameFormatter.displayTitle(for: $0.modelId)) · \(store.t(store.reasoningEffort.labelZh))"
-                                } ?? store.t("尚未配置模型"),
-                                action: onOpenModelPicker
-                            )
-                            plusCleanRow(
-                                icon: "slider.horizontal.3",
-                                title: store.t("打开工作台"),
-                                subtitle: store.t("终端、实时时间线、内置浏览器与插件"),
-                                action: onOpenWorkbench
-                            )
-                        }
-                    }
-                }
-                .padding(.top, 22)
-                .padding(.bottom, 24)
-            }
+            .environment(\.colorScheme, colorScheme)
         }
         .presentationDetents([.fraction(isChatMode ? 0.68 : 0.54), .large])
         .presentationCornerRadius(32)
