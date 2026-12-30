@@ -96,6 +96,12 @@ object MathMarkdownParser {
         "dx", "dy", "dt", "dz", "du", "dv", "dr",
     )
 
+    private val trailingPrefixStopWords = setOf(
+        "is", "in", "of", "to", "by", "at", "on", "or", "as", "if", "an", "be", "do", "so", "we", "it", "no", "up",
+        "the", "and", "for", "are", "but", "not", "you", "all", "can", "has", "was", "one", "our", "out",
+        "get", "let", "use", "set", "see", "may", "via", "per", "any", "two", "now", "how", "why", "its",
+    )
+
     private val allowedUnicodeMath = setOf(
         '±', '×', '÷', '·', '≤', '≥', '≠', '≈', '∞', 'π', 'α', 'β', 'γ',
         'θ', 'λ', 'μ', 'σ', 'ω', 'Δ', 'Σ', 'Ω', '√', '∫', '∑', '→', '⇒', '∂', '∇', '∈',
@@ -350,13 +356,13 @@ object MathMarkdownParser {
         }
         if (trimmed.startsWith("\\[") && trimmed.endsWith("\\]") && trimmed.length > 4) {
             val inner = trimmed.substring(2, trimmed.length - 2).trim()
-            if (inner.isNotEmpty()) {
+            if (inner.isNotEmpty() && !inner.contains("\\]")) {
                 return ExtractedFormulaAttachment(normalizeHorizontalDisplayLaTeX(inner), "")
             }
         }
         if (trimmed.startsWith("\\(") && trimmed.endsWith("\\)") && trimmed.length > 4) {
             val inner = trimmed.substring(2, trimmed.length - 2).trim()
-            if (inner.isNotEmpty()) {
+            if (inner.isNotEmpty() && !inner.contains("\\)")) {
                 return ExtractedFormulaAttachment(normalizeHorizontalDisplayLaTeX(inner), "")
             }
         }
@@ -555,7 +561,8 @@ object MathMarkdownParser {
                     var wordStart = idx - 1
                     while (wordStart > 0 && buf[wordStart - 1].isAsciiLetter()) wordStart--
                     val word = buf.substring(wordStart, idx)
-                    if (word.length >= 4 && word.lowercase() !in allowedMathWords) break
+                    val lower = word.lowercase()
+                    if ((word.length >= 4 || lower in trailingPrefixStopWords) && lower !in allowedMathWords) break
                     idx = wordStart
                     continue
                 }
@@ -1025,13 +1032,19 @@ object MarkdownBlockParser {
 
             if (trimmed.startsWith("$$")) {
                 val afterOpen = trimmed.substring(2)
-                if (afterOpen.endsWith("$$") && afterOpen.length >= 2) {
-                    val body = afterOpen.substring(0, afterOpen.length - 2).trim()
-                    if (body.isNotEmpty()) {
-                        flushProseIntoCommitted()
-                        committedBlocks += MarkdownBlock.MathBlock(body)
-                        return
+                val firstClose = afterOpen.indexOf("$$")
+                if (firstClose >= 0) {
+                    if (firstClose == afterOpen.length - 2) {
+                        val body = afterOpen.substring(0, firstClose).trim()
+                        if (body.isNotEmpty()) {
+                            flushProseIntoCommitted()
+                            committedBlocks += MarkdownBlock.MathBlock(body)
+                            return
+                        }
                     }
+                    // Multiple $$...$$ blocks or trailing text on the same line: split via inline display-math pass.
+                    appendProseLine(line)
+                    return
                 }
                 flushProseIntoCommitted()
                 val firstHas = afterOpen.isNotBlank()
@@ -1046,13 +1059,18 @@ object MarkdownBlockParser {
 
             if (trimmed.startsWith("\\[")) {
                 val afterOpen = trimmed.substring(2)
-                if (afterOpen.endsWith("\\]") && afterOpen.length >= 2) {
-                    val body = afterOpen.substring(0, afterOpen.length - 2).trim()
-                    if (body.isNotEmpty()) {
-                        flushProseIntoCommitted()
-                        committedBlocks += MarkdownBlock.MathBlock(body)
-                        return
+                val firstClose = afterOpen.indexOf("\\]")
+                if (firstClose >= 0) {
+                    if (firstClose == afterOpen.length - 2) {
+                        val body = afterOpen.substring(0, firstClose).trim()
+                        if (body.isNotEmpty()) {
+                            flushProseIntoCommitted()
+                            committedBlocks += MarkdownBlock.MathBlock(body)
+                            return
+                        }
                     }
+                    appendProseLine(line)
+                    return
                 }
                 flushProseIntoCommitted()
                 val firstHas = afterOpen.isNotBlank()
@@ -1200,14 +1218,14 @@ object MarkdownBlockParser {
             } else if (!inCodeFence) {
                 if (!inBracketMath && trimmed.startsWith("$$")) {
                     val rest = trimmed.substring(2)
-                    if (!(rest.endsWith("$$") && rest.length >= 2)) {
+                    if (!rest.contains("$$")) {
                         inDoubleDollar = !inDoubleDollar
                     }
                 } else if (inDoubleDollar && trimmed.contains("$$")) {
                     inDoubleDollar = false
                 } else if (!inDoubleDollar && trimmed.startsWith("\\[")) {
                     val rest = trimmed.substring(2)
-                    if (!(rest.endsWith("\\]") && rest.length >= 2)) {
+                    if (!rest.contains("\\]")) {
                         inBracketMath = true
                     }
                 } else if (inBracketMath && trimmed.contains("\\]")) {
@@ -1272,14 +1290,20 @@ object MarkdownBlockParser {
 
             if (trimmed.startsWith("$$")) {
                 val afterOpen = trimmed.substring(2)
-                if (afterOpen.endsWith("$$") && afterOpen.length >= 2) {
-                    val body = afterOpen.substring(0, afterOpen.length - 2).trim()
-                    if (body.isNotEmpty()) {
-                        flushProse()
-                        blocks += MarkdownBlock.MathBlock(body)
-                        i++
-                        continue
+                val firstClose = afterOpen.indexOf("$$")
+                if (firstClose >= 0) {
+                    if (firstClose == afterOpen.length - 2) {
+                        val body = afterOpen.substring(0, firstClose).trim()
+                        if (body.isNotEmpty()) {
+                            flushProse()
+                            blocks += MarkdownBlock.MathBlock(body)
+                            i++
+                            continue
+                        }
                     }
+                    proseBuf += line
+                    i++
+                    continue
                 }
                 val multi = collectMultilineMathBlock(lines, i, afterOpen, "$$", isStreaming)
                 if (multi != null) {
@@ -1292,14 +1316,20 @@ object MarkdownBlockParser {
 
             if (trimmed.startsWith("\\[")) {
                 val afterOpen = trimmed.substring(2)
-                if (afterOpen.endsWith("\\]") && afterOpen.length >= 2) {
-                    val body = afterOpen.substring(0, afterOpen.length - 2).trim()
-                    if (body.isNotEmpty()) {
-                        flushProse()
-                        blocks += MarkdownBlock.MathBlock(body)
-                        i++
-                        continue
+                val firstClose = afterOpen.indexOf("\\]")
+                if (firstClose >= 0) {
+                    if (firstClose == afterOpen.length - 2) {
+                        val body = afterOpen.substring(0, firstClose).trim()
+                        if (body.isNotEmpty()) {
+                            flushProse()
+                            blocks += MarkdownBlock.MathBlock(body)
+                            i++
+                            continue
+                        }
                     }
+                    proseBuf += line
+                    i++
+                    continue
                 }
                 val multi = collectMultilineMathBlock(lines, i, afterOpen, "\\]", isStreaming)
                 if (multi != null) {
@@ -1641,6 +1671,23 @@ object LaTeXMathParser {
     private class Parser(source: String) {
         private val tokens: List<Token> = tokenize(source)
         private var index = 0
+        private var depth = 0
+
+        private data class InfixFraction(
+            val hasRule: Boolean,
+            val wrapParens: Boolean,
+            val numerator: List<MathNode>,
+        )
+
+        private inline fun <T> withDepth(fallback: T, block: () -> T): T {
+            if (depth >= MAX_DEPTH) return fallback
+            depth++
+            return try {
+                block()
+            } finally {
+                depth--
+            }
+        }
 
         private val isAtEnd: Boolean get() = index >= tokens.size
 
@@ -1661,9 +1708,9 @@ object LaTeXMathParser {
             return tokens[index++]
         }
 
-        fun parseSequence(stopTokens: Set<String>): List<MathNode> {
+        fun parseSequence(stopTokens: Set<String>): List<MathNode> = withDepth(emptyList()) {
             val items = mutableListOf<MathNode>()
-            var infixFraction: Pair<Boolean, List<MathNode>>? = null
+            var infixFraction: InfixFraction? = null
 
             while (!isAtEnd) {
                 skipSpaces()
@@ -1674,7 +1721,11 @@ object LaTeXMathParser {
                     if (tok.name in stopTokens) break
                     if (tok.name == "over" || tok.name == "choose" || tok.name == "atop") {
                         advance()
-                        infixFraction = (tok.name == "over") to items.toList()
+                        infixFraction = InfixFraction(
+                            hasRule = tok.name == "over",
+                            wrapParens = tok.name == "choose",
+                            numerator = items.toList(),
+                        )
                         items.clear()
                         continue
                     }
@@ -1690,14 +1741,14 @@ object LaTeXMathParser {
             val infix = infixFraction
             if (infix != null) {
                 val frac = MathNode.Fraction(
-                    numerator = collapseGroup(infix.second),
+                    numerator = collapseGroup(infix.numerator),
                     denominator = collapseGroup(items),
-                    hasRule = infix.first,
+                    hasRule = infix.hasRule,
                     displayHint = null,
                 )
-                return if (!infix.first) listOf(MathNode.Delimited("(", frac, ")")) else listOf(frac)
+                return@withDepth if (infix.wrapParens) listOf(MathNode.Delimited("(", frac, ")")) else listOf(frac)
             }
-            return items
+            items
         }
 
         private fun parseAtomWithScripts(): MathNode? {
@@ -1750,9 +1801,9 @@ object LaTeXMathParser {
             return base
         }
 
-        private fun parseBaseAtom(): MathNode? {
+        private fun parseBaseAtom(): MathNode? = withDepth(null) {
             skipSpaces()
-            return when (val tok = advance() ?: return null) {
+            when (val tok = advance() ?: return@withDepth null) {
                 Token.Whitespace -> null
                 Token.LeftBrace -> {
                     val inner = parseSequence(emptySet())
@@ -1773,22 +1824,22 @@ object LaTeXMathParser {
             }
         }
 
-        private fun parseRequiredArgument(): MathNode {
+        private fun parseRequiredArgument(): MathNode = withDepth(MathNode.Group(emptyList())) {
             skipSpaces()
-            val tok = peek(skipWhitespace = false) ?: return MathNode.Group(emptyList())
+            val tok = peek(skipWhitespace = false) ?: return@withDepth MathNode.Group(emptyList())
             if (tok === Token.LeftBrace) {
                 advance()
                 val inner = parseSequence(emptySet())
                 skipSpaces()
                 if (peek(skipWhitespace = false) === Token.RightBrace) advance()
-                return collapseGroup(inner)
+                return@withDepth collapseGroup(inner)
             }
-            return parseBaseAtom() ?: MathNode.Group(emptyList())
+            parseBaseAtom() ?: MathNode.Group(emptyList())
         }
 
-        private fun parseOptionalBracketArgument(): MathNode? {
+        private fun parseOptionalBracketArgument(): MathNode? = withDepth(null) {
             skipSpaces()
-            if (peek(skipWhitespace = false) !== Token.LeftBracket) return null
+            if (peek(skipWhitespace = false) !== Token.LeftBracket) return@withDepth null
             advance()
             val items = mutableListOf<MathNode>()
             while (!isAtEnd) {
@@ -1802,7 +1853,7 @@ object LaTeXMathParser {
                 val atom = parseAtomWithScripts()
                 if (atom != null) items += atom else advance()
             }
-            return collapseGroup(items)
+            collapseGroup(items)
         }
 
         private fun parseRawTextArgument(): String {
@@ -1895,7 +1946,7 @@ object LaTeXMathParser {
             "sqrt" -> MathNode.Sqrt(parseOptionalBracketArgument(), parseRequiredArgument())
             "left" -> {
                 val leftDelim = parseDelimiterToken()
-                val bodyNodes = parseSequence(setOf("right"))
+                val bodyNodes = parseSequence(setOf("right", "&", "\\", "cr", "newline", "end"))
                 skipSpaces()
                 var rightDelim = ""
                 val p = peek(skipWhitespace = false)
@@ -2023,7 +2074,7 @@ object LaTeXMathParser {
             }
         }
 
-        private fun parseEnvironment(name: String): MathNode {
+        private fun parseEnvironment(name: String): MathNode = withDepth(MathNode.Group(emptyList())) {
             if (name == "array" || name == "tabular") {
                 parseRawTextArgument()
             }
@@ -2074,10 +2125,11 @@ object LaTeXMathParser {
                 "array" -> MathMatrixKind.ARRAY
                 else -> MathMatrixKind.MATRIX
             }
-            return MathNode.Matrix(kind, rows)
+            MathNode.Matrix(kind, rows)
         }
 
         companion object {
+            private const val MAX_DEPTH = 48
             private fun tokenize(source: String): List<Token> {
                 val chars = source.toCharArray()
                 val n = chars.size

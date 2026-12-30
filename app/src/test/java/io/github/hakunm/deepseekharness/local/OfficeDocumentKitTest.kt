@@ -97,13 +97,11 @@ class OfficeDocumentKitTest {
     }
 
     @Test
-    fun createOfficeDocumentToolWorksInChatAndDeliversAttachment() = runBlocking {
-        // Default officeReady=false keeps legacy ChatOnly scope empty; officeReady=true offers create_office_document
-        assertTrue(LocalTaskScope.offered(LocalTaskMode.ChatOnly, LocalPermission.Auto, true, false).isEmpty())
-        assertEquals(
-            setOf(LocalTaskScope.officeTool),
-            LocalTaskScope.offered(LocalTaskMode.ChatOnly, LocalPermission.Auto, true, false, officeReady = true),
-        )
+    fun createOfficeDocumentToolWorksInSmartModeAndStaysBlockedInChatOnly() = runBlocking {
+        // ChatOnly must stay strictly tool-free even when officeReady=true; Smart/Workspace offer create_office_document
+        assertTrue(LocalTaskScope.offered(LocalTaskMode.ChatOnly, LocalPermission.Auto, true, false, officeReady = true).isEmpty())
+        assertTrue(LocalTaskScope.officeTool in LocalTaskScope.offered(LocalTaskMode.Smart, LocalPermission.Auto, true, false, officeReady = true))
+        assertTrue(LocalTaskScope.officeTool in LocalTaskScope.offered(LocalTaskMode.Workspace, LocalPermission.Auto, true, false, officeReady = true))
 
         val registry = LocalToolRegistry(tmp.root)
         val tool = registry.find(LocalTaskScope.officeTool)!!
@@ -117,5 +115,90 @@ class OfficeDocumentKitTest {
 
         val readOut = registry.find("read_file")!!.execute("""{"path":"星空地球说明.docx"}""")
         assertTrue(readOut, readOut.contains("支持三维地球交互"))
+    }
+
+    @Test
+    fun ooxmlSpecHardeningZipSlipCorruptErrorsAndXmlUnescape() {
+        // 1. Corrupt .docx / .pptx / .xlsx throw instead of silently returning empty docs
+        val garbage = byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x00, 0x01, 0x02)
+        assertThrows(IllegalArgumentException::class.java) { OfficeDocumentParser.parse(garbage, "broken.docx") }
+        assertThrows(IllegalArgumentException::class.java) { OfficeDocumentParser.parse(garbage, "broken.pptx") }
+        assertThrows(IllegalArgumentException::class.java) { OfficeDocumentParser.parse(garbage, "broken.xlsx") }
+
+        // 2. Zip-slip entry rejected
+        val slipBaos = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(slipBaos).use { zos ->
+            zos.putNextEntry(java.util.zip.ZipEntry("../evil.xml"))
+            zos.write("<x/>".toByteArray())
+            zos.closeEntry()
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfficeDocumentParser.parse(slipBaos.toByteArray(), "slip.docx")
+        }
+
+        // 3. PPTX with notes emits notesMaster1.xml, normAutofit, and multiline <a:p>
+        val pptxBytes = OfficeDocumentGenerator.generatePptx(
+            title = "Deck",
+            rawSlides = listOf(
+                OfficeDocumentGenerator.SlideSpec("Slide 1", bullets = listOf("Line A\nLine B"), notes = "Speaker note"),
+            ),
+        )
+        val pptEntries = mutableMapOf<String, String>()
+        java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(pptxBytes)).use { zis ->
+            var e = zis.nextEntry
+            while (e != null) {
+                pptEntries[e.name] = zis.readBytes().toString(Charsets.UTF_8)
+                e = zis.nextEntry
+            }
+        }
+        assertTrue(pptEntries.containsKey("ppt/notesMasters/notesMaster1.xml"))
+        assertTrue(pptEntries.containsKey("ppt/notesMasters/_rels/notesMaster1.xml.rels"))
+        assertTrue(pptEntries["ppt/presentation.xml"]!!.contains("notesMasterIdLst"))
+        assertTrue(pptEntries["ppt/slides/slide1.xml"]!!.contains("<a:normAutofit/>"))
+        assertTrue(pptEntries["ppt/slides/slide1.xml"]!!.contains(">Line B<"))
+
+        // 4. XLSX dedups 31-char names case-insensitively, trims apostrophes, strict decimals, applyAlignment=1
+        val longName = "VeryLongSheetNameExceeding31Chars_Alpha"
+        val xlsxBytes = OfficeDocumentGenerator.generateXlsx(
+            listOf(
+                OfficeDocumentGenerator.SheetSpec("'$longName'", listOf("Code", "Num", "NaNVal", "Plus"), listOf(listOf("00123", "42.5", "NaN", "+5"))),
+                OfficeDocumentGenerator.SheetSpec(longName.lowercase(), listOf("K"), listOf(listOf("1"))),
+            ),
+        )
+        val xlsEntries = mutableMapOf<String, String>()
+        java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(xlsxBytes)).use { zis ->
+            var e = zis.nextEntry
+            while (e != null) {
+                xlsEntries[e.name] = zis.readBytes().toString(Charsets.UTF_8)
+                e = zis.nextEntry
+            }
+        }
+        val wb = xlsEntries["xl/workbook.xml"]!!
+        val sheetNames = Regex("""name="([^"]+)"""").findAll(wb).map { it.groupValues[1] }.toList()
+        assertEquals(2, sheetNames.size)
+        assertTrue(sheetNames.all { it.length <= 31 && !it.startsWith("'") && !it.endsWith("'") })
+        assertEquals(2, sheetNames.map { it.lowercase() }.distinct().size)
+        val sheet1 = xlsEntries["xl/worksheets/sheet1.xml"]!!
+        assertTrue("00123 must remain inlineStr", sheet1.contains("""t="inlineStr"><is><t xml:space="preserve">00123</t>"""))
+        assertTrue("42.5 must be numeric", sheet1.contains("""<v>42.5</v>"""))
+        assertTrue("NaN must remain inlineStr", sheet1.contains("""t="inlineStr"><is><t xml:space="preserve">NaN</t>"""))
+        assertTrue("+5 must remain inlineStr", sheet1.contains("""t="inlineStr"><is><t xml:space="preserve">+5</t>"""))
+        val styles = xlsEntries["xl/styles.xml"]!!
+        assertEquals(3, Regex("""applyAlignment="1"""").findAll(styles).count())
+
+        // 5. DOCX code blocks emit <w:br/> between lines
+        val docxBytes = OfficeDocumentGenerator.generateDocx(markdown = "```kt\nline1\nline2\n```")
+        var docXml = ""
+        java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(docxBytes)).use { zis ->
+            var e = zis.nextEntry
+            while (e != null) {
+                if (e.name == "word/document.xml") docXml = zis.readBytes().toString(Charsets.UTF_8)
+                e = zis.nextEntry
+            }
+        }
+        assertTrue(docXml.contains("<w:br/>"))
+
+        // 6. xmlUnescape decodes numeric entities and &amp; last
+        assertEquals("&lt;AB", OfficeDocumentParser.xmlUnescape("&amp;lt;&#65;&#x42;"))
     }
 }

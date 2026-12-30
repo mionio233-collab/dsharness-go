@@ -109,6 +109,7 @@ fun MathDisplayBlock(
     modifier: Modifier = Modifier,
     fontSizeSp: Float = 18.5f,
     compact: Boolean = false,
+    cacheable: Boolean = true,
     onCopied: ((String) -> Unit)? = null,
 ) {
     val density = LocalDensity.current.density
@@ -116,13 +117,14 @@ fun MathDisplayBlock(
     val haptic = LocalHapticFeedback.current
     val inkArgb = inkColor.toArgb()
 
-    val rendered = remember(latex, fontSizeSp, inkArgb, density) {
+    val rendered = remember(latex, fontSizeSp, inkArgb, density, cacheable) {
         NativeMathTypesetter.render(
             latex = latex,
             fontSizeSp = fontSizeSp,
             isDisplay = true,
             inkColorArgb = inkArgb,
             density = density,
+            cacheable = cacheable,
         )
     }
 
@@ -226,6 +228,7 @@ fun MathRichText(
                         textAlign = textAlign,
                         interpretMarkdown = interpretMarkdown,
                         allowSelection = allowSelection,
+                        cacheable = !allowUnclosedTrailing,
                         accentColor = accentColor,
                         onOpenLink = onOpenLink,
                     )
@@ -234,6 +237,7 @@ fun MathRichText(
                         inkColor = inkColor,
                         fontSizeSp = maxOf(15.5f, baseFontSizeSp + 1.5f),
                         compact = compactDisplayMath || baseFontSizeSp <= 15f,
+                        cacheable = !allowUnclosedTrailing,
                         onCopied = onShowToast,
                     )
                 }
@@ -250,6 +254,7 @@ fun MathRichText(
             textAlign = textAlign,
             interpretMarkdown = interpretMarkdown,
             allowSelection = allowSelection,
+            cacheable = !allowUnclosedTrailing,
             accentColor = accentColor,
             onOpenLink = onOpenLink,
         )
@@ -267,6 +272,7 @@ private fun InlineMathTextBlock(
     textAlign: TextAlign?,
     interpretMarkdown: Boolean,
     allowSelection: Boolean,
+    cacheable: Boolean,
     accentColor: Color,
     onOpenLink: ((String) -> Unit)?,
 ) {
@@ -277,7 +283,7 @@ private fun InlineMathTextBlock(
     val codeBg = if (!DswTheme.colors.isLight) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
 
     val (annotated, inlineContent) = remember(
-        segments, inkArgb, density, fontScale, baseFontSizeSp, interpretMarkdown, accentColor, codeBg,
+        segments, inkArgb, density, fontScale, baseFontSizeSp, interpretMarkdown, cacheable, accentColor, codeBg,
     ) {
         val inlineMap = LinkedHashMap<String, InlineTextContent>()
         var formulaIdx = 0
@@ -314,6 +320,7 @@ private fun InlineMathTextBlock(
                             isDisplay = false,
                             inkColorArgb = inkArgb,
                             density = density,
+                            cacheable = cacheable,
                         )
                         val id = "math_${formulaIdx++}"
                         val widthSp = (rendered.widthDp / fontScale).sp
@@ -342,6 +349,7 @@ private fun InlineMathTextBlock(
                             isDisplay = true,
                             inkColorArgb = inkArgb,
                             density = density,
+                            cacheable = cacheable,
                         )
                         val id = "math_${formulaIdx++}"
                         val widthSp = (rendered.widthDp / fontScale).sp

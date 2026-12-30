@@ -101,6 +101,12 @@ object LlamaToolProtocol {
      */
     fun promptHistory(messages: List<LocalMessage>): List<LocalMessage> = messages.map { message ->
         when {
+            message.role == "user" && message.attachedFormulas.isNotEmpty() -> {
+                val formulaBlocks = message.attachedFormulas.joinToString("\n\n") { "$$\n${it.latex.trim()}\n$$" }
+                val body = message.content.trim()
+                val enriched = if (body.isEmpty()) formulaBlocks else "$formulaBlocks\n\n$body"
+                message.copy(content = enriched, attachedFormulas = emptyList())
+            }
             message.role == "assistant" && message.toolCallsJson != null -> {
                 val calls = runCatching { Json.parseToJsonElement(message.toolCallsJson).jsonArray }.getOrNull()
                     ?.mapNotNull { element ->

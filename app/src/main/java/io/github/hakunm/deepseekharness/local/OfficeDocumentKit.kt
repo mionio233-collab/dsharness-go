@@ -359,7 +359,14 @@ object OfficeDocumentGenerator {
                     i++
                 }
                 i++
-                sb.append("<w:p><w:pPr><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F1F5F9\"/><w:ind w:left=\"200\" w:right=\"200\"/><w:spacing w:before=\"80\" w:after=\"120\"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\"/><w:sz w:val=\"18\"/></w:rPr><w:t xml:space=\"preserve\">${xmlEscape(codeLines.joinToString("\n"))}</w:t></w:r></w:p>\n")
+                val runsXml = if (codeLines.isEmpty()) {
+                    "<w:r><w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\"/><w:sz w:val=\"18\"/></w:rPr><w:t xml:space=\"preserve\"></w:t></w:r>"
+                } else {
+                    codeLines.joinToString("<w:r><w:br/></w:r>") { codeLine ->
+                        "<w:r><w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\"/><w:sz w:val=\"18\"/></w:rPr><w:t xml:space=\"preserve\">${xmlEscape(codeLine)}</w:t></w:r>"
+                    }
+                }
+                sb.append("<w:p><w:pPr><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F1F5F9\"/><w:ind w:left=\"200\" w:right=\"200\"/><w:spacing w:before=\"80\" w:after=\"120\"/></w:pPr>$runsXml</w:p>\n")
                 continue
             }
             if (trimmed.contains('|') && i + 1 < lines.size && isMarkdownTableSeparator(lines[i + 1])) {
@@ -421,6 +428,7 @@ object OfficeDocumentGenerator {
             slides.add(0, SlideSpec(title = title, subtitle = subtitle))
         }
 
+        val hasAnyNotes = slides.any { !it.notes.isNullOrBlank() }
         val dynamicEntries = mutableListOf<Pair<String, String>>()
         val overrides = StringBuilder(
             """
@@ -433,6 +441,23 @@ object OfficeDocumentGenerator {
         val presRels = StringBuilder(
             """  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster1.xml"/>""",
         )
+        if (hasAnyNotes) {
+            overrides.append("\n  <Override PartName=\"/ppt/notesMasters/notesMaster1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml\"/>")
+            presRels.append("\n  <Relationship Id=\"rIdNotesMaster\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster\" Target=\"notesMasters/notesMaster1.xml\"/>")
+            dynamicEntries += "ppt/notesMasters/notesMaster1.xml" to """
+                <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+                <p:notesMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+                  <p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld>
+                  <p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>
+                </p:notesMaster>
+            """.trimIndent()
+            dynamicEntries += "ppt/notesMasters/_rels/notesMaster1.xml.rels" to """
+                <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme1.xml"/>
+                </Relationships>
+            """.trimIndent()
+        }
         val sldIdLst = StringBuilder()
 
         slides.forEachIndexed { idx, slide ->
@@ -459,11 +484,18 @@ object OfficeDocumentGenerator {
                     <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
                     <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
                       <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="../slides/slide$num.xml"/>
+                      <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster" Target="../notesMasters/notesMaster1.xml"/>
                     </Relationships>
                 """.trimIndent()
             }
             sRel.append("\n</Relationships>")
             dynamicEntries += "ppt/slides/_rels/slide$num.xml.rels" to sRel.toString()
+        }
+
+        val notesMasterIdLstXml = if (hasAnyNotes) {
+            "\n  <p:notesMasterIdLst><p:notesMasterId r:id=\"rIdNotesMaster\"/></p:notesMasterIdLst>"
+        } else {
+            ""
         }
 
         val fixed = listOf(
@@ -484,7 +516,7 @@ object OfficeDocumentGenerator {
             "ppt/presentation.xml" to """
                 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
                 <p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
-                  <p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>
+                  <p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>$notesMasterIdLstXml
                   <p:sldIdLst>$sldIdLst
                   </p:sldIdLst>
                   <p:sldSz cx="12192000" cy="6858000"/>
@@ -597,9 +629,12 @@ object OfficeDocumentGenerator {
         val pXml = paras.joinToString("") { p ->
             val b = if (p.bold) " b=\"1\"" else ""
             val spc = if (p.spaceAfterPt > 0) "<a:pPr><a:spcAft><a:spcPts val=\"${p.spaceAfterPt * 100}\"/></a:spcAft></a:pPr>" else ""
-            "<a:p>$spc<a:r><a:rPr lang=\"zh-CN\" sz=\"${p.sizePt * 100}\"$b><a:solidFill><a:srgbClr val=\"${p.colorHex}\"/></a:solidFill><a:latin typeface=\"Calibri\"/><a:ea typeface=\"Microsoft YaHei\"/></a:rPr><a:t>${xmlEscape(p.text)}</a:t></a:r></a:p>"
+            val splitLines = p.text.replace("\r\n", "\n").replace('\r', '\n').split('\n')
+            splitLines.joinToString("") { lineText ->
+                "<a:p>$spc<a:r><a:rPr lang=\"zh-CN\" sz=\"${p.sizePt * 100}\"$b><a:solidFill><a:srgbClr val=\"${p.colorHex}\"/></a:solidFill><a:latin typeface=\"Calibri\"/><a:ea typeface=\"Microsoft YaHei\"/></a:rPr><a:t>${xmlEscape(lineText)}</a:t></a:r></a:p>"
+            }
         }
-        return "<p:sp><p:nvSpPr><p:cNvPr id=\"$id\" name=\"TextBox$id\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"$x\" y=\"$y\"/><a:ext cx=\"$cx\" cy=\"$cy\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap=\"square\" lIns=\"91440\" tIns=\"45720\" rIns=\"91440\" bIns=\"45720\"/><a:lstStyle/>$pXml</p:txBody></p:sp>"
+        return "<p:sp><p:nvSpPr><p:cNvPr id=\"$id\" name=\"TextBox$id\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"$x\" y=\"$y\"/><a:ext cx=\"$cx\" cy=\"$cy\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap=\"square\" lIns=\"91440\" tIns=\"45720\" rIns=\"91440\" bIns=\"45720\"><a:normAutofit/></a:bodyPr><a:lstStyle/>$pXml</p:txBody></p:sp>"
     }
 
     private fun buildPptxNotesXml(notes: String): String = """
@@ -648,9 +683,23 @@ object OfficeDocumentGenerator {
         val wbSheets = StringBuilder()
         val wbRels = StringBuilder()
 
+        val usedSheetNames = mutableSetOf<String>()
         sheets.forEachIndexed { idx, sheet ->
             val num = idx + 1
-            val safeName = sheet.name.replace(Regex("[\\[\\]:*?/\\\\]"), " ").trim().take(31).ifEmpty { "Sheet$num" }
+            val baseName = sheet.name
+                .replace(Regex("[\\[\\]:*?/\\\\]"), " ")
+                .trim { it.isWhitespace() || it == '\'' }
+                .take(31)
+                .trim { it.isWhitespace() || it == '\'' }
+                .ifEmpty { "Sheet$num" }
+            var safeName = baseName
+            var suffix = 2
+            while (!usedSheetNames.add(safeName.lowercase(Locale.ROOT))) {
+                val tag = " ($suffix)"
+                val stem = baseName.take((31 - tag.length).coerceAtLeast(1)).trimEnd { it.isWhitespace() || it == '\'' }
+                safeName = "$stem$tag"
+                suffix++
+            }
             overrides.append("\n  <Override PartName=\"/xl/worksheets/sheet$num.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>")
             wbSheets.append("\n    <sheet name=\"${xmlEscape(safeName)}\" sheetId=\"$num\" r:id=\"rId${num + 1}\"/>")
             wbRels.append("\n  <Relationship Id=\"rId${num + 1}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet$num.xml\"/>")
@@ -708,9 +757,9 @@ object OfficeDocumentGenerator {
                   </borders>
                   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
                   <cellXfs count="3">
-                    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"><alignment vertical="center" wrapText="1"/></xf>
+                    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
                     <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
-                    <xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyBorder="1"><alignment vertical="center" wrapText="1"/></xf>
+                    <xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
                   </cellXfs>
                 </styleSheet>
             """.trimIndent(),
@@ -772,9 +821,11 @@ object OfficeDocumentGenerator {
         """.trimIndent()
     }
 
+    private val STRICT_DECIMAL_REGEX = Regex("""^-?(?:0|[1-9]\d*)(?:\.\d+)?$""")
+
     private fun isStrictNumber(s: String): Boolean {
         if (s.isEmpty() || s.length > 15) return false
-        if (s.startsWith("0") && s.length > 1 && !s.startsWith("0.")) return false
+        if (!STRICT_DECIMAL_REGEX.matches(s)) return false
         val d = s.toDoubleOrNull() ?: return false
         return d.isFinite()
     }
@@ -795,10 +846,20 @@ object OfficeDocumentGenerator {
 
 object OfficeDocumentParser {
 
-    fun parse(file: File): ParsedOfficeDocument = parse(file.readBytes(), file.name)
+    private const val MAX_OFFICE_FILE_BYTES = 64L * 1024L * 1024L
+    private const val MAX_ZIP_ENTRIES = 2048
+    private const val MAX_ZIP_ENTRY_BYTES = 16 * 1024 * 1024
+    private const val MAX_ZIP_TOTAL_BYTES = 64 * 1024 * 1024
 
-    fun extractPlainText(file: File, maxChars: Int = 60_000): String =
-        extractPlainText(file.readBytes(), file.name, maxChars)
+    fun parse(file: File): ParsedOfficeDocument {
+        require(file.length() <= MAX_OFFICE_FILE_BYTES) { "Office file exceeds 64 MB limit" }
+        return parse(file.readBytes(), file.name)
+    }
+
+    fun extractPlainText(file: File, maxChars: Int = 60_000): String {
+        require(file.length() <= MAX_OFFICE_FILE_BYTES) { "Office file exceeds 64 MB limit" }
+        return extractPlainText(file.readBytes(), file.name, maxChars)
+    }
 
     fun extractPlainText(bytes: ByteArray, fileName: String, maxChars: Int = 60_000): String {
         val text = parse(bytes, fileName).plainText.trim()
@@ -834,36 +895,95 @@ object OfficeDocumentParser {
         }
     }
 
+    private fun isZipHeader(bytes: ByteArray): Boolean =
+        bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte() &&
+            ((bytes[2] == 0x03.toByte() && bytes[3] == 0x04.toByte()) ||
+                (bytes[2] == 0x05.toByte() && bytes[3] == 0x06.toByte()) ||
+                (bytes[2] == 0x07.toByte() && bytes[3] == 0x08.toByte()))
+
     private fun readZipEntries(bytes: ByteArray): Map<String, ByteArray> {
+        require(isZipHeader(bytes)) { "办公文档不是有效的 OOXML/ZIP 归档" }
         val map = linkedMapOf<String, ByteArray>()
-        runCatching {
+        var totalDecompressed = 0L
+        var entryCount = 0
+        try {
             ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
                 var entry = zis.nextEntry
                 while (entry != null) {
-                    if (!entry.isDirectory && map.size < 256) {
+                    entryCount++
+                    if (entryCount > MAX_ZIP_ENTRIES) {
+                        throw IllegalArgumentException("Office archive exceeds $MAX_ZIP_ENTRIES entries limit")
+                    }
+                    val normalizedName = entry.name.replace('\\', '/')
+                    if (normalizedName.startsWith("/") || normalizedName.split('/').any { it == ".." }) {
+                        throw IllegalArgumentException("Unsafe zip entry path: ${entry.name}")
+                    }
+                    if (!entry.isDirectory) {
                         val out = ByteArrayOutputStream()
                         val buf = ByteArray(8192)
-                        var total = 0
+                        var entryBytes = 0
                         while (true) {
                             val n = zis.read(buf)
                             if (n <= 0) break
-                            total += n
-                            if (total > 12 * 1024 * 1024) break
+                            entryBytes += n
+                            totalDecompressed += n
+                            if (entryBytes > MAX_ZIP_ENTRY_BYTES || totalDecompressed > MAX_ZIP_TOTAL_BYTES) {
+                                throw IllegalArgumentException("Office archive exceeds safe decompressed size limit")
+                            }
                             out.write(buf, 0, n)
                         }
-                        map[entry.name] = out.toByteArray()
+                        map[normalizedName] = out.toByteArray()
                     }
                     entry = zis.nextEntry
                 }
             }
+        } catch (e: IllegalArgumentException) {
+            throw e
+        } catch (e: Exception) {
+            throw IllegalArgumentException("办公文档压缩包已损坏或无法读取: ${e.message}", e)
+        }
+        if (map.isEmpty()) {
+            throw IllegalArgumentException("办公文档压缩包为空或已损坏")
         }
         return map
     }
 
+    private fun normalizeArchiveRelativePath(baseDir: String, target: String): String? {
+        val raw = target.replace('\\', '/').trim()
+        if (raw.isEmpty()) return null
+        val combined = if (raw.startsWith("/")) {
+            raw.drop(1)
+        } else if (baseDir.isNotEmpty() && !raw.startsWith("$baseDir/")) {
+            "$baseDir/$raw"
+        } else {
+            raw
+        }
+        val stack = ArrayDeque<String>()
+        for (segment in combined.split('/')) {
+            when (segment) {
+                "", "." -> continue
+                ".." -> {
+                    if (stack.isEmpty()) return null
+                    stack.removeLast()
+                }
+                else -> stack.addLast(segment)
+            }
+        }
+        return stack.joinToString("/")
+    }
+
     private fun parseDocx(bytes: ByteArray, title: String): ParsedOfficeDocument {
+        if (!isZipHeader(bytes)) {
+            val head = decodeBestText(bytes).take(1200).lowercase(Locale.ROOT)
+            if (head.contains("<html") || head.contains("<!doctype html") || head.startsWith("{\\rtf") ||
+                (bytes.size >= 8 && bytes[0] == 0xD0.toByte() && bytes[1] == 0xCF.toByte())
+            ) {
+                return parseLegacyDocOrRtf(bytes, "$title.doc", title)
+            }
+        }
         val entries = readZipEntries(bytes)
         val xml = entries["word/document.xml"]?.toString(Charsets.UTF_8)
-            ?: return parseLegacyDocOrRtf(bytes, "$title.doc", title)
+            ?: throw IllegalArgumentException("无效的 Word 文档：缺少 word/document.xml")
 
         val bodyStart = xml.indexOf("<w:body").let { if (it >= 0) xml.indexOf('>', it) + 1 else 0 }
         val bodyEnd = xml.lastIndexOf("</w:body>").let { if (it > bodyStart) it else xml.length }
@@ -943,6 +1063,9 @@ object OfficeDocumentParser {
         val entries = readZipEntries(bytes)
         val slideKeys = entries.keys.filter { it.startsWith("ppt/slides/slide") && it.endsWith(".xml") }
             .sortedBy { slideNumber(it) }
+        if (slideKeys.isEmpty()) {
+            throw IllegalArgumentException("无效的 PPTX 文档：未找到幻灯片")
+        }
         val slides = mutableListOf<OfficeSlide>()
         val plainParts = mutableListOf<String>()
 
@@ -1000,12 +1123,10 @@ object OfficeDocumentParser {
                 val id = Regex("""Id="([^"]+)"""").find(m.value)?.groupValues?.getOrNull(1)
                 val target = Regex("""Target="([^"]+)"""").find(m.value)?.groupValues?.getOrNull(1)
                 if (id != null && target != null) {
-                    val norm = when {
-                        target.startsWith("/") -> target.drop(1)
-                        target.startsWith("xl/") -> target
-                        else -> "xl/$target"
+                    val norm = normalizeArchiveRelativePath("xl", target)
+                    if (norm != null) {
+                        relMap[id] = norm
                     }
-                    relMap[id] = norm
                 }
             }
         }
@@ -1023,6 +1144,9 @@ object OfficeDocumentParser {
             entries.keys.filter { it.startsWith("xl/worksheets/sheet") && it.endsWith(".xml") }
                 .sortedBy { slideNumber(it) }
                 .forEachIndexed { idx, p -> ordered += "Sheet${idx + 1}" to p }
+        }
+        if (ordered.isEmpty()) {
+            throw IllegalArgumentException("无效的 XLSX 文档：未找到工作表")
         }
 
         val sheets = mutableListOf<OfficeSheet>()
@@ -1181,13 +1305,26 @@ object OfficeDocumentParser {
         }.toList()
     }
 
-    fun xmlUnescape(s: String): String = s
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&nbsp;", " ")
+    private val HEX_ENTITY_REGEX = Regex("""&#[xX]([0-9a-fA-F]{1,6});""")
+    private val DEC_ENTITY_REGEX = Regex("""&#(\d{1,7});""")
+
+    fun xmlUnescape(s: String): String {
+        val withHex = HEX_ENTITY_REGEX.replace(s) { m ->
+            val cp = m.groupValues[1].toIntOrNull(16)
+            if (cp != null && cp in 1..0x10FFFF && Character.isValidCodePoint(cp)) String(Character.toChars(cp)) else m.value
+        }
+        val withDec = DEC_ENTITY_REGEX.replace(withHex) { m ->
+            val cp = m.groupValues[1].toIntOrNull()
+            if (cp != null && cp in 1..0x10FFFF && Character.isValidCodePoint(cp)) String(Character.toChars(cp)) else m.value
+        }
+        return withDec
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&nbsp;", " ")
+            .replace("&amp;", "&")
+    }
 
     private fun stripHtmlToPlainText(html: String): String = html
         .replace(Regex("""(?is)<(script|style|head|xml)[^>]*>[\s\S]*?</\1>"""), "")

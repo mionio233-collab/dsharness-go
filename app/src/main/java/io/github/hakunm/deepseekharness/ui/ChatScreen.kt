@@ -2413,16 +2413,42 @@ private fun HeroScreen(
                 }
                 val localQueueState by io.github.hakunm.deepseekharness.ui.chat.ChatQueueController.state.collectAsState()
                 val localQueueKey = "local:${local?.currentId ?: "draft"}"
+                var previousLocalQueueKey by remember { mutableStateOf(localQueueKey) }
+                LaunchedEffect(localQueueKey) {
+                    if (previousLocalQueueKey == "local:draft" && localQueueKey != "local:draft") {
+                        io.github.hakunm.deepseekharness.ui.chat.ChatQueueController.migrateSession("local:draft", localQueueKey)
+                    }
+                    previousLocalQueueKey = localQueueKey
+                }
                 val localQueuedItems = localQueueState.forSession(localQueueKey)
                 var wasLocalBusy by remember(localQueueKey) { mutableStateOf(false) }
-                LaunchedEffect(local?.busy, localQueueKey, localQueuedItems.size) {
+                var pendingChimeInDispatch by remember(localQueueKey) { mutableStateOf(false) }
+                LaunchedEffect(local?.busy, localQueueKey, localQueuedItems.size, pendingChimeInDispatch) {
                     val nowBusy = local?.busy == true
-                    if (wasLocalBusy && !nowBusy && local?.active == true && localQueuedItems.isNotEmpty()) {
-                        val next = io.github.hakunm.deepseekharness.ui.chat.ChatQueueController.popNext(localQueueKey)
+                    val shouldDispatch = ((wasLocalBusy && !nowBusy) || pendingChimeInDispatch) && !nowBusy
+                    if (shouldDispatch && local?.active == true && localQueuedItems.isNotEmpty()) {
+                        val next = io.github.hakunm.deepseekharness.ui.chat.ChatQueueController.peekNext(localQueueKey)
                         if (next != null) {
-                            val payload = io.github.hakunm.deepseekharness.ui.chat.ChatQueueController.takePayload(next.id)
-                            val sendText = if (next.text.startsWith("[公式 ×") || next.text.startsWith("[附件 ×")) "" else next.text
-                            local.send(sendText, payload.attachments, attachedFormulas = payload.attachedFormulas)
+                            val payload = io.github.hakunm.deepseekharness.ui.chat.ChatQueueController.peekPayload(next.id)
+                            val sendText = payload?.rawText ?: next.text
+                            var sent = false
+                            for (attempt in 0 until 5) {
+                                sent = local.send(
+                                    sendText,
+                                    payload?.attachments.orEmpty(),
+                                    attachedFormulas = payload?.attachedFormulas.orEmpty(),
+                                )
+                                if (sent) break
+                                kotlinx.coroutines.delay(120L)
+                            }
+                            if (sent) {
+                                io.github.hakunm.deepseekharness.ui.chat.ChatQueueController.remove(localQueueKey, next.id)
+                                pendingChimeInDispatch = false
+                            } else {
+                                pendingChimeInDispatch = false
+                            }
+                        } else {
+                            pendingChimeInDispatch = false
                         }
                     }
                     wasLocalBusy = nowBusy
@@ -2431,6 +2457,21 @@ private fun HeroScreen(
                     items = localQueuedItems,
                     onMoveUp = { id -> io.github.hakunm.deepseekharness.ui.chat.ChatQueueController.moveUp(localQueueKey, id) },
                     onRemove = { id -> io.github.hakunm.deepseekharness.ui.chat.ChatQueueController.remove(localQueueKey, id) },
+                    onSendNow = if (local?.active == true) ({ item ->
+                        io.github.hakunm.deepseekharness.ui.chat.ChatQueueController.moveToFront(localQueueKey, item.id)
+                        if (local.busy) {
+                            pendingChimeInDispatch = true
+                            local.cancel()
+                        } else {
+                            val payload = io.github.hakunm.deepseekharness.ui.chat.ChatQueueController.peekPayload(item.id)
+                            val sendText = payload?.rawText ?: item.text
+                            if (local.send(sendText, payload?.attachments.orEmpty(), attachedFormulas = payload?.attachedFormulas.orEmpty())) {
+                                io.github.hakunm.deepseekharness.ui.chat.ChatQueueController.remove(localQueueKey, item.id)
+                            } else {
+                                pendingChimeInDispatch = true
+                            }
+                        }
+                    }) else null,
                 )
                 local?.videoProgress?.let { progress ->
                     io.github.hakunm.deepseekharness.ui.glass.DswGlassSurface(

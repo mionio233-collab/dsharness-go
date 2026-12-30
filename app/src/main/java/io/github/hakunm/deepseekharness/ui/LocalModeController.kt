@@ -324,10 +324,16 @@ class LocalModeController(
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    private fun isToolProtocolSupported(): Boolean =
+        provider?.protocol in setOf(
+            io.github.hakunm.deepseekharness.local.LocalProtocol.OpenAI,
+            io.github.hakunm.deepseekharness.local.LocalProtocol.Anthropic,
+        )
+
     /** 对话历史落盘：重启后不丢（流式期间不写，只在请求结束与切换模型时写）。 */
     private val phonePolicy = io.github.hakunm.deepseekharness.local.PhonePermissionPolicy(
         { permission },
-        { phoneAgentEnabled && provider?.protocol == io.github.hakunm.deepseekharness.local.LocalProtocol.OpenAI })
+        { phoneAgentEnabled && isToolProtocolSupported() })
     private val phoneBackend = io.github.hakunm.deepseekharness.agent.AccessibilityPhoneBackend(context, phonePolicy)
     private val phoneConsentPrefs = context.getSharedPreferences("phone_agent_consent", Context.MODE_PRIVATE)
     var taskMode by mutableStateOf(LocalTaskMode.Smart)
@@ -362,7 +368,7 @@ class LocalModeController(
             io.github.hakunm.deepseekharness.local.PhoneReadiness.Issue.BINDING -> R.string.task_need_accessibility
             null -> null
         }
-        mode == LocalTaskMode.Workspace && provider?.protocol != io.github.hakunm.deepseekharness.local.LocalProtocol.OpenAI -> R.string.task_need_provider
+        mode == LocalTaskMode.Workspace && !isToolProtocolSupported() -> R.string.task_need_provider
         mode == LocalTaskMode.Workspace && !activeWorkspaceDir().isDirectory -> R.string.task_need_workspace
         else -> null
     }
@@ -374,7 +380,7 @@ class LocalModeController(
     private fun imageModel(): String? = imageTarget()?.model
 
     private fun offeredToolNames(): Set<String> = LocalTaskScope.offered(taskMode, permission,
-        provider?.protocol == io.github.hakunm.deepseekharness.local.LocalProtocol.OpenAI,
+        isToolProtocolSupported(),
         phoneTools.available(), imageModel() != null, phoneTools.gestureAvailable(),
         multimodalSettings.resolveMusic() != null, multimodalSettings.resolveVideo() != null,
         officeReady = permission != LocalPermission.ReadOnly,
@@ -392,7 +398,7 @@ class LocalModeController(
         accessibilityEnabled = accessibilityEnabled,
         connected = accessibilityConnected,
         permissionAllowed = permission.allows("phone_action"),
-        providerSupported = provider?.protocol == io.github.hakunm.deepseekharness.local.LocalProtocol.OpenAI,
+        providerSupported = isToolProtocolSupported(),
     )
 
     fun refreshPhoneStatus() {
@@ -452,7 +458,7 @@ class LocalModeController(
             requestPermissionUpgrade("phone_action")
             return
         }
-        phoneAgentEnabled = enabled && permission.allows("phone_action") && provider?.protocol == io.github.hakunm.deepseekharness.local.LocalProtocol.OpenAI
+        phoneAgentEnabled = enabled && permission.allows("phone_action") && isToolProtocolSupported()
         phoneConsentPrefs.edit().putBoolean("enabled", phoneAgentEnabled).apply()
         if (!phoneAgentEnabled) phoneTools.revokeVisual()
         finishVisualOwned()
@@ -1358,7 +1364,8 @@ class LocalModeController(
         liveStats = null
         busy = true
         error = null
-        diagnostic = "POST ${current.baseUrl.trimEnd('/')}/chat/completions · $modelName · effort=${effort.lowercase()} · ${history.size} msgs"
+        val endpointSuffix = if (current.protocol == io.github.hakunm.deepseekharness.local.LocalProtocol.Anthropic) "/messages" else "/chat/completions"
+        diagnostic = "POST ${current.baseUrl.trimEnd('/')}$endpointSuffix · $modelName · effort=${effort.lowercase()} · ${history.size} msgs"
         toolEvents = emptyList()
         resetPhoneOwned()
         // PhoneStatusStore is started lazily by the first actual phone tool call.
@@ -1610,7 +1617,7 @@ class LocalModeController(
                             else -> runCatching {
                                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                                 check(LocalTaskScope.canExecute(call.name, offeredNames, taskMode, permission,
-                                    provider?.protocol == io.github.hakunm.deepseekharness.local.LocalProtocol.OpenAI,
+                                    isToolProtocolSupported(),
                                     phoneTools.available(), imageModel() != null, phoneTools.gestureAvailable(),
                                     multimodalSettings.resolveMusic() != null, multimodalSettings.resolveVideo() != null,
                                     officeReady = permission != LocalPermission.ReadOnly,
@@ -2050,7 +2057,7 @@ class LocalModeController(
         }
         phoneAgentEnabled = phoneConsentPrefs.getBoolean("enabled", false) &&
             permission.allows("phone_action") &&
-            provider?.protocol == io.github.hakunm.deepseekharness.local.LocalProtocol.OpenAI
+            isToolProtocolSupported()
         phoneStatusVersion++
         resetPhoneOwned()
         if (restored != null) {

@@ -40,7 +40,10 @@ data class RenderedMathFormula(
  */
 object NativeMathTypesetter {
     private const val MAX_CACHE_BYTES = 24 * 1024 * 1024
-    private const val MAX_BITMAP_EDGE_PX = 4096
+    private const val MAX_SINGLE_BITMAP_BYTES = 12L * 1024L * 1024L
+    private const val MAX_BITMAP_WIDTH_PX = 4096
+    private const val MAX_BITMAP_HEIGHT_PX = 2048
+    private const val MAX_LAYOUT_DEPTH = 48
 
     private val cache = object : LruCache<String, RenderedMathFormula>(MAX_CACHE_BYTES) {
         override fun sizeOf(key: String, value: RenderedMathFormula): Int = max(1024, value.byteSize)
@@ -56,11 +59,14 @@ object NativeMathTypesetter {
         isDisplay: Boolean,
         inkColorArgb: Int,
         density: Float,
+        cacheable: Boolean = true,
     ): RenderedMathFormula {
         val trimmed = latex.trim()
         val effDensity = density.coerceIn(1.5f, 4.0f)
         val cacheKey = "$trimmed|${(fontSizeSp * 10).roundToInt()}|${if (isDisplay) 1 else 0}|$inkColorArgb|${(effDensity * 10).roundToInt()}"
-        cache.get(cacheKey)?.let { return it }
+        if (cacheable) {
+            cache.get(cacheKey)?.let { return it }
+        }
 
         val ast = LaTeXMathParser.parse(trimmed)
         val fontSizePx = fontSizeSp * effDensity
@@ -74,13 +80,14 @@ object NativeMathTypesetter {
         val rawDescent = max(0f, ceil(box.descent + padY))
         val rawH = max(2f, rawAscent + rawDescent)
 
-        val downscale = if (rawW > MAX_BITMAP_EDGE_PX || rawH > MAX_BITMAP_EDGE_PX) {
-            min(MAX_BITMAP_EDGE_PX / rawW, MAX_BITMAP_EDGE_PX / rawH)
-        } else {
-            1f
+        var downscale = min(1f, min(MAX_BITMAP_WIDTH_PX / rawW, MAX_BITMAP_HEIGHT_PX / rawH))
+        val estBytes = ceil(rawW * downscale).toLong() * ceil(rawH * downscale).toLong() * 4L
+        if (estBytes > MAX_SINGLE_BITMAP_BYTES) {
+            val areaScale = kotlin.math.sqrt(MAX_SINGLE_BITMAP_BYTES.toDouble() / estBytes.toDouble()).toFloat()
+            downscale *= areaScale.coerceIn(0.05f, 1f)
         }
-        val bmpW = max(2, ceil(rawW * downscale).toInt())
-        val bmpH = max(2, ceil(rawH * downscale).toInt())
+        val bmpW = max(2, min(MAX_BITMAP_WIDTH_PX, ceil(rawW * downscale).toInt()))
+        val bmpH = max(2, min(MAX_BITMAP_HEIGHT_PX, ceil(rawH * downscale).toInt()))
 
         val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
@@ -97,7 +104,9 @@ object NativeMathTypesetter {
             descentDp = rawDescent / effDensity,
             byteSize = bitmap.allocationByteCount,
         )
-        cache.put(cacheKey, rendered)
+        if (cacheable) {
+            cache.put(cacheKey, rendered)
+        }
         return rendered
     }
 
@@ -114,6 +123,7 @@ object NativeMathTypesetter {
     }
 
     private class LayoutContext(private val inkColor: Int) {
+        private var depth = 0
         private val serifRegular = Typeface.SERIF
         private val serifItalic = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
         private val serifBold = Typeface.create(Typeface.SERIF, Typeface.BOLD)
@@ -202,7 +212,19 @@ object NativeMathTypesetter {
 
         private fun hasCjk(s: String): Boolean = s.any { it.code > 0x2E80 }
 
-        private fun layout(node: MathNode, fontSize: Float, isDisplay: Boolean, color: Int): MathBox = when (node) {
+        private fun layout(node: MathNode, fontSize: Float, isDisplay: Boolean, color: Int): MathBox {
+            if (depth >= MAX_LAYOUT_DEPTH) {
+                return textBox("…", makeTextPaint(fontSize, MathFontStyle.ROMAN, color))
+            }
+            depth++
+            return try {
+                layoutInternal(node, fontSize, isDisplay, color)
+            } finally {
+                depth--
+            }
+        }
+
+        private fun layoutInternal(node: MathNode, fontSize: Float, isDisplay: Boolean, color: Int): MathBox = when (node) {
             is MathNode.Group -> layoutHorizontal(node.children, fontSize, isDisplay, color)
             is MathNode.Number -> textBox(node.value, makeTextPaint(fontSize, MathFontStyle.ROMAN, color))
             is MathNode.Variable -> {

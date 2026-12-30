@@ -55,6 +55,7 @@ import java.util.UUID
  */
 object ChatQueueController {
     data class QueuedPayload(
+        val rawText: String = "",
         val attachments: List<io.github.hakunm.deepseekharness.local.LocalAttachment> = emptyList(),
         val attachedFormulas: List<io.github.hakunm.deepseekharness.markdown.AttachedFormula> = emptyList(),
     )
@@ -74,9 +75,11 @@ object ChatQueueController {
         val totalAttachments = maxOf(attachmentCount, attachments.size + attachedFormulas.size)
         if (trimmed.isEmpty() && totalAttachments == 0) return false
         val id = UUID.randomUUID().toString()
-        if (attachments.isNotEmpty() || attachedFormulas.isNotEmpty()) {
-            payloadsByPromptId[id] = QueuedPayload(attachments, attachedFormulas)
-        }
+        payloadsByPromptId[id] = QueuedPayload(
+            rawText = trimmed,
+            attachments = attachments,
+            attachedFormulas = attachedFormulas,
+        )
         val item = QueuedPrompt(
             id = id,
             sessionKey = sessionKey,
@@ -99,6 +102,35 @@ object ChatQueueController {
     fun moveUp(sessionKey: String, promptId: String) {
         mutable.update { it.moveUp(sessionKey, promptId) }
     }
+
+    fun moveToFront(sessionKey: String, promptId: String) {
+        mutable.update { current ->
+            val items = current.forSession(sessionKey)
+            val idx = items.indexOfFirst { it.id == promptId }
+            if (idx <= 0) return@update current
+            var updated = current
+            repeat(idx) { updated = updated.moveUp(sessionKey, promptId) }
+            updated
+        }
+    }
+
+    fun migrateSession(fromKey: String, toKey: String) {
+        if (fromKey == toKey) return
+        mutable.update { current ->
+            val sourceItems = current.forSession(fromKey)
+            if (sourceItems.isEmpty()) return@update current
+            var next = current
+            for (item in sourceItems) {
+                next = next.remove(fromKey, item.id)
+                next = next.enqueue(item.copy(sessionKey = toKey))
+            }
+            next
+        }
+    }
+
+    fun peekNext(sessionKey: String): QueuedPrompt? = mutable.value.forSession(sessionKey).firstOrNull()
+
+    fun peekPayload(promptId: String): QueuedPayload? = payloadsByPromptId[promptId]
 
     fun popNext(sessionKey: String): QueuedPrompt? {
         var popped: QueuedPrompt? = null

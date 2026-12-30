@@ -38,7 +38,7 @@ object LocalTaskScope {
                 placesTool.takeIf { placesReady },
             )
             else withCoordinates
-        val withOffice = if (officeReady && mode in setOf(LocalTaskMode.Smart, LocalTaskMode.Workspace, LocalTaskMode.ChatOnly))
+        val withOffice = if (officeReady && mode in setOf(LocalTaskMode.Smart, LocalTaskMode.Workspace))
             withMedia + officeTool else withMedia
         return withOffice.filterTo(linkedSetOf()) { permission.allows(it) && (it != "phone_gesture" || coordinateReady) }
     }

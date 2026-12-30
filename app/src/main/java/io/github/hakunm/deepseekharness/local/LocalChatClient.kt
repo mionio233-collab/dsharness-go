@@ -124,7 +124,7 @@ class LocalChatClient {
             require(messages.isNotEmpty()) { "no messages" }
             when (provider.protocol) {
                 LocalProtocol.OpenAI -> openAi(provider, model, messages, effort)
-                LocalProtocol.Anthropic -> anthropic(provider, model, messages)
+                LocalProtocol.Anthropic -> anthropic(provider, model, messages, effort)
             }
         }
     }
@@ -365,10 +365,23 @@ class LocalChatClient {
             require(!hasVisual || visualRequestGuard != null) { "visual_requires_live_security_guard" }
             if (hasVisual) check(visualRequestGuard?.invoke() == true) { "visual_authorization_or_window_changed" }
             if (provider.protocol != LocalProtocol.OpenAI) {
-                // Anthropic tool_use is scheduled separately; visual is supported via anthropicContent.
-                return@runCatching anthropicCompletion(provider, model, messages,
+                val request = buildAnthropicRequest(
+                    provider = provider,
+                    model = model,
+                    originalMessages = messages,
+                    effort = effort,
+                    toolsJson = toolsJson,
+                    stream = true,
+                    maxTokensOverride = maxTokensOverride,
+                )
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                return@runCatching anthropicStreamingCompletion(
+                    http = streamingHttp,
+                    request = request,
                     guard = if (hasVisual) visualRequestGuard else null,
-                    onBodySent = { if (hasVisual) onVisualRequestSent() })
+                    progress = onProgress,
+                    requestBodySent = { if (hasVisual) onVisualRequestSent() },
+                )
             }
             val request = Request.Builder()
                 .url(apiRoot(provider.baseUrl) + "/chat/completions")
@@ -411,9 +424,32 @@ class LocalChatClient {
             require(provider.apiKey.isNotBlank()) { "API key is empty" }
             require(messages.isNotEmpty()) { "no messages" }
             if (provider.protocol == LocalProtocol.Anthropic) {
-                val text = anthropic(provider, model, messages)
-                onDelta(text)
-                return@runCatching text
+                var emitted = 0
+                val request = buildAnthropicRequest(
+                    provider = provider,
+                    model = model,
+                    originalMessages = messages,
+                    effort = effort,
+                    toolsJson = null,
+                    stream = true,
+                    maxTokensOverride = null,
+                )
+                val completion = anthropicStreamingCompletion(
+                    http = streamingHttp,
+                    request = request,
+                    guard = null,
+                    progress = { partial ->
+                        if (partial.content.length > emitted) {
+                            val delta = partial.content.substring(emitted)
+                            emitted = partial.content.length
+                            onDelta(delta)
+                        }
+                    },
+                )
+                if (completion.content.length > emitted) {
+                    onDelta(completion.content.substring(emitted))
+                }
+                return@runCatching completion.content.ifEmpty { error("empty completion") }
             }
             val request = Request.Builder()
                 .url(apiRoot(provider.baseUrl) + "/chat/completions")
@@ -464,63 +500,222 @@ class LocalChatClient {
 
     // ------------------------------------------------------------- Anthropic
 
-    private fun anthropic(provider: LocalProvider, model: String, messages: List<LocalMessage>): String =
-        anthropicCompletion(provider, model, messages).content
+    private fun anthropic(
+        provider: LocalProvider,
+        model: String,
+        messages: List<LocalMessage>,
+        effort: String? = null,
+    ): String = anthropicCompletion(provider, model, messages, effort = effort).content
 
-    private fun anthropicCompletion(
+    private fun anthropicThinkingBudget(effort: String?): Int? {
+        val level = effort?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+        return when (level) {
+            "off", "none" -> null
+            "low" -> 2048
+            "medium" -> 4096
+            "high" -> 8192
+            "max" -> 16384
+            else -> 4096
+        }
+    }
+
+    private fun openAiToolsToAnthropic(toolsJson: String): JsonArray {
+        val raw = json.parseToJsonElement(toolsJson).jsonArray
+        val converted = raw.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val fn = (obj["function"] as? JsonObject) ?: obj
+            val name = (fn["name"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val desc = (fn["description"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+            val schema = (fn["parameters"] as? JsonObject)
+                ?: (fn["input_schema"] as? JsonObject)
+                ?: JsonObject(mapOf("type" to JsonPrimitive("object"), "properties" to JsonObject(emptyMap())))
+            JsonObject(
+                mapOf(
+                    "name" to JsonPrimitive(name),
+                    "description" to JsonPrimitive(desc),
+                    "input_schema" to schema,
+                ),
+            )
+        }
+        return JsonArray(converted)
+    }
+
+    private fun buildAnthropicRequest(
         provider: LocalProvider,
         model: String,
         originalMessages: List<LocalMessage>,
-        guard: (() -> Boolean)? = null,
-        onBodySent: () -> Unit = {},
-    ): LocalCompletion {
+        effort: String? = null,
+        toolsJson: String? = null,
+        stream: Boolean = false,
+        maxTokensOverride: Int? = null,
+    ): Request {
         require(originalMessages.none { it.role == "system" && it.attachments.isNotEmpty() }) {
             "System attachments are not supported"
         }
         val messages = mobileContentMessages(originalMessages).map { it.forOutgoingRequest() }
         // Anthropic 把系统提示放在独立字段，对话里只允许 user/assistant。
-        require(messages.all { it.attachments.isEmpty() || it.role == "user" }) {
+        require(messages.all { (it.attachments.isEmpty() && it.ephemeralVisual == null) || it.role == "user" }) {
             "Attachments are supported only on user messages"
         }
         val budget = HydrationBudget()
         val system = messages.filter { it.role == "system" }.joinToString("\n") { it.content }
-        val turns = messages.filter { it.role != "system" }.map { message ->
+
+        // Build alternating user/assistant turns, merging consecutive tool_result messages into one user message.
+        val mergedTurns = mutableListOf<Pair<String, MutableList<JsonElement>>>()
+        val simpleTurnText = mutableMapOf<Int, String>()
+
+        fun appendBlocks(role: String, blocks: List<JsonElement>, singleSimpleText: String? = null) {
+            val lastIdx = mergedTurns.lastIndex
+            if (lastIdx >= 0 && mergedTurns[lastIdx].first == role) {
+                simpleTurnText.remove(lastIdx)
+                mergedTurns[lastIdx].second.addAll(blocks)
+            } else {
+                val idx = mergedTurns.size
+                mergedTurns += role to blocks.toMutableList()
+                if (singleSimpleText != null) simpleTurnText[idx] = singleSimpleText
+            }
+        }
+
+        for (message in messages) {
+            when (message.role) {
+                "system" -> continue
+                "tool" -> {
+                    val toolResultBlock = JsonObject(
+                        mapOf(
+                            "type" to JsonPrimitive("tool_result"),
+                            "tool_use_id" to JsonPrimitive(message.toolCallId.orEmpty()),
+                            "content" to JsonPrimitive(message.content),
+                        ),
+                    )
+                    appendBlocks("user", listOf(toolResultBlock))
+                }
+                "assistant" -> {
+                    val blocks = mutableListOf<JsonElement>()
+                    if (message.content.isNotBlank()) {
+                        blocks += JsonObject(mapOf("type" to JsonPrimitive("text"), "text" to JsonPrimitive(message.content)))
+                    }
+                    val callsArr = message.toolCallsJson?.let { raw ->
+                        runCatching { json.parseToJsonElement(raw).jsonArray }.getOrNull()
+                    }
+                    if (callsArr != null && callsArr.isNotEmpty()) {
+                        for (el in callsArr) {
+                            val obj = el as? JsonObject ?: continue
+                            val id = (obj["id"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                            val fn = obj["function"] as? JsonObject ?: continue
+                            val name = (fn["name"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                            if (id.isBlank() || name.isBlank()) continue
+                            val argsRaw = (fn["arguments"] as? JsonPrimitive)?.contentOrNull ?: "{}"
+                            val inputObj = runCatching { json.parseToJsonElement(argsRaw) as? JsonObject }.getOrNull()
+                                ?: JsonObject(emptyMap())
+                            blocks += JsonObject(
+                                mapOf(
+                                    "type" to JsonPrimitive("tool_use"),
+                                    "id" to JsonPrimitive(id),
+                                    "name" to JsonPrimitive(name),
+                                    "input" to inputObj,
+                                ),
+                            )
+                        }
+                        appendBlocks("assistant", blocks)
+                    } else if (blocks.isNotEmpty()) {
+                        appendBlocks("assistant", blocks, singleSimpleText = message.content)
+                    }
+                }
+                else -> {
+                    val contentEl = anthropicContent(message, budget)
+                    when (contentEl) {
+                        is JsonPrimitive -> {
+                            val txt = contentEl.content
+                            appendBlocks(
+                                "user",
+                                listOf(JsonObject(mapOf("type" to JsonPrimitive("text"), "text" to JsonPrimitive(txt)))),
+                                singleSimpleText = txt,
+                            )
+                        }
+                        is JsonArray -> appendBlocks("user", contentEl.toList())
+                        else -> appendBlocks("user", listOf(contentEl))
+                    }
+                }
+            }
+        }
+
+        val turns = mergedTurns.mapIndexed { idx, (role, blocks) ->
+            val simple = simpleTurnText[idx]
+            val contentValue: JsonElement = if (simple != null) JsonPrimitive(simple) else JsonArray(blocks)
             JsonObject(
                 mapOf(
-                    "role" to JsonPrimitive(if (message.role == "assistant") "assistant" else "user"),
-                    "content" to anthropicContent(message, budget),
+                    "role" to JsonPrimitive(role),
+                    "content" to contentValue,
                 ),
             )
         }
+
+        val baseMaxTokens = maxTokensOverride?.takeIf { it > 0 } ?: 4096
+        val thinkingBudget = anthropicThinkingBudget(effort)
+        val effectiveMaxTokens = if (thinkingBudget != null) maxOf(baseMaxTokens, thinkingBudget + 2048) else baseMaxTokens
+
         val requestFields = mutableMapOf<String, JsonElement>(
             "model" to JsonPrimitive(model),
-            "max_tokens" to JsonPrimitive(4096),
+            "max_tokens" to JsonPrimitive(effectiveMaxTokens),
             "messages" to JsonArray(turns),
         )
         if (system.isNotBlank()) requestFields["system"] = JsonPrimitive(system)
+        if (stream) requestFields["stream"] = JsonPrimitive(true)
+        if (thinkingBudget != null) {
+            requestFields["thinking"] = JsonObject(
+                mapOf(
+                    "type" to JsonPrimitive("enabled"),
+                    "budget_tokens" to JsonPrimitive(thinkingBudget),
+                ),
+            )
+        }
+        if (!toolsJson.isNullOrBlank()) {
+            val anthropicTools = openAiToolsToAnthropic(toolsJson)
+            if (anthropicTools.isNotEmpty()) {
+                requestFields["tools"] = anthropicTools
+            }
+        }
 
-        val request = Request.Builder()
+        return Request.Builder()
             .url(apiRoot(provider.baseUrl) + "/messages")
             .header("x-api-key", provider.apiKey)
             .header("anthropic-version", "2023-06-01")
+            .apply { if (stream) header("Accept", "text/event-stream") }
             .post(JsonObject(requestFields).toString().toRequestBody(JSON))
             .build()
+    }
+
+    private fun anthropicCompletion(
+        provider: LocalProvider,
+        model: String,
+        originalMessages: List<LocalMessage>,
+        effort: String? = null,
+        toolsJson: String? = null,
+        maxTokensOverride: Int? = null,
+        guard: (() -> Boolean)? = null,
+        onBodySent: () -> Unit = {},
+    ): LocalCompletion {
+        val request = buildAnthropicRequest(
+            provider = provider,
+            model = model,
+            originalMessages = originalMessages,
+            effort = effort,
+            toolsJson = toolsJson,
+            stream = false,
+            maxTokensOverride = maxTokensOverride,
+        )
         onBodySent()
         val text = execute(request, guard)
-        val content = json.parseToJsonElement(text).jsonObject["content"]?.jsonArray
-        val joined = content?.mapNotNull { block ->
-            block.jsonObject["text"]?.jsonPrimitive?.content
-        }?.joinToString("").orEmpty()
-        val prose = joined.takeIf { it.isNotBlank() } ?: error("empty completion")
-        return LocalCompletion(prose, emptyList(), LocalMessage("assistant", prose),
-            responseUsage(json.parseToJsonElement(text).jsonObject, anthropic = true),
-            responseUsageDetails(json.parseToJsonElement(text).jsonObject, anthropic = true))
+        val root = json.parseToJsonElement(text).jsonObject
+        val assembler = AnthropicAssembler {}
+        assembler.acceptJson(root)
+        return assembler.result()
     }
 
     private fun anthropicContent(original: LocalMessage, budget: HydrationBudget): JsonElement {
         val originalAttachments = original.ephemeralVisual?.let { listOf(it) } ?: original.attachments
         val message = original.copy(attachments = originalAttachments.map { it.withDetectedLegacyImageType() })
-        if (message.attachments.isEmpty()) return JsonPrimitive(message.content)
+        if (message.attachments.isEmpty()) return JsonPrimitive(enrichedUserText(message))
         require(message.attachments.size <= LocalAttachmentStore.MAX_ATTACHMENTS_PER_MESSAGE) {
             "At most ${LocalAttachmentStore.MAX_ATTACHMENTS_PER_MESSAGE} attachments can be sent in one message"
         }

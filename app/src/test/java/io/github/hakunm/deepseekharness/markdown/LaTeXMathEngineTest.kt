@@ -165,4 +165,77 @@ class LaTeXMathEngineTest {
         assertTrue((vec as MathNode.Group).children.any { it is MathNode.Accent && it.kind == MathAccentKind.VEC })
         assertTrue(vec.children.any { it is MathNode.Accent && it.kind == MathAccentKind.HAT })
     }
+
+    @Test
+    fun deeplyNestedLatexDoesNotStackOverflow() {
+        val nestedBraces = "{".repeat(500) + "x" + "}".repeat(500)
+        val parsedBraces = LaTeXMathParser.parse(nestedBraces)
+        assertNotNull(parsedBraces)
+
+        val nestedFracs = "\\frac{1}{".repeat(200) + "x" + "}".repeat(200)
+        val parsedFracs = LaTeXMathParser.parse(nestedFracs)
+        assertNotNull(parsedFracs)
+    }
+
+    @Test
+    fun extractFormulaAttachmentPreservesTextBetweenMultipleBackslashDelimiters() {
+        val paren = MathMarkdownParser.extractFormulaAttachment("""\(a\) plus \(b\)""")
+        assertNotNull(paren)
+        assertEquals("a b", paren!!.latex)
+        assertEquals("plus", paren.remainingText)
+
+        val bracket = MathMarkdownParser.extractFormulaAttachment("""\[a\] plus \[b\]""")
+        assertNotNull(bracket)
+        assertEquals("a b", bracket!!.latex)
+        assertEquals("plus", bracket.remainingText)
+    }
+
+    @Test
+    fun bareLatexDoesNotSwallowShortEnglishStopwords() {
+        val segs1 = MathMarkdownParser.parseInlineSegments("""the \alpha""", detectBareLaTeX = true)
+        assertTrue(segs1.any { it is MathInlineSegment.Text && it.text.trim() == "the" })
+        assertTrue(segs1.any { it is MathInlineSegment.InlineMath && it.latex == """\alpha""" })
+
+        val segs2 = MathMarkdownParser.parseInlineSegments("""is \pi""", detectBareLaTeX = true)
+        assertTrue(segs2.any { it is MathInlineSegment.Text && it.text.trim() == "is" })
+        assertTrue(segs2.any { it is MathInlineSegment.InlineMath && it.latex == """\pi""" })
+    }
+
+    @Test
+    fun multipleDisplayMathBlocksOnSameLineSplitCleanly() {
+        val md = """$$ a $$ + $$ b $$"""
+        val blocks = MarkdownBlockParser.parse(md)
+        assertEquals(
+            listOf(
+                MarkdownBlock.MathBlock("a"),
+                MarkdownBlock.Prose("+"),
+                MarkdownBlock.MathBlock("b"),
+            ),
+            blocks,
+        )
+        val cursor = MarkdownBlockParser.StreamingCursor()
+        assertEquals(blocks, cursor.update(md, isStreaming = false))
+    }
+
+    @Test
+    fun atopHasNoParensWhileChooseWrapsInParens() {
+        val atop = LaTeXMathParser.parse("""{a \atop b}""")
+        assertTrue("Expected plain Fraction for \\atop, got $atop", atop is MathNode.Fraction)
+        assertFalse((atop as MathNode.Fraction).hasRule)
+
+        val choose = LaTeXMathParser.parse("""{n \choose k}""")
+        assertTrue("Expected Delimited Fraction for \\choose, got $choose", choose is MathNode.Delimited)
+        val inner = (choose as MathNode.Delimited).body
+        assertTrue(inner is MathNode.Fraction && !inner.hasRule)
+    }
+
+    @Test
+    fun unclosedLeftStopsAtMatrixAndEnvironmentBoundaries() {
+        val cases = LaTeXMathParser.parse("""\begin{cases} \left( x & x > 0 \\ y & x \le 0 \end{cases}""")
+        assertTrue(cases is MathNode.Matrix)
+        val matrix = cases as MathNode.Matrix
+        assertEquals(2, matrix.rows.size)
+        assertEquals(2, matrix.rows[0].size)
+        assertEquals(2, matrix.rows[1].size)
+    }
 }
