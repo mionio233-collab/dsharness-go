@@ -74,28 +74,25 @@ public enum ChatFollowUpAdvisor {
     }
 
     /// Cleans Markdown syntax so system TTS reads replies naturally without reading `#`, `*`, backticks, or code walls.
-    public static func stripMarkdownForSpeech(_ raw: String) -> String {
-        // Inline `[sad]` / `[laughing]` emotion cues are for the expressive TTS engine only, never for display.
-        var text = LiveEmotionCue.stripCues(raw)
-        // Replace fenced code blocks with a brief pause
-        if let codeRegex = try? NSRegularExpression(pattern: "```[\\s\\S]*?```", options: []) {
-            text = codeRegex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " ")
-        }
-        // Replace Markdown links [label](url) -> label
-        if let linkRegex = try? NSRegularExpression(pattern: "\\[([^\\]]+)\\]\\([^\\)]+\\)", options: []) {
-            text = linkRegex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "$1")
-        }
-        // Strip heading hashes, list bullets, bold/italic markers, inline backticks, blockquote markers
-        let patterns = [
+    private static let codeRegex = try! NSRegularExpression(pattern: "```[\\s\\S]*?```", options: [])
+    private static let linkRegex = try! NSRegularExpression(pattern: "\\[([^\\]]+)\\]\\([^\\)]+\\)", options: [])
+    private static let markdownPatterns = [
             "(?m)^#{1,6}\\s+",
             "(?m)^>\\s?",
             "(?m)^\\s*[-*+]\\s+",
             "[*_`~]+",
-        ]
-        for p in patterns {
-            if let regex = try? NSRegularExpression(pattern: p, options: []) {
-                text = regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
-            }
+        ].map { try! NSRegularExpression(pattern: $0) }
+
+    public static func stripMarkdownForSpeech(_ raw: String) -> String {
+        // Inline `[sad]` / `[laughing]` emotion cues are for the expressive TTS engine only, never for display.
+        var text = LiveEmotionCue.stripCues(raw)
+        // Replace fenced code blocks with a brief pause
+        text = codeRegex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " ")
+        // Replace Markdown links [label](url) -> label
+        text = linkRegex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "$1")
+        // Strip heading hashes, list bullets, bold/italic markers, inline backticks, blockquote markers
+        for regex in markdownPatterns {
+            text = regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
         }
         // Collapse repeated whitespace
         let collapsed = text
@@ -670,34 +667,30 @@ public enum LiveVoiceSentenceChunker {
     private static let trailingClosers: Set<Character> = ["”", "’", "\"", "'", "）", ")", "」", "』", "》", "】", "]"]
 
     /// Cleans Markdown while preserving line breaks as natural speech pauses so sentence boundaries remain stable during streaming.
-    public static func cleanForStreamingSpeech(_ raw: String) -> String {
-        var text = raw
-        if let codeRegex = try? NSRegularExpression(pattern: "```[\\s\\S]*?```", options: []) {
-            text = codeRegex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "\n")
-        }
-        // Strip an unclosed trailing code fence while streaming
-        if let openFenceRange = text.range(of: "```") {
-            text = String(text[..<openFenceRange.lowerBound])
-        }
-        if let linkRegex = try? NSRegularExpression(pattern: "\\[([^\\]]+)\\]\\([^\\)]+\\)", options: []) {
-            text = linkRegex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "$1")
-        }
-        let patterns = [
+    private static let codeRegex = try! NSRegularExpression(pattern: "```[\\s\\S]*?```", options: [])
+    private static let linkRegex = try! NSRegularExpression(pattern: "\\[([^\\]]+)\\]\\([^\\)]+\\)", options: [])
+    private static let hSpaceRegex = try! NSRegularExpression(pattern: "[ \\t]{2,}", options: [])
+    private static let markdownPatterns = [
             "(?m)^#{1,6}\\s+",
             "(?m)^>\\s?",
             "(?m)^\\s*[-*+]\\s+",
             "[*_`~]+",
-        ]
-        for p in patterns {
-            if let regex = try? NSRegularExpression(pattern: p, options: []) {
-                text = regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
-            }
+        ].map { try! NSRegularExpression(pattern: $0) }
+
+    public static func cleanForStreamingSpeech(_ raw: String) -> String {
+        var text = raw
+        text = codeRegex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "\n")
+        // Strip an unclosed trailing code fence while streaming
+        if let openFenceRange = text.range(of: "```") {
+            text = String(text[..<openFenceRange.lowerBound])
+        }
+        text = linkRegex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "$1")
+        for regex in markdownPatterns {
+            text = regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
         }
         // Normalize CRLF -> LF, collapse horizontal spaces without destroying newlines
         text = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-        if let hSpaceRegex = try? NSRegularExpression(pattern: "[ \\t]{2,}", options: []) {
-            text = hSpaceRegex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " ")
-        }
+        text = hSpaceRegex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " ")
         return text
     }
 
@@ -1230,13 +1223,7 @@ public enum LiveReplyLanguageDirective: Sendable, Equatable {
         }
     }
 
-    public static func detect(in rawText: String) -> LiveReplyLanguageDirective {
-        let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return .none }
-        let lower = text.lowercased()
-
-        // 1. Explicit reset / cancel persistent language override
-        let resetPatterns = [
+    private static let resetPatterns = [
             #"恢复.{0,4}(自动|正常|默认).{0,4}(语言|切换|对话)"#,
             #"我说什么(语言)?你(就)?说什么"#,
             #"我说啥你(就)?说啥"#,
@@ -1246,67 +1233,77 @@ public enum LiveReplyLanguageDirective: Sendable, Equatable {
             #"auto(\s|-)?(detect|switch)?\s+language"#,
             #"stop\s+(speaking|replying\s+in|answering\s+in)\s+(english|chinese|mandarin|japanese|korean|spanish|french)"#,
             #"back\s+to\s+(auto|normal)(\s+language)?"#,
-        ]
+        ].map { try! NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
+    private static let zhPairedPattern = try! NSRegularExpression(pattern: #"(?:我(?:说|讲|用)[^，,。；;！？!?\n]{0,16}[，,、\s]*(?:然后|而)?你|你(?:就|以后|接下来|全程|只|都|来|负责|帮我|给我)?)\s*(?:也|就|只|一直|全程|改|换|切|可以|请)?\s*(?:说|讲|用|改用|换成|切换成|切换为|改成|回复|回答|回|答|聊)\s*(?:一下|一点|纯|的)?\s*(英文|英语|美式英语|英式英语|中文|汉语|普通话|国语|日语|日文|韩语|韩文|朝鲜语|法语|法文|西班牙语|西语)"#, options: [.caseInsensitive])
+    private static let enPairedPattern = try! NSRegularExpression(pattern: #"(?:you\s+(?:only\s+)?(?:speak|reply|answer|respond|talk)|(?:reply|answer|respond)\s+(?:to\s+me\s+)?(?:only\s+)?)(?:in\s+)?(english|chinese|mandarin|japanese|korean|spanish|french)\b"#, options: [.caseInsensitive])
+    private static let oneTurnPatterns = [
+            #"(怎么说|怎么读|怎么念|怎么写|怎么表达|怎么翻译|翻译成|译成|什么意思)"#,
+            #"(how\s+do\s+you\s+say|how\s+to\s+say|translate\s+.*\s+(?:to|into)|what\s+is\s+.*\s+in\s+(?:english|chinese|japanese|korean|spanish|french))"#,
+        ].map { try! NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
+    private static let zhDirectPatterns = [
+            #"(?:请|以后|接下来|从现在(?:起|开始)?|一直|全程|现在|麻烦|可以|能不能|帮我|给我|咱们|我们).{0,10}(?:用|说|讲|改用|改为|改成|换成|换用|切换成|切换为|切回)\s*(英文|英语|美式英语|英式英语|中文|汉语|普通话|国语|日语|日文|韩语|韩文|朝鲜语|法语|法文|西班牙语|西语)"#,
+            #"(?:^|[，,。；;！？!?\s])(?:只|全|改|换|切)?(?:用|说|讲|改用|换成|切换成|切换为|切回)(英文|英语|美式英语|英式英语|中文|汉语|普通话|国语|日语|日文|韩语|韩文|朝鲜语|法语|法文|西班牙语|西语)(?:回复|回答|说|讲|聊天|对话|跟我聊|交流|吧|好吗|可以吗|行吗|哦|啊|$)"#,
+            #"(?:练|练习)(英文|英语|日语|日文|韩语|韩文|法语|法文|西班牙语|西语)(?:口语|对话|听力)"#,
+        ].map { try! NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
+    private static let enDirectPatterns = [
+            #"(?:switch|change)(?:\s+(?:your\s+)?(?:language|replies|responses))?\s+to\s+(english|chinese|mandarin|japanese|korean|spanish|french)\b"#,
+            #"(?:please\s+)?(?:speak|talk)\s+(?:to\s+me\s+)?(?:only\s+)?(?:in\s+)?(english|chinese|mandarin|japanese|korean|spanish|french)(?:\s+only|\s+please|\s+from\s+now\s+on|\s+to\s+me|[.!?\s]*$)"#,
+            #"use\s+(?:only\s+)?(english|chinese|mandarin|japanese|korean|spanish|french)\s+(?:from\s+now\s+on|for\s+(?:your\s+)?replies|to\s+reply|to\s+answer)"#,
+        ].map { try! NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
+    private static let jaPattern = try! NSRegularExpression(pattern: #"(英語|えいご|中国語|ちゅうごくご|日本語|にほんご|韓国語|かんこくご|フランス語|スペイン語)で(?:話して|はなして|答えて|こたえて|返して|かえして|返信|会話)"#, options: [.caseInsensitive])
+    private static let koPattern = try! NSRegularExpression(pattern: #"(영어|중국어|일본어|한국어|프랑스어|스페인어)로\s*(?:말해|대답해|답해|대화)"#, options: [.caseInsensitive])
+    private static let persistentCue = try! NSRegularExpression(pattern: #"(以后|接下来|从现在|一直|全程|一直用|跟我聊|跟我对话|练口语|陪我练|from\s+now\s+on|always\s+reply)"#, options: [.caseInsensitive])
+    private static let selfDescription = try! NSRegularExpression(pattern: #"我(?:只|只会|会|能|习惯)?(?:说|讲|用)(?:英文|英语|中文|汉语|普通话|日语|日文|韩语|韩文|法语|西班牙语)"#, options: [.caseInsensitive])
+    private static let replyCue = try! NSRegularExpression(pattern: #"(你|回复|回答|切换|改用|换成|练|对话|以后|接下来)"#, options: [.caseInsensitive])
+
+    public static func detect(in rawText: String) -> LiveReplyLanguageDirective {
+        let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return .none }
+        let lower = text.lowercased()
+
+        // 1. Explicit reset / cancel persistent language override
         if resetPatterns.contains(where: { matches($0, in: lower) }) {
             return .resetToAutoMatch
         }
 
         // 2. Asymmetric paired bilingual directives ("我说中文，你说英文" / "我说英语我说中文你说的英语" / "I speak Chinese, you speak English")
         // Always capture the FINAL clause governed by "你" / "you" / "reply" / "answer" (tolerating optional "的" from ASR)!
-        let zhPairedPattern = #"(?:我(?:说|讲|用)[^，,。；;！？!?\n]{0,16}[，,、\s]*(?:然后|而)?你|你(?:就|以后|接下来|全程|只|都|来|负责|帮我|给我)?)\s*(?:也|就|只|一直|全程|改|换|切|可以|请)?\s*(?:说|讲|用|改用|换成|切换成|切换为|改成|回复|回答|回|答|聊)\s*(?:一下|一点|纯|的)?\s*(英文|英语|美式英语|英式英语|中文|汉语|普通话|国语|日语|日文|韩语|韩文|朝鲜语|法语|法文|西班牙语|西语)"#
         if let langToken = lastCapture(zhPairedPattern, in: lower), let lang = parseLanguageToken(langToken) {
             return .lockReplyLanguage(lang)
         }
 
-        let enPairedPattern = #"(?:you\s+(?:only\s+)?(?:speak|reply|answer|respond|talk)|(?:reply|answer|respond)\s+(?:to\s+me\s+)?(?:only\s+)?)(?:in\s+)?(english|chinese|mandarin|japanese|korean|spanish|french)\b"#
         if let langToken = lastCapture(enPairedPattern, in: lower), let lang = parseLanguageToken(langToken) {
             return .lockReplyLanguage(lang)
         }
 
         // 3. One-off translation / "how do you say X in Y?" questions (do NOT lock the session, and do NOT force Chinese-only!)
-        let hasPersistentCue = matches(#"(以后|接下来|从现在|一直|全程|一直用|跟我聊|跟我对话|练口语|陪我练|from\s+now\s+on|always\s+reply)"#, in: lower)
-        let oneTurnPatterns = [
-            #"(怎么说|怎么读|怎么念|怎么写|怎么表达|怎么翻译|翻译成|译成|什么意思)"#,
-            #"(how\s+do\s+you\s+say|how\s+to\s+say|translate\s+.*\s+(?:to|into)|what\s+is\s+.*\s+in\s+(?:english|chinese|japanese|korean|spanish|french))"#,
-        ]
+        let hasPersistentCue = matches(persistentCue, in: lower)
         if !hasPersistentCue && oneTurnPatterns.contains(where: { matches($0, in: lower) }) {
             return .oneTurnFlexible
         }
 
         // 4. Direct persistent AI reply language directives ("以后用英文回答", "请说英文", "用日语跟我对话", "Switch to English", "英語で答えて", "영어로 대답해")
-        let zhDirectPatterns = [
-            #"(?:请|以后|接下来|从现在(?:起|开始)?|一直|全程|现在|麻烦|可以|能不能|帮我|给我|咱们|我们).{0,10}(?:用|说|讲|改用|改为|改成|换成|换用|切换成|切换为|切回)\s*(英文|英语|美式英语|英式英语|中文|汉语|普通话|国语|日语|日文|韩语|韩文|朝鲜语|法语|法文|西班牙语|西语)"#,
-            #"(?:^|[，,。；;！？!?\s])(?:只|全|改|换|切)?(?:用|说|讲|改用|换成|切换成|切换为|切回)(英文|英语|美式英语|英式英语|中文|汉语|普通话|国语|日语|日文|韩语|韩文|朝鲜语|法语|法文|西班牙语|西语)(?:回复|回答|说|讲|聊天|对话|跟我聊|交流|吧|好吗|可以吗|行吗|哦|啊|$)"#,
-            #"(?:练|练习)(英文|英语|日语|日文|韩语|韩文|法语|法文|西班牙语|西语)(?:口语|对话|听力)"#,
-        ]
         for pat in zhDirectPatterns {
             if let langToken = lastCapture(pat, in: lower), let lang = parseLanguageToken(langToken) {
                 // Guard against statements about the user's own language ("我只会说中文" / "我说英文") without AI reply cue
-                if matches(#"我(?:只|只会|会|能|习惯)?(?:说|讲|用)(?:英文|英语|中文|汉语|普通话|日语|日文|韩语|韩文|法语|西班牙语)"#, in: lower)
-                    && !matches(#"(你|回复|回答|切换|改用|换成|练|对话|以后|接下来)"#, in: lower) {
+                if matches(selfDescription, in: lower)
+                    && !matches(replyCue, in: lower) {
                     continue
                 }
                 return .lockReplyLanguage(lang)
             }
         }
 
-        let enDirectPatterns = [
-            #"(?:switch|change)(?:\s+(?:your\s+)?(?:language|replies|responses))?\s+to\s+(english|chinese|mandarin|japanese|korean|spanish|french)\b"#,
-            #"(?:please\s+)?(?:speak|talk)\s+(?:to\s+me\s+)?(?:only\s+)?(?:in\s+)?(english|chinese|mandarin|japanese|korean|spanish|french)(?:\s+only|\s+please|\s+from\s+now\s+on|\s+to\s+me|[.!?\s]*$)"#,
-            #"use\s+(?:only\s+)?(english|chinese|mandarin|japanese|korean|spanish|french)\s+(?:from\s+now\s+on|for\s+(?:your\s+)?replies|to\s+reply|to\s+answer)"#,
-        ]
         for pat in enDirectPatterns {
             if let langToken = lastCapture(pat, in: lower), let lang = parseLanguageToken(langToken) {
                 return .lockReplyLanguage(lang)
             }
         }
 
-        let jaPattern = #"(英語|えいご|中国語|ちゅうごくご|日本語|にほんご|韓国語|かんこくご|フランス語|スペイン語)で(?:話して|はなして|答えて|こたえて|返して|かえして|返信|会話)"#
         if let langToken = lastCapture(jaPattern, in: text), let lang = parseLanguageToken(langToken) {
             return .lockReplyLanguage(lang)
         }
 
-        let koPattern = #"(영어|중국어|일본어|한국어|프랑스어|스페인어)로\s*(?:말해|대답해|답해|대화)"#
         if let langToken = lastCapture(koPattern, in: text), let lang = parseLanguageToken(langToken) {
             return .lockReplyLanguage(lang)
         }
@@ -1334,14 +1331,12 @@ public enum LiveReplyLanguageDirective: Sendable, Equatable {
         }
     }
 
-    private static func matches(_ pattern: String, in text: String) -> Bool {
-        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return false }
+    private static func matches(_ re: NSRegularExpression, in text: String) -> Bool {
         let ns = text as NSString
         return re.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) != nil
     }
 
-    private static func lastCapture(_ pattern: String, in text: String) -> String? {
-        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+    private static func lastCapture(_ re: NSRegularExpression, in text: String) -> String? {
         let ns = text as NSString
         let all = re.matches(in: text, range: NSRange(location: 0, length: ns.length))
         guard let m = all.last, m.numberOfRanges >= 2, m.range(at: 1).location != NSNotFound else { return nil }

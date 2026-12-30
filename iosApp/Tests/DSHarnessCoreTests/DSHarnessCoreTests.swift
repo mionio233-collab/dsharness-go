@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import Testing
 @testable import DSHarnessCore
 
@@ -907,7 +908,7 @@ struct DSHarnessCoreTests {
         let googleURL = MapNavigationURLBuilder.navigationURL(for: cnPlace, app: .google)?.absoluteString ?? ""
         #expect(googleURL.hasPrefix("comgooglemaps://?"))
         let appleURL = MapNavigationURLBuilder.navigationURL(for: cnPlace, app: .apple)?.absoluteString ?? ""
-        #expect(appleURL.hasPrefix("http://maps.apple.com/?"))
+        #expect(appleURL.hasPrefix("https://maps.apple.com/?"))
 
         let jpPlace = PlaceCardItem(
             name: "東急歌舞伎町タワー",
@@ -2236,5 +2237,213 @@ struct DSHarnessCoreTests {
         let legacyJSON = #"{"id":"m1","role":"user","content":"hi","createdAt":0}"#
         let legacyDecoded = try JSONDecoder().decode(ChatMessage.self, from: Data(legacyJSON.utf8))
         #expect(legacyDecoded.attachedFormulas.isEmpty)
+    }
+}
+
+extension DSHarnessCoreTests {
+    @Test("六张翻译表覆盖全部静态调用，键唯一且格式参数一致")
+    func localizationCoverage() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let files = try #require(FileManager.default.enumerator(at: root.appendingPathComponent("App"),
+                                                                 includingPropertiesForKeys: nil))
+        let calls = try NSRegularExpression(pattern: #"(?:store|L10n)\.t\(\s*("(?:[^"\\]|\\["\\nrt])*")"#)
+        var required = Set<String>()
+        for case let file as URL in files where file.pathExtension == "swift" {
+            let text = try String(contentsOf: file, encoding: .utf8) as NSString
+            for match in calls.matches(in: text as String, range: NSRange(location: 0, length: text.length)) {
+                let literal = text.substring(with: match.range(at: 1))
+                required.insert(try JSONDecoder().decode(String.self, from: Data(literal.utf8)))
+            }
+        }
+        #expect(!required.isEmpty)
+        let source = try String(contentsOf: root.appendingPathComponent("Sources/DSHarnessCore/Design/LocalizationTables.swift"), encoding: .utf8)
+        let sections = source.components(separatedBy: "static let ").dropFirst()
+        #expect(sections.count == 6)
+        let formats = try NSRegularExpression(pattern: #"%(@|\.1f|%)"#)
+        func parameters(_ text: String) -> [String] {
+            formats.matches(in: text, range: NSRange(text.startIndex..., in: text))
+                .map { (text as NSString).substring(with: $0.range) }
+        }
+        for section in sections {
+            let name = String(section.prefix { $0 != ":" })
+            var keys = Set<String>()
+            for line in section.split(separator: "\n") where line.trimmingCharacters(in: .whitespaces).hasPrefix("\"") {
+                let fields = line.trimmingCharacters(in: .whitespaces).components(separatedBy: "\": \"")
+                let key = try JSONDecoder().decode(String.self, from: Data((fields[0] + "\"").utf8))
+                #expect(keys.insert(key).inserted, "\(name) 重复键 \(key)")
+                if let value = fields.last {
+                    #expect(parameters(key) == parameters(value), "\(name) 格式不匹配 \(key)")
+                }
+            }
+            #expect(required.subtracting(keys).isEmpty, "\(name) 缺失 \(required.subtracting(keys).sorted())")
+        }
+    }
+}
+
+extension DSHarnessCoreTests {
+    @Test("演讲者备注、工作表命名和文本数字")
+    func officePackageRelationships() throws {
+        let ppt = OfficeDocumentGenerator.generatePptx(title: "测试", subtitle: "", slides: [
+            .init(title: "第一页", notes: "演讲备注")
+        ])
+        let parts = MiniZipReader.readEntries(from: ppt)
+        #expect(parts["ppt/notesMasters/notesMaster1.xml"] != nil)
+        for path in ["ppt/_rels/presentation.xml.rels", "ppt/notesSlides/_rels/notesSlide1.xml.rels"] {
+            let rel = try #require(parts[path])
+            #expect(String(decoding: rel, as: UTF8.self).contains("notesMasters/notesMaster1.xml"))
+        }
+        let long = String(repeating: "长", count: 32)
+        let book = OfficeDocumentGenerator.generateXlsx(sheets: [long, long, "A", "a"].map {
+            .init(name: $0, headers: ["x", "y"], rows: [["-0x10", "+123"]])
+        })
+        let entries = MiniZipReader.readEntries(from: book)
+        let xml = String(decoding: try #require(entries["xl/workbook.xml"]), as: UTF8.self)
+        let names = xml.components(separatedBy: "<sheet name=\"").dropFirst().map { $0.prefix { $0 != "\"" }.lowercased() }
+        #expect(Set(names).count == 4)
+        #expect(names.allSatisfy { !$0.isEmpty && $0.count <= 31 })
+        let sheet = String(decoding: try #require(entries["xl/worksheets/sheet1.xml"]), as: UTF8.self)
+        for token in ["-0x10", "+123"] {
+            #expect(sheet.contains(token))
+            #expect(!sheet.contains("<v>\(token)</v>"))
+        }
+    }
+
+    @Test("压缩包条目和累计解压上限")
+    func zipLimits() throws {
+        let many = MiniZipWriter.buildArchive(entries: (0...2048).map { MiniZipEntry(path: "\($0)", utf8: "a") })
+        #expect(MiniZipReader.readEntries(from: many).isEmpty)
+        // 复用同一段有效数据，三条目录记录的累计体积超过 64 MiB。
+        let size = 22 * 1024 * 1024
+        var archive = MiniZipWriter.buildArchive(entries: [MiniZipEntry(path: "a", data: Data(count: size))])
+        let end = archive.count - 22
+        let directory = end - 47
+        var footer = Data(archive.suffix(22))
+        footer[8] = 3
+        footer[10] = 3
+        footer[12] = 141
+        var record = Data(archive[directory..<end])
+        archive.removeLast(22)
+        for name: UInt8 in [98, 99] {
+            record[46] = name
+            archive.append(record)
+        }
+        archive.append(footer)
+        #expect(MiniZipReader.readEntries(from: archive).isEmpty)
+    }
+
+    @Test("深层公式及多段公式边界")
+    func nestedMathLimits() throws {
+        for (start, end) in [("{", "}"), (#"\frac{"#, "}{1}")] {
+            let expression = String(repeating: start, count: 500) + "x" + String(repeating: end, count: 500)
+            _ = LaTeXMathParser.parse(expression)
+        }
+        let formula = try #require(MathMarkdownParser.extractFormulaAttachment(from: #"\(a\) plus \(b\)"#))
+        #expect(formula.latex == "a b")
+        #expect(formula.remainingText == "plus")
+        let sentence = try #require(MathMarkdownParser.extractFormulaAttachment(from: #"is the \frac{a}{b}"#))
+        #expect(sentence.remainingText == "is the")
+    }
+
+    @Test("网络地址限制、终端引号、悬空软链和软链源导入")
+    func localToolBoundaries() async throws {
+        for host in ["127.0.0.1", "localhost", "169.254.169.254"] {
+            #expect(!BoundedHTTP.allowed(URL(string: "http://\(host)/")!))
+        }
+        #expect(BoundedHTTP.allowed(URL(string: "https://example.com/")!))
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let work = root.appendingPathComponent("work")
+        try fm.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let engine = LocalSandboxToolEngine(workspaceRoot: work)
+        let link = work.appendingPathComponent("link")
+        let outside = root.appendingPathComponent("outside")
+        try fm.createSymbolicLink(at: link, withDestinationURL: outside)
+        let escaped = await engine.runTerminalCommand("touch link")
+        #expect(escaped.isError)
+        #expect(!fm.fileExists(atPath: outside.path))
+        let touched = await engine.runTerminalCommand(#"touch 'a "b".txt'"#)
+        #expect(!touched.isError)
+        #expect(fm.fileExists(atPath: work.appendingPathComponent(#"a "b".txt"#).path))
+        try Data("source".utf8).write(to: outside)
+        let copy = try SafeFileImporter.importFile(from: link, into: root, preferredFileName: "copy")
+        #expect(try Data(contentsOf: copy.destinationURL) == Data("source".utf8))
+    }
+
+    @Test("孤儿扫描忽略已删除的会话")
+    func tombstoneSurvivesOrphanScan() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let disk = ConversationDiskStore(directoryURL: dir)
+        let chat = ChatConversation(id: "gone", title: "已删除", messages: [.init(role: .user, content: "旧消息")])
+        try disk.saveConversationSync(chat, orderedIds: [chat.id])
+        let file = disk.fileURL(for: chat.id)
+        let stale = try Data(contentsOf: file)
+        // 旧快照尚在时删除会话，确保删除操作实际写入墓碑。
+        _ = disk.loadAll(legacyUserDefaultsData: try JSONEncoder().encode([chat]))
+        disk.deleteConversationAsync(id: chat.id, orderedIds: [])
+        disk.flush()
+        try stale.write(to: file)
+        let reopened = ConversationDiskStore(directoryURL: dir)
+        #expect(!reopened.loadAll().conversations.contains { $0.id == chat.id })
+        #expect(!reopened.loadForStartup().conversations.contains { $0.id == chat.id })
+    }
+}
+
+private final class TestTrustSpace: URLProtectionSpace, @unchecked Sendable {
+    var trust: SecTrust?
+    override var serverTrust: SecTrust? { trust }
+}
+
+private final class TestChallengeSender: NSObject, URLAuthenticationChallengeSender {
+    func use(_ credential: URLCredential, for challenge: URLAuthenticationChallenge) {}
+    func continueWithoutCredential(for challenge: URLAuthenticationChallenge) {}
+    func cancel(_ challenge: URLAuthenticationChallenge) {}
+}
+
+extension DSHarnessCoreTests {
+    @Test("附带无关 CA 的自签证书与错误指纹均被拒绝")
+    func pinnedTrustRejectsUnrelatedAuthority() throws {
+        let ca = "MIIBZzCCAQ6gAwIBAgIUVNjkWLoQ9f10iaUzrKzDNEB1y2AwCgYIKoZIzj0EAwIwGjEYMBYGA1UEAwwPdGVzdC1DQS5pbnZhbGlkMB4XDTI2MTIzMDA2MzQ0MVoXDTM2MTIyNzA2MzQ0MVowGjEYMBYGA1UEAwwPdGVzdC1DQS5pbnZhbGlkMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEUfsH1IopEHiBRY+SYb6UvxHJm47oDwMlBV/IWYBzlBIUm5NFpaRWWPUoiixB3C9szUVqckVX9w7lt+r0MIbqJKMyMDAwHQYDVR0OBBYEFFBZuLJpTzV3V/3SJSbdB5Hyawe7MA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDRwAwRAIgaNBLmsAbM1TLZBTwLnDC+BMiPYa3M/z2rdXB/dBKZIUCIDoEbLHD+6KcagHIg4EZsbSG6Gik4y7pvtUYTIhY4Dzf"
+        let leaf = "MIIBazCCARKgAwIBAgIUP34RJAK3h16hUVe7TU4MF7GWYRowCgYIKoZIzj0EAwIwHDEaMBgGA1UEAwwRdGVzdC1MRUFGLmludmFsaWQwHhcNMjYxMjMwMDYzNDQxWhcNMzYxMjI3MDYzNDQxWjAcMRowGAYDVQQDDBF0ZXN0LUxFQUYuaW52YWxpZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABCHZL7BiAnCdgcc+ica1Bl/mm8NkJu72qbQV8obKYV+NgdZuwmOU1ZN8kh0wGjU/hmrh4dSc4cC5NlcITgfoOdWjMjAwMB0GA1UdDgQWBBQGhLAQzZksjFzbSIigQhvZDrY7jjAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0cAMEQCIARrO+WbHSiLf5H1xHGP9+2wcK+D36BP5qsSEmREaPZGAiB2+65mUOtnXg/ZjrKxGj2VigQS2N1WcQqBTGydh8kaNw=="
+        let certificates = try [leaf, ca].map { value in
+            try #require(SecCertificateCreateWithData(nil, Data(base64Encoded: value)! as CFData))
+        }
+        var result: SecTrust?
+        let status = SecTrustCreateWithCertificates(certificates as CFArray, SecPolicyCreateBasicX509(), &result)
+        #expect(status == errSecSuccess)
+        let trust = try #require(result)
+        SecTrustSetNetworkFetchAllowed(trust, false)
+        let pinned = DesktopGatewayTLSDelegate(expectedInstanceHex: nil, caBase64: ca)
+        #expect(!pinned.accepts(trust))
+        let mismatch = DesktopGatewayTLSDelegate(expectedInstanceHex: String(repeating: "0", count: 64), caBase64: ca)
+        let space = TestTrustSpace(host: "test.invalid", port: 443, protocol: "https", realm: nil,
+                                   authenticationMethod: NSURLAuthenticationMethodServerTrust)
+        space.trust = trust
+        let challenge = URLAuthenticationChallenge(protectionSpace: space, proposedCredential: nil,
+            previousFailureCount: 0, failureResponse: nil, error: nil, sender: TestChallengeSender())
+        var disposition: URLSession.AuthChallengeDisposition?
+        mismatch.urlSession(.shared, didReceive: challenge) { action, _ in disposition = action }
+        #expect(disposition == .cancelAuthenticationChallenge)
+    }
+}
+
+extension DSHarnessCoreTests {
+    @Test("注册用户名边界和七语种注册错误")
+    func registrationValidation() throws {
+        for name in ["aB_1", "  User123  ", String(repeating: "x", count: 20)] {
+            #expect(AccountClient.isValidUsername(name))
+        }
+        for name in ["", "abc", "中文名字", "abc@", "ab c", "ab-c", "１２３４", String(repeating: "x", count: 21)] {
+            #expect(!AccountClient.isValidUsername(name))
+        }
+        for code in ["username_invalid", "email_invalid", "password_invalid", "account_exists", "code_invalid", "verification_required", "code_rate_limited", "field_invalid"] {
+            let message = try #require(AccountClientError.httpError(400, code).errorDescription)
+            #expect(!message.contains(code))
+            for language in AppLanguagePreference.allCases where language != .system && language != .zhHans {
+                #expect(L10n.t(message, lang: language) != message)
+            }
+        }
     }
 }

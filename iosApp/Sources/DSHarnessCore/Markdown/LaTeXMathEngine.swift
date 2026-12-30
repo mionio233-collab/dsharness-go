@@ -336,13 +336,13 @@ public enum MathMarkdownParser {
         }
         if trimmed.hasPrefix("\\["), trimmed.hasSuffix("\\]"), trimmed.count > 4 {
             let inner = String(trimmed.dropFirst(2).dropLast(2)).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !inner.isEmpty {
+            if !inner.isEmpty && !inner.contains("\\]") {
                 return ExtractedFormulaAttachment(latex: normalizeHorizontalDisplayLaTeX(inner), remainingText: "")
             }
         }
         if trimmed.hasPrefix("\\("), trimmed.hasSuffix("\\)"), trimmed.count > 4 {
             let inner = String(trimmed.dropFirst(2).dropLast(2)).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !inner.isEmpty {
+            if !inner.isEmpty && !inner.contains("\\)") {
                 return ExtractedFormulaAttachment(latex: normalizeHorizontalDisplayLaTeX(inner), remainingText: "")
             }
         }
@@ -583,6 +583,7 @@ public enum MathMarkdownParser {
                     }
                     let word = String(bufChars[wordStart..<idx])
                     let allowedWords: Set<String> = ["sin", "cos", "tan", "cot", "sec", "csc", "log", "ln", "exp", "lim", "max", "min", "sup", "inf", "det", "mod", "dx", "dy", "dt", "dz"]
+                    if ["is", "the", "for", "let", "of", "in", "to", "and", "or", "with", "are", "was", "has"].contains(word.lowercased()) { break }
                     if word.count >= 4 && !allowedWords.contains(word.lowercased()) {
                         break
                     }
@@ -1144,7 +1145,7 @@ public enum MarkdownBlockParser {
             }
 
             // 2. Display math starting with `$$`
-            if trimmed.hasPrefix("$$") {
+            if trimmed.hasPrefix("$$"), MarkdownBlockParser.startsDisplayBlock(trimmed) {
                 let afterOpen = String(trimmed.dropFirst(2))
                 if afterOpen.hasSuffix("$$") && afterOpen.count >= 2 {
                     let body = String(afterOpen.dropLast(2)).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1360,7 +1361,7 @@ public enum MarkdownBlockParser {
             } else if !inCodeFence {
                 if !inBracketMath && trimmed.hasPrefix("$$") {
                     let rest = trimmed.dropFirst(2)
-                    if !(rest.hasSuffix("$$") && rest.count >= 2) {
+                    if !rest.contains("$$") {
                         inDoubleDollarMath.toggle()
                     }
                 } else if inDoubleDollarMath && trimmed.contains("$$") {
@@ -1383,6 +1384,11 @@ public enum MarkdownBlockParser {
             return ("", raw)
         }
         return (String(raw[..<split]), String(raw[split...]))
+    }
+
+    private static func startsDisplayBlock(_ line: String) -> Bool {
+        let rest = line.dropFirst(2)
+        return rest.range(of: "$$").map { $0.upperBound == rest.endIndex } ?? true
     }
 
     private static func parseLines(_ lines: [String], isStreaming: Bool) -> [MarkdownBlock] {
@@ -1435,7 +1441,7 @@ public enum MarkdownBlockParser {
             }
 
             // 2. Display math block starting with `$$`
-            if trimmed.hasPrefix("$$") {
+            if trimmed.hasPrefix("$$"), MarkdownBlockParser.startsDisplayBlock(trimmed) {
                 let afterOpen = String(trimmed.dropFirst(2))
                 // Single-line `$$ ... $$`
                 if afterOpen.hasSuffix("$$") && afterOpen.count >= 2 {
@@ -1884,7 +1890,7 @@ public enum LaTeXMathParser {
     public static func parse(_ latex: String) -> MathNode {
         var parser = Parser(source: latex)
         let nodes = parser.parseSequence(stopTokens: [])
-        return collapseGroup(nodes)
+        return parser.exceededDepth ? .text(latex, .roman) : collapseGroup(nodes)
     }
 
     private static func collapseGroup(_ nodes: [MathNode]) -> MathNode {
@@ -1910,6 +1916,8 @@ public enum LaTeXMathParser {
     }
 
     private struct Parser {
+        var depth = 0
+        var exceededDepth = false
         let tokens: [Token]
         var index: Int = 0
 
@@ -2007,7 +2015,7 @@ public enum LaTeXMathParser {
 
         mutating func parseSequence(stopTokens: Set<String>) -> [MathNode] {
             var items: [MathNode] = []
-            var infixFractionKind: (hasRule: Bool, leftItems: [MathNode])?
+            var infixFractionKind: (hasRule: Bool, choose: Bool, leftItems: [MathNode])?
 
             while !isAtEnd {
                 skipSpaces()
@@ -2025,7 +2033,7 @@ public enum LaTeXMathParser {
                     }
                     if cmd == "over" || cmd == "choose" || cmd == "atop" {
                         advance()
-                        infixFractionKind = (hasRule: cmd == "over", leftItems: items)
+                        infixFractionKind = (hasRule: cmd == "over", choose: cmd == "choose", leftItems: items)
                         items = []
                         continue
                     }
@@ -2043,7 +2051,7 @@ public enum LaTeXMathParser {
                 let num = LaTeXMathParser.collapseGroup(infix.leftItems)
                 let den = LaTeXMathParser.collapseGroup(items)
                 let frac = MathNode.fraction(numerator: num, denominator: den, hasRule: infix.hasRule, displayHint: nil)
-                if !infix.hasRule {
+                if infix.choose {
                     return [.delimited(left: "(", body: frac, right: ")")]
                 }
                 return [frac]
@@ -2113,6 +2121,13 @@ public enum LaTeXMathParser {
         }
 
         private mutating func parseBaseAtom() -> MathNode? {
+            guard depth < 48 else {
+                exceededDepth = true
+                index = tokens.count
+                return nil
+            }
+            depth += 1
+            defer { depth -= 1 }
             skipSpaces()
             guard let tok = advance() else { return nil }
 
@@ -2152,14 +2167,6 @@ public enum LaTeXMathParser {
 
         private mutating func parseRequiredArgument() -> MathNode {
             skipSpaces()
-            guard let tok = peek(skipWhitespace: false) else { return .group([]) }
-            if tok == .leftBrace {
-                advance()
-                let inner = parseSequence(stopTokens: [])
-                skipSpaces()
-                if peek(skipWhitespace: false) == .rightBrace { advance() }
-                return LaTeXMathParser.collapseGroup(inner)
-            }
             return parseBaseAtom() ?? .group([])
         }
 
@@ -2303,7 +2310,7 @@ public enum LaTeXMathParser {
             // Stretchy Delimiters `\left ... \right`
             case "left":
                 let leftDelim = parseDelimiterToken()
-                let bodyNodes = parseSequence(stopTokens: ["right"])
+                let bodyNodes = parseSequence(stopTokens: ["right", "&", "\\", "end"])
                 skipSpaces()
                 var rightDelim = ""
                 if case .command("right")? = peek(skipWhitespace: false) {

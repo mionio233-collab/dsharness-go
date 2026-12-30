@@ -75,9 +75,37 @@ extension AppStore {
 
     func localModelsDirectoryURL() -> URL {
         let base = storageRootURL ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-        let dir = base.appendingPathComponent("DSHLocalModels", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
+        return excludedDirectory(base.appendingPathComponent("DSHLocalModels", isDirectory: true))
+    }
+
+    func privateDirectory(migrating old: URL) -> URL {
+        let files = FileManager.default
+        let base = storageRootURL ?? files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let parent = base.appendingPathComponent("DSHarnessGo", isDirectory: true)
+        let target = parent.appendingPathComponent(old.lastPathComponent, isDirectory: true)
+        if files.fileExists(atPath: old.path), !files.fileExists(atPath: target.path) {
+            do {
+                try files.createDirectory(at: parent, withIntermediateDirectories: true)
+                try files.moveItem(at: old, to: target)
+            } catch {
+                showToast(error.localizedDescription)
+                return excludedDirectory(old)
+            }
+        }
+        return excludedDirectory(target)
+    }
+
+    private func excludedDirectory(_ directory: URL) -> URL {
+        var url = directory
+        do {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try url.setResourceValues(values)
+        } catch {
+            showToast(error.localizedDescription)
+        }
+        return url
     }
 
     func listWorkspaceEntries(subpath: String = "", folderId: String? = nil) -> [WorkspaceFileEntry] {

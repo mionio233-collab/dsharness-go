@@ -150,6 +150,7 @@ public enum ResumableChunkedFileDownloader {
         private func finishLocked() -> CheckedContinuation<Result, Error>? {
             guard !finished else { return nil }
             finished = true
+            try? fileHandle?.synchronize()
             try? fileHandle?.close()
             fileHandle = nil
             let cont = continuation
@@ -171,7 +172,7 @@ public enum ResumableChunkedFileDownloader {
                 failEarly(ResumableDownloadError.rangeNotSatisfiable, disposition: completionHandler)
                 return
             }
-            guard (200...206).contains(http.statusCode) else {
+            guard http.statusCode == 200 || http.statusCode == 206 else {
                 failEarly(ResumableDownloadError.invalidHTTPStatus(http.statusCode), disposition: completionHandler)
                 return
             }
@@ -222,6 +223,7 @@ public enum ResumableChunkedFileDownloader {
                 lock.lock()
                 if finished {
                     lock.unlock()
+                    try? handle.synchronize()
                     try? handle.close()
                     completionHandler(.cancel)
                     return

@@ -78,48 +78,48 @@ struct SystemCapabilitiesView: View {
                     }
 
                     VStack(spacing: 0) {
-                        permRow(icon: "mic.fill", title: "麦克风（原生长按语音）", granted: micGranted) {
+                        permRow(icon: "mic.fill", title: store.t("麦克风（原生长按语音）"), granted: micGranted) {
                             Task {
                                 _ = await AVAudioApplication.requestRecordPermission()
                                 await refreshPermissions()
                             }
                         }
                         Divider().padding(.leading, 52)
-                        permRow(icon: "waveform", title: "语音识别（实时转写）", granted: speechGranted) {
+                        permRow(icon: "waveform", title: store.t("语音识别（实时转写）"), granted: speechGranted) {
                             SFSpeechRecognizer.requestAuthorization { _ in
                                 Task { @MainActor in await refreshPermissions() }
                             }
                         }
                         Divider().padding(.leading, 52)
-                        permRow(icon: "qrcode.viewfinder", title: "相机（扫码配对与审批登录）", granted: cameraGranted) {
+                        permRow(icon: "qrcode.viewfinder", title: store.t("相机（扫码配对与审批登录）"), granted: cameraGranted) {
                             Task {
                                 _ = await AVCaptureDevice.requestAccess(for: .video)
                                 await refreshPermissions()
                             }
                         }
                         Divider().padding(.leading, 52)
-                        permRow(icon: "bell.fill", title: "通知（后台回复与定时提醒）", granted: notifGranted) {
+                        permRow(icon: "bell.fill", title: store.t("通知（后台回复与定时提醒）"), granted: notifGranted) {
                             Task {
                                 _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
                                 await refreshPermissions()
                             }
                         }
                         Divider().padding(.leading, 52)
-                        permRow(icon: "calendar", title: "日历（AI 直建日程）", granted: calendarGranted) {
+                        permRow(icon: "calendar", title: store.t("日历（AI 直建日程）"), granted: calendarGranted) {
                             Task {
                                 _ = try? await EKEventStore().requestFullAccessToEvents()
                                 await refreshPermissions()
                             }
                         }
                         Divider().padding(.leading, 52)
-                        permRow(icon: "checklist", title: "提醒事项（AI 直建待办）", granted: remindersGranted) {
+                        permRow(icon: "checklist", title: store.t("提醒事项（AI 直建待办）"), granted: remindersGranted) {
                             Task {
                                 _ = try? await EKEventStore().requestFullAccessToReminders()
                                 await refreshPermissions()
                             }
                         }
                         Divider().padding(.leading, 52)
-                        permRow(icon: "photo.on.rectangle", title: "相册（保存分享卡与看图）", granted: photosGranted) {
+                        permRow(icon: "photo.on.rectangle", title: store.t("相册（保存分享卡与看图）"), granted: photosGranted) {
                             Task {
                                 _ = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
                                 await refreshPermissions()
@@ -146,9 +146,9 @@ struct SystemCapabilitiesView: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 8) {
-                        Picker("工作区权限", selection: Binding(get: { store.permissionMode }, set: { store.setPermissionMode($0) })) {
+                        Picker(store.t("工作区权限"), selection: Binding(get: { store.permissionMode }, set: { store.setPermissionMode($0) })) {
                             ForEach(LocalPermissionMode.allCases) { mode in
-                                Text(mode.labelZh).tag(mode)
+                                Text(store.t(mode.labelZh)).tag(mode)
                             }
                         }
                         .pickerStyle(.segmented)
@@ -239,7 +239,7 @@ struct SystemCapabilitiesView: View {
         .sheet(isPresented: $showPrivacySheet) {
             privacyDisclosureSheet(accentColor: accentColor)
         }
-        .alert("从 GitHub / HTTPS 安装 SKILL.md", isPresented: $showURLSkillSheet) {
+        .alert(store.t("从 GitHub / HTTPS 安装 SKILL.md"), isPresented: $showURLSkillSheet) {
             TextField("https://github.com/.../SKILL.md", text: $skillURLInput)
             Button(store.t("取消"), role: .cancel) {}
             Button(store.t("下载安装")) {
@@ -251,7 +251,7 @@ struct SystemCapabilitiesView: View {
                     do {
                         try await store.installMobileSkillFromURL(raw)
                     } catch {
-                        store.showToast("安装失败：\(error.localizedDescription)")
+                        store.showToast(String(format: store.t("安装失败：%@"), "\(error.localizedDescription)"))
                     }
                 }
             }
@@ -263,10 +263,10 @@ struct SystemCapabilitiesView: View {
                 defer { url.stopAccessingSecurityScopedResource() }
                 if let text = try? String(contentsOf: url, encoding: .utf8), text.utf8.count <= 65_536 {
                     let name = url.deletingPathExtension().lastPathComponent
-                    store.upsertMobileSkill(MobileSkill(name: name, description: "本地导入技能", content: text))
-                    store.showToast("已导入技能：\(name)")
+                    store.upsertMobileSkill(MobileSkill(name: name, description: store.t("本地导入技能"), content: text))
+                    store.showToast(String(format: store.t("已导入技能：%@"), "\(name)"))
                 } else {
-                    store.showToast("导入失败：文件编码无效或超过 64KB")
+                    store.showToast(store.t("导入失败：文件编码无效或超过 64KB"))
                 }
             }
         }
@@ -286,7 +286,7 @@ struct SystemCapabilitiesView: View {
                     Circle()
                         .fill(granted ? Color.green : Color.orange)
                         .frame(width: 7, height: 7)
-                    Text(granted ? "已授权" : "去授权")
+                    Text(granted ? store.t("已授权") : store.t("去授权"))
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(granted ? .green : .orange)
                 }
@@ -307,7 +307,7 @@ struct SystemCapabilitiesView: View {
                     Label(store.t("iOS 原生安全与隐私边界"), systemImage: "checkmark.shield.fill")
                         .font(.title3.weight(.bold))
                         .foregroundStyle(accentColor)
-                    Text("• **零跨应用读屏**：与 Android 无障碍控屏不同，iOS 严格遵循系统沙箱，本应用绝不读取其他 App 画面、密码或支付信息。\n• **原生系统直达**：通过 Apple 官方 `EventKit`、`AppIntents`、Maps 与快捷指令协议，仅在你主动授权后执行日历、提醒、导航等动作。\n• **分级权限审批**：在「询问」模式下，写入/删除文件或触发系统动作前都会弹出本机玻璃审批卡，需你点按确认后才执行。")
+                    Text(store.t("• **零跨应用读屏**：与 Android 无障碍控屏不同，iOS 严格遵循系统沙箱，本应用绝不读取其他 App 画面、密码或支付信息。\n• **原生系统直达**：通过 Apple 官方 `EventKit`、`AppIntents`、Maps 与快捷指令协议，仅在你主动授权后执行日历、提醒、导航等动作。\n• **分级权限审批**：在「询问」模式下，写入/删除文件或触发系统动作前都会弹出本机玻璃审批卡，需你点按确认后才执行。"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -347,8 +347,8 @@ private struct SkillEditorSheet: View {
         NavigationStack {
             Form {
                 Section(store.t("技能信息")) {
-                    TextField("名称（如：SwiftUI 架构师）", text: $name)
-                    TextField("简短说明", text: $desc)
+                    TextField(store.t("名称（如：SwiftUI 架构师）"), text: $name)
+                    TextField(store.t("简短说明"), text: $desc)
                 }
                 Section(store.t("技能指令内容（SKILL.md）")) {
                     TextEditor(text: $content)
@@ -356,7 +356,7 @@ private struct SkillEditorSheet: View {
                         .font(.callout.monospaced())
                 }
             }
-            .navigationTitle(existing == nil ? "新增 AI 技能" : "编辑 AI 技能")
+            .navigationTitle(existing == nil ? store.t("新增 AI 技能") : store.t("编辑 AI 技能"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button(store.t("取消")) { dismiss() } }

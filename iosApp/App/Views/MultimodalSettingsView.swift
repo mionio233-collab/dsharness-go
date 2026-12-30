@@ -36,7 +36,7 @@ struct MultimodalSettingsView: View {
 
                     capabilityEditorCard(
                         icon: "photo.on.rectangle.angled",
-                        title: "生图模型",
+                        title: store.t("生图模型"),
                         customKeyKind: "image",
                         customApiKey: $customImageKey,
                         showProtocolPicker: false,
@@ -44,12 +44,12 @@ struct MultimodalSettingsView: View {
                             get: { store.multimodalSettings.image },
                             set: { var s = store.multimodalSettings; s.image = $0; store.updateMultimodalSettings(s) }
                         ),
-                        defaultModelPlaceholder: "如 dall-e-3 / gpt-image-1 / flux-pro"
+                        defaultModelPlaceholder: store.t("如 dall-e-3 / gpt-image-1 / flux-pro")
                     )
 
                     capabilityEditorCard(
                         icon: "music.note",
-                        title: "音乐生成",
+                        title: store.t("音乐生成"),
                         customKeyKind: "music",
                         customApiKey: $customMusicKey,
                         showProtocolPicker: false,
@@ -57,12 +57,12 @@ struct MultimodalSettingsView: View {
                             get: { store.multimodalSettings.music },
                             set: { var s = store.multimodalSettings; s.music = $0; store.updateMultimodalSettings(s) }
                         ),
-                        defaultModelPlaceholder: "如 music-01 / minimax-music-01"
+                        defaultModelPlaceholder: store.t("如 music-01 / minimax-music-01")
                     )
 
                     capabilityEditorCard(
                         icon: "video",
-                        title: "视频生成",
+                        title: store.t("视频生成"),
                         customKeyKind: "video",
                         customApiKey: $customVideoKey,
                         showProtocolPicker: true,
@@ -70,7 +70,7 @@ struct MultimodalSettingsView: View {
                             get: { store.multimodalSettings.video },
                             set: { var s = store.multimodalSettings; s.video = $0; store.updateMultimodalSettings(s) }
                         ),
-                        defaultModelPlaceholder: "如 doubao-seedance-1-0 / MiniMax-Hailuo-02"
+                        defaultModelPlaceholder: store.t("如 doubao-seedance-1-0 / MiniMax-Hailuo-02")
                     )
 
                     // Quick Test Media Generation straight into Built-in Viewer
@@ -78,7 +78,7 @@ struct MultimodalSettingsView: View {
                         Text(store.t("生图连通性测试（生成后自动在内置看图器打开）"))
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(.secondary)
-                        TextField("输入英文生图提示词…", text: $testPrompt, axis: .vertical)
+                        TextField(store.t("输入英文生图提示词…"), text: $testPrompt, axis: .vertical)
                             .lineLimit(2...4)
                             .font(.callout)
                             .padding(10)
@@ -104,7 +104,7 @@ struct MultimodalSettingsView: View {
                         } label: {
                             HStack {
                                 if isGenerating { ProgressView().tint(.white) }
-                                Text(isGenerating ? "正在生成图片…" : "立即测试生图")
+                                Text(isGenerating ? store.t("正在生成图片…") : store.t("立即测试生图"))
                                     .font(.subheadline.weight(.semibold))
                             }
                             .foregroundStyle(.white)
@@ -154,7 +154,7 @@ struct MultimodalSettingsView: View {
             }
 
             // Exclude unintegrated localModel from segmented control to avoid misleading dead option
-            Picker("来源", selection: Binding(
+            Picker(store.t("来源"), selection: Binding(
                 get: { config.wrappedValue.source == .localModel ? .unconfigured : config.wrappedValue.source },
                 set: { next in
                     var updated = config.wrappedValue
@@ -173,7 +173,7 @@ struct MultimodalSettingsView: View {
             .pickerStyle(.segmented)
 
             if config.wrappedValue.source == .apiProvider {
-                Picker("供应商", selection: Binding(
+                Picker(store.t("供应商"), selection: Binding(
                     get: { config.wrappedValue.providerId ?? store.providers.first?.id ?? "" },
                     set: { config.wrappedValue.providerId = $0 }
                 )) {
@@ -194,7 +194,7 @@ struct MultimodalSettingsView: View {
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.06)))
             } else if config.wrappedValue.source == .customApi {
-                TextField("Base URL（如 https://api.minimax.chat/v1）", text: Binding(
+                TextField(store.t("Base URL（如 https://api.minimax.chat/v1）"), text: Binding(
                     get: { config.wrappedValue.customBaseURL ?? "" },
                     set: { config.wrappedValue.customBaseURL = $0 }
                 ))
@@ -204,7 +204,7 @@ struct MultimodalSettingsView: View {
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.06)))
 
-                TextField("API Key（本地安全持久化）", text: customApiKey)
+                SecureField(store.t("API Key（本地安全持久化）"), text: customApiKey)
                     .font(.callout)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -226,7 +226,7 @@ struct MultimodalSettingsView: View {
             }
 
             if showProtocolPicker && (config.wrappedValue.source == .apiProvider || config.wrappedValue.source == .customApi) {
-                Picker("视频协议", selection: Binding(
+                Picker(store.t("视频协议"), selection: Binding(
                     get: { config.wrappedValue.mediaProtocol },
                     set: { config.wrappedValue.mediaProtocol = $0 }
                 )) {
@@ -407,13 +407,13 @@ struct LiveVoiceSettingsView: View {
                                         syncingVoiceId = nil
                                         switch res.outcome {
                                         case .registeredCloud:
-                                            store.showToast(store.t("已注册到 \(settings.engine.shortLabelZh) 云端音色库"))
+                                            store.showToast(String(format: store.t("已注册到 %@ 云端音色库"), store.t(settings.engine.shortLabelZh)))
                                         case .enabledInlineZeroShot:
                                             store.showToast(store.t("已自动启用零样本直连克隆（当前 Key 无建库权限，已直接可用）"))
                                         case .alreadySynced:
                                             store.showToast(store.t("已同步参考声音至当前引擎"))
                                         case let .failed(msg):
-                                            store.showToast(store.t("同步失败：\(msg)"))
+                                            store.showToast(String(format: store.t("同步失败：%@"), msg))
                                         }
                                     }
                                 } label: {
@@ -423,7 +423,7 @@ struct LiveVoiceSettingsView: View {
                                         } else {
                                             Image(systemName: "icloud.and.arrow.up")
                                         }
-                                        Text(store.t("将「\(activeVoice.name)」参考音频同步注册到 \(settings.engine.shortLabelZh)"))
+                                        Text(String(format: store.t("将「%@」参考音频同步注册到 %@"), activeVoice.name, store.t(settings.engine.shortLabelZh)))
                                             .font(.caption.weight(.medium))
                                     }
                                     .foregroundStyle(accentColor)
@@ -457,7 +457,7 @@ struct LiveVoiceSettingsView: View {
                                             case .alreadySynced:
                                                 break
                                             case let .failed(msg):
-                                                store.showToast(store.t("云端建库失败：\(msg)"))
+                                                store.showToast(String(format: store.t("云端建库失败：%@"), msg))
                                             }
                                         }
                                     } label: {
@@ -619,7 +619,7 @@ struct LiveVoiceSettingsView: View {
                             .foregroundStyle(.secondary)
 
                         if settings.engine.isCloudOrSelfHosted {
-                            TextField("Base URL（留空默认 \(settings.engine.defaultBaseURL)）", text: Binding(
+                            TextField(String(format: store.t("Base URL（留空默认 %@）"), "\(settings.engine.defaultBaseURL)"), text: Binding(
                                 get: { store.liveVoiceSettings.customBaseURL },
                                 set: { val in
                                     var next = store.liveVoiceSettings
@@ -633,7 +633,7 @@ struct LiveVoiceSettingsView: View {
                             .padding(10)
                             .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.06)))
 
-                            TextField("语音模型名称（自由填写，留空默认 \(settings.engine.defaultModel)）", text: Binding(
+                            TextField(String(format: store.t("语音模型名称（自由填写，留空默认 %@）"), "\(settings.engine.defaultModel)"), text: Binding(
                                 get: { store.liveVoiceSettings.modelId },
                                 set: { val in
                                     var next = store.liveVoiceSettings
@@ -667,9 +667,9 @@ struct LiveVoiceSettingsView: View {
                                 HStack(spacing: 8) {
                                     Group {
                                         if showApiKeyPlain {
-                                            TextField("语音引擎 API Key（Keychain 加密；自建免鉴权可留空）", text: $ttsApiKeyDraft)
+                                            TextField(store.t("语音引擎 API Key（Keychain 加密；自建免鉴权可留空）"), text: $ttsApiKeyDraft)
                                         } else {
-                                            SecureField("语音引擎 API Key（Keychain 加密；自建免鉴权可留空）", text: $ttsApiKeyDraft)
+                                            SecureField(store.t("语音引擎 API Key（Keychain 加密；自建免鉴权可留空）"), text: $ttsApiKeyDraft)
                                         }
                                     }
                                     .font(.callout)
@@ -852,6 +852,7 @@ struct LiveVoiceSettingsView: View {
         .onAppear {
             ttsApiKeyDraft = store.loadTTSApiKey(for: store.liveVoiceSettings.engine)
         }
+        .task { await store.repairMismatchedCustomVoicesIfNeeded() }
         .onDisappear {
             speaker.stop()
         }
@@ -877,7 +878,7 @@ struct LiveVoiceSettingsView: View {
                 deletingVoice = nil
             }
         } message: {
-            Text("确定删除自定义克隆音色「\(deletingVoice?.name ?? "")」及其本地参考音频？此操作无法撤销。")
+            Text(String(format: store.t("确定删除自定义克隆音色「%@」及其本地参考音频？此操作无法撤销。"), "\(deletingVoice?.name ?? "")"))
         }
         .alert(store.t("确认开源非商用模型许可"), isPresented: Binding(
             get: { pendingConsentPack != nil },
@@ -923,7 +924,7 @@ struct LiveVoiceSettingsView: View {
                     get: { store.localModelSource == .huggingFace ? ModelDownloadSource.huggingFace : ModelDownloadSource.hfMirror },
                     set: { store.setLocalModelSource($0) }
                 )) {
-                    Text("HF 镜像（国内高速）").tag(ModelDownloadSource.hfMirror)
+                    Text(store.t("HF 镜像（国内高速）")).tag(ModelDownloadSource.hfMirror)
                     Text("Hugging Face").tag(ModelDownloadSource.huggingFace)
                 }
                 .pickerStyle(.segmented)
@@ -946,8 +947,11 @@ struct LiveVoiceSettingsView: View {
         let status = store.voicePackDownloadStatus[pack.id]
         let errorMsg = store.voicePackDownloadErrors[pack.id]
         let isASRPack = (pack.id == OnDeviceVoiceModelCatalog.senseVoiceMultilingualASR.id)
+        let available = pack.engine == .onDeviceOmniVoice
+            ? OnDeviceVoiceEngine.isOmniVoiceRuntimeAvailable
+            : OnDeviceVoiceEngine.isSherpaOnnxRuntimeAvailable
         let isActiveEngine: Bool = {
-            guard installed else { return false }
+            guard available, installed else { return false }
             if isASRPack { return true }
             guard store.liveVoiceSettings.engine == pack.engine else { return false }
             if pack.engine == .onDeviceOmniVoice {
@@ -977,6 +981,11 @@ struct LiveVoiceSettingsView: View {
                                 .background(Capsule().fill(Color.pink.opacity(0.14)))
                         }
                     }
+                    if !available {
+                        Text(store.t("当前构建未链接原生语音框架，请先运行 build_native_voice_ios.sh 后重新编译"))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                     Text(pack.subtitleZh)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -996,10 +1005,12 @@ struct LiveVoiceSettingsView: View {
                             .background(Capsule().fill(Color.red.opacity(0.14)))
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("取消下载 \(Int(progress * 100))%")
+                    .accessibilityLabel(String(format: store.t("取消下载 %@%%"), "\(Int(progress * 100))"))
                 } else if installed {
                     HStack(spacing: 6) {
-                        if isASRPack {
+                        if !available {
+                            Text(store.t("已下载")).font(.caption)
+                        } else if isASRPack {
                             Text(store.t("使用中"))
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.white)
@@ -1289,7 +1300,7 @@ struct VoiceCloneWizardSheet: View {
 
     private var isEditing: Bool { editingVoice != nil }
 
-    private let sampleReadingPrompt = "嗨你好呀，今天天气挺不错的，我们像平时聊天一样轻松说说话吧，有什么想法随时告诉我。"
+    private var sampleReadingPrompt: String { store.t("嗨你好呀，今天天气挺不错的，我们像平时聊天一样轻松说说话吧，有什么想法随时告诉我。") }
 
     var body: some View {
         let dark = colorScheme == .dark
@@ -1482,7 +1493,7 @@ struct VoiceCloneWizardSheet: View {
                                     }
                                 }
                             } else {
-                                TextField("输入已有云端 Voice ID / Reference ID / URI", text: $manualRemoteVoiceId)
+                                TextField(store.t("输入已有云端 Voice ID / Reference ID / URI"), text: $manualRemoteVoiceId)
                                     .font(.callout)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
@@ -1550,10 +1561,10 @@ struct VoiceCloneWizardSheet: View {
                                 .foregroundStyle((hasLocalCloner || store.isExpressiveTTSReady) ? .green : .orange)
                             Text(
                                 hasLocalCloner
-                                    ? "保存后直接在本机通过 \(store.resolvedOnDeviceModelDir(for: .onDeviceOmniVoice) != nil ? "OmniVoice Metal GPU" : "ZipVoice") 离线零样本克隆，无需联网与 API Key。"
+                                    ? String(format: store.t("保存后直接在本机通过 %@ 离线零样本克隆，无需联网与 API Key。"), "\(store.resolvedOnDeviceModelDir(for: .onDeviceOmniVoice) != nil ? "OmniVoice Metal GPU" : "ZipVoice")")
                                     : (store.isExpressiveTTSReady && store.liveVoiceSettings.engine.isCloudOrSelfHosted
-                                        ? "保存后将自动上传至「\(store.liveVoiceSettings.engine.shortLabelZh)」完成克隆并永久保留在音色库。"
-                                        : "音频将转为 24kHz 清晰单声道永久保存在音色库；在设置页下载「ZipVoice」或「OmniVoice Metal」后即可离线克隆发声。")
+                                        ? String(format: store.t("保存后将自动上传至「%@」完成克隆并永久保留在音色库。"), store.t(store.liveVoiceSettings.engine.shortLabelZh))
+                                        : store.t("音频将转为 24kHz 清晰单声道永久保存在音色库；在设置页下载「ZipVoice」或「OmniVoice Metal」后即可离线克隆发声。"))
                             )
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -1611,14 +1622,14 @@ struct VoiceCloneWizardSheet: View {
                 guard !didSeedEditing, let v = editingVoice else { return }
                 didSeedEditing = true
                 voiceName = v.name
-                voiceSubtitle = v.subtitle == "自定义克隆音色" ? "" : v.subtitle
+                voiceSubtitle = v.subtitle == store.t("自定义克隆音色") ? "" : v.subtitle
                 orbPalette = v.orbPalette
                 persona = v.recommendedPersona
                 referenceTranscript = v.referenceTranscript ?? ""
                 existingAudioURL = store.voiceReferenceAudioURL(for: v)
                 importedDurationSec = v.referenceDurationSeconds
                 if let existing = existingAudioURL {
-                    importedFileName = "当前参考音频（\(existing.lastPathComponent)，点击可更换）"
+                    importedFileName = String(format: store.t("当前参考音频（%@，点击可更换）"), "\(existing.lastPathComponent)")
                 } else if let remote = v.remoteVoiceIdsByEngine[store.liveVoiceSettings.engine.rawValue], !remote.isEmpty {
                     manualRemoteVoiceId = remote
                     sourceTab = .remoteId
@@ -1636,7 +1647,7 @@ struct VoiceCloneWizardSheet: View {
                     }
                 }
             } message: {
-                Text("确定删除自定义克隆音色「\(editingVoice?.name ?? voiceName)」及其本地参考音频？此操作无法撤销。")
+                Text(String(format: store.t("确定删除自定义克隆音色「%@」及其本地参考音频？此操作无法撤销。"), "\(editingVoice?.name ?? voiceName)"))
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -1673,6 +1684,7 @@ struct VoiceCloneWizardSheet: View {
                                 let trimmedURL = FileManager.default.temporaryDirectory
                                     .appendingPathComponent("dsh-import-24k-\(UUID().uuidString).wav")
                                 try? clean.wavData.write(to: trimmedURL, options: .atomic)
+                                try? FileManager.default.removeItem(at: rawCopyURL)
                                 preparedURL = trimmedURL
                                 preparedData = clean.wavData
                                 preparedDuration = clean.durationSeconds
@@ -1682,6 +1694,7 @@ struct VoiceCloneWizardSheet: View {
                                 preparedDuration = nil
                             }
                             await MainActor.run {
+                                if let importedFileURL { try? FileManager.default.removeItem(at: importedFileURL) }
                                 importedFileURL = preparedURL
                                 importedAudioData = preparedData
                                 importedDurationSec = preparedDuration
@@ -1706,6 +1719,8 @@ struct VoiceCloneWizardSheet: View {
             .onDisappear {
                 recorder.stopRecording()
                 recorder.stopPlayback()
+                if let importedFileURL { try? FileManager.default.removeItem(at: importedFileURL) }
+                if let url = recorder.recordedURL { try? FileManager.default.removeItem(at: url) }
             }
         }
     }
@@ -1780,7 +1795,7 @@ struct VoiceCloneWizardSheet: View {
                     durationSeconds: duration,
                     manualRemoteVoiceId: sourceTab == .remoteId ? manualRemoteVoiceId : nil
                 )
-                store.showToast("已更新自定义音色「\(updated.name)」")
+                store.showToast(String(format: store.t("已更新自定义音色「%@」"), "\(updated.name)"))
                 dismiss()
             } else {
                 let created = try await store.createCustomVoice(
@@ -1795,7 +1810,7 @@ struct VoiceCloneWizardSheet: View {
                     durationSeconds: duration,
                     manualRemoteVoiceId: sourceTab == .remoteId ? manualRemoteVoiceId : nil
                 )
-                store.showToast("已保存自定义音色「\(created.name)」")
+                store.showToast(String(format: store.t("已保存自定义音色「%@」"), "\(created.name)"))
                 dismiss()
             }
         } catch {
@@ -1867,7 +1882,8 @@ struct LiveVoiceQuickSwitcherSheet: View {
                                                     voice: voice,
                                                     text: sentence,
                                                     locale: store.resolvedSpeechLocale,
-                                                    expressive: store.makeExpressiveTTSConfig(for: voice)
+                                                    expressive: store.makeExpressiveTTSConfig(for: voice),
+                                                    keepLiveAudioSession: true
                                                 )
                                             } label: {
                                                 Image(systemName: previewing ? "stop.fill" : "play.fill")
@@ -1980,7 +1996,7 @@ struct LiveVoiceQuickSwitcherSheet: View {
                     } label: {
                         HStack {
                             Image(systemName: "slider.horizontal.3")
-                            Text("\(store.t("语音引擎设置"))（\(settings.engine.shortLabelZh)）")
+                            Text("\(store.t("语音引擎设置"))（\(store.t(settings.engine.shortLabelZh))）")
                                 .font(.subheadline.weight(.medium))
                             Spacer()
                             Image(systemName: "chevron.right").font(.caption)
@@ -2026,7 +2042,7 @@ struct LiveVoiceQuickSwitcherSheet: View {
                     deletingVoice = nil
                 }
             } message: {
-                Text("确定删除自定义克隆音色「\(deletingVoice?.name ?? "")」及其本地参考音频？此操作无法撤销。")
+                Text(String(format: store.t("确定删除自定义克隆音色「%@」及其本地参考音频？此操作无法撤销。"), "\(deletingVoice?.name ?? "")"))
             }
             .onDisappear {
                 speaker.stop()

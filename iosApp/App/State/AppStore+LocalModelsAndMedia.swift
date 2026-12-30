@@ -77,7 +77,6 @@ extension AppStore {
             }
         }
         if activeDownloads.isEmpty {
-            pausedResumeData.removeAll()
         }
         if removed > 0 && failed == 0 {
             let suffix = skippedActive > 0 ? "（已跳过 \(skippedActive) 个正在下载的任务）" : ""
@@ -108,9 +107,12 @@ extension AppStore {
         let task = Task.detached(priority: .utility) { [weak self] in
             guard let self else { return }
             var lastError: Error = URLError(.cannotConnectToHost)
-            for url in candidates {
+            for (index, url) in candidates.enumerated() {
                 if Task.isCancelled { return }
                 do {
+                    if index > 0, FileManager.default.fileExists(atPath: partURL.path) {
+                        try FileManager.default.removeItem(at: partURL)
+                    }
                     let result = try await ResumableChunkedFileDownloader.download(
                         from: url,
                         to: partURL,
@@ -357,9 +359,7 @@ extension AppStore {
     }
 
     func generatedImageCacheDirectoryURL() -> URL {
-        let dir = defaultSandboxDirectoryURL().appendingPathComponent(".generated-cache", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
+        privateDirectory(migrating: defaultSandboxDirectoryURL().appendingPathComponent(".generated-cache", isDirectory: true))
     }
 
     /// Saves image data into the currently bound workspace folder (`Download` or sandbox) and returns the saved file name.
@@ -369,7 +369,7 @@ extension AppStore {
         let safeName = suggestedName.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
-        let finalName = safeName.isEmpty ? "gen-\(Int(Date().timeIntervalSince1970)).png" : safeName
+        let finalName = safeName.isEmpty ? "gen-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(8)).png" : safeName
         return withBoundWorkspaceRoot { root in
             let target = root.appendingPathComponent(finalName)
             do {
@@ -385,6 +385,7 @@ extension AppStore {
     /// stores a permanent offline copy in `.generated-cache/`, and saves them into the active bound workspace when writable.
     func persistMarkdownImagesToWorkspace(
         markdown: String,
+        allowRemoteImages: Bool,
         saveToBoundWorkspace: Bool,
         workspaceTarget: WorkspaceBindingTarget
     ) async -> [DeliveredFile] {
@@ -404,15 +405,15 @@ extension AppStore {
                       let comma = item.urlString.firstIndex(of: ",") {
                 let b64 = String(item.urlString[item.urlString.index(after: comma)...])
                 imageData = Data(base64Encoded: b64, options: .ignoreUnknownCharacters)
-            } else if let remoteURL = URL(string: item.urlString),
+            } else if allowRemoteImages, let remoteURL = URL(string: item.urlString),
                       (remoteURL.scheme == "https" || remoteURL.scheme == "http") {
                 var req = URLRequest(url: remoteURL)
                 req.timeoutInterval = 30
-                if let (data, resp) = try? await URLSession.shared.data(for: req),
-                   let http = resp as? HTTPURLResponse,
-                   (200..<300).contains(http.statusCode),
-                   !data.isEmpty {
-                    imageData = data
+                do {
+                    imageData = try await BoundedHTTP.read(req, limit: 15 * 1024 * 1024, image: true).0
+                } catch {
+                    if Task.isCancelled { break }
+                    continue
                 }
             }
 
@@ -459,7 +460,7 @@ extension AppStore {
         let pinnedTarget: WorkspaceBindingTarget = workspaceTarget ?? .explicit(activeConversation.boundFolderId)
         let ep = try resolveMediaEndpoint(for: multimodalSettings.image, customKind: "image")
         let data = try await mediaClient.generateImage(baseURL: ep.baseURL, apiKey: ep.apiKey, model: ep.model, prompt: prompt, size: size)
-        let name = "gen-\(Int(Date().timeIntervalSince1970)).png"
+        let name = "gen-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(8)).png"
         let dest: URL = try withBoundWorkspaceRoot(target: pinnedTarget) { root in
             let target = root.appendingPathComponent(name)
             try data.write(to: target, options: .atomic)
@@ -472,7 +473,7 @@ extension AppStore {
         let pinnedTarget: WorkspaceBindingTarget = workspaceTarget ?? .explicit(activeConversation.boundFolderId)
         let ep = try resolveMediaEndpoint(for: multimodalSettings.music, customKind: "music")
         let res = try await mediaClient.generateMusic(baseURL: ep.baseURL, apiKey: ep.apiKey, model: ep.model, prompt: prompt, lyrics: lyrics)
-        let name = "music-\(Int(Date().timeIntervalSince1970)).\(res.ext)"
+        let name = "music-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(8)).\(res.ext)"
         let dest: URL = try withBoundWorkspaceRoot(target: pinnedTarget) { root in
             let target = root.appendingPathComponent(name)
             try res.data.write(to: target, options: .atomic)
@@ -490,7 +491,7 @@ extension AppStore {
                 self?.setTimeline(ExecutionTimelineSnapshot(phase: .toolRunning, statusLabel: msg), for: targetConvId)
             }
         }
-        let name = "video-\(Int(Date().timeIntervalSince1970)).\(res.ext)"
+        let name = "video-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(8)).\(res.ext)"
         let dest: URL = try withBoundWorkspaceRoot(target: pinnedTarget) { root in
             let target = root.appendingPathComponent(name)
             try res.data.write(to: target, options: .atomic)

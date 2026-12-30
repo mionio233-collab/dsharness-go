@@ -219,7 +219,7 @@ public enum SafeFileImporter {
 
     private static func streamCopyFile(from sourceURL: URL, to stagedURL: URL) throws {
         let fm = FileManager.default
-        let expectedSize: Int64? = (try? fm.attributesOfItem(atPath: sourceURL.path)[.size] as? NSNumber)?.int64Value
+        let expectedSize: Int64? = (try? fm.attributesOfItem(atPath: sourceURL.resolvingSymlinksInPath().path)[.size] as? NSNumber)?.int64Value
 
         let reader: FileHandle
         do {

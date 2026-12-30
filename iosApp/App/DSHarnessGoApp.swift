@@ -217,7 +217,7 @@ struct DSHarnessGoApp: App {
                     }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .dshShortcutNewChat)) { _ in
-                    store.createNewConversation()
+                    if DshIntentInbox.drainNewChat() { store.createNewConversation() }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .dshShortcutRunAutomation)) { note in
                     if let title = note.object as? String, !title.isEmpty {

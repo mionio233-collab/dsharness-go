@@ -1,7 +1,9 @@
+import AVFoundation
 import DSHarnessCore
 @testable import DSHarnessGo
 import Foundation
 import Network
+import Security
 import os
 #if canImport(UIKit)
 import UIKit
@@ -713,6 +715,63 @@ final class AppStoreRegressionTests: XCTestCase {
 
     // MARK: - Round-2 P1: Voice Pack Scan Never Mutates Engine Choice or License Consent
 
+    func testV3SurvivesLateV1Write() throws {
+        let secrets = MockSecretStorage()
+        let store = makeIsolatedStore(secrets: secrets)
+        let generation = store.accountAuthGeneration
+        var value = AccountCredential(serverUrl: "https://test.invalid", accessToken: "a1", refreshToken: "r1",
+                                      userId: "test", username: "test", deviceId: "device")
+        XCTAssertTrue(store.applyVerifiedAccountCredential(value, expectedGeneration: generation))
+        let v1 = value
+        let version = store.accountTokenVersion
+        for i in 2...3 {
+            let source = (value.accessToken, value.refreshToken)
+            value.accessToken = "a\(i)"
+            value.refreshToken = "r\(i)"
+            XCTAssertTrue(store.applyVerifiedAccountCredential(value, expectedGeneration: generation,
+                expectedTokenVersion: store.accountTokenVersion, sourceTokens: source))
+        }
+        _ = store.applyVerifiedAccountCredential(v1, expectedGeneration: generation, expectedTokenVersion: version,
+                                                 sourceTokens: (v1.accessToken, v1.refreshToken))
+        XCTAssertEqual(store.accountTokenVersion, version + 2)
+        XCTAssertEqual(store.accountCredential?.accessToken, "a3")
+        let saved = try XCTUnwrap(secrets.load(account: AppStore.Keys.accountCredentialKey))
+        XCTAssertEqual(try JSONDecoder().decode(AccountCredential.self, from: Data(saved.utf8)).refreshToken, "r3")
+    }
+
+    func testAnthropicToolResultsBudgetAndSingleStop() async throws {
+        let captured = OSAllocatedUnfairLock(initialState: "")
+        let server = try LocalMockHTTPServer { request in
+            captured.withLock { $0 = request.body }
+            return .init(status: 200, delayMs: 0, jsonBody: "data: {\"type\":\"message_stop\"}\n\ndata: [DONE]\n\n")
+        }
+        try await server.start()
+        defer { server.stop() }
+        let provider = ApiProviderProfile(name: "Mock", baseURL: "http://127.0.0.1:\(server.port)/v1",
+                                          protocolKind: .anthropic, models: ["claude-sonnet-4"])
+        let calls = ["a", "b"].map { ToolCallPayload(id: $0, name: "read_file", arguments: "{}") }
+        for effort in [ReasoningEffort.high, .xhigh] {
+            let stream = await OpenAIChatClient().streamCompletion(provider: provider, apiKey: "mock",
+                messages: [.init(role: .user, content: "test")],
+                extraToolTurns: [.assistant(content: "", reasoning: nil, toolCalls: calls),
+                                 .toolResult(toolCallId: "a", name: "read_file", content: "1"),
+                                 .toolResult(toolCallId: "b", name: "read_file", content: "2")],
+                systemPrompt: nil, effort: effort, fastBoost: true)
+            var stops = 0
+            for try await delta in stream where delta.isDone { stops += 1 }
+            XCTAssertEqual(stops, 1)
+            let body = Data(captured.withLock { $0 }.utf8)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            let messages = try XCTUnwrap(json["messages"] as? [[String: Any]])
+            XCTAssertEqual(messages.count, 3)
+            XCTAssertEqual(messages.last?["role"] as? String, "user")
+            let results = try XCTUnwrap(messages.last?["content"] as? [[String: Any]])
+            XCTAssertEqual(results.compactMap { $0["tool_use_id"] as? String }, ["a", "b"])
+            let thinking = try XCTUnwrap(json["thinking"] as? [String: Any])
+            XCTAssertGreaterThan(try XCTUnwrap(json["max_tokens"] as? Int), try XCTUnwrap(thinking["budget_tokens"] as? Int))
+        }
+    }
+
     func testVoicePackScanNeverMutatesUserEngineOrTermsConsent() throws {
         let store = makeIsolatedStore()
         var settings = LiveVoiceSettings()
@@ -720,19 +779,21 @@ final class AppStoreRegressionTests: XCTestCase {
         settings.acceptedNonCommercialVoiceTerms = false
         store.updateLiveVoiceSettings(settings)
 
-        // Materialize a valid SenseVoice + Kokoro pack directory inside the isolated test storage
+        // 创建满足 Kokoro 文件大小检查的稀疏文件，无需下载模型。
         let kokoroPack = OnDeviceVoiceModelCatalog.kokoroZhEn
         let kokoroDir = store.voiceModelDirectory(for: kokoroPack.id)
         try FileManager.default.createDirectory(at: kokoroDir, withIntermediateDirectories: true)
         for f in kokoroPack.files {
             let fileURL = kokoroDir.appendingPathComponent(f.relativePath)
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            // Write bytes meeting integrity check (small dummy or minimum size if small; test scan side-effect regardless)
-            try Data(repeating: 0x01, count: 16).write(to: fileURL)
+            try Data([1]).write(to: fileURL)
+            let handle = try FileHandle(forWritingTo: fileURL)
+            try handle.truncate(atOffset: UInt64(max(1, f.approxBytes)))
+            try handle.close()
         }
 
         store.scanInstalledVoicePacks()
-
+        XCTAssertTrue(store.installedVoicePackIds.contains(kokoroPack.id))
         XCTAssertEqual(store.liveVoiceSettings.engine, .system, "Scanning installed voice packs must NEVER silently override user's selected engine")
         XCTAssertFalse(store.liveVoiceSettings.acceptedNonCommercialVoiceTerms, "Scanning must NEVER silently mark non-commercial voice terms accepted")
     }
@@ -1157,11 +1218,37 @@ final class AppStoreRegressionTests: XCTestCase {
         XCTAssertTrue(wireBody.contains("帮我判断这个积分的收敛条件"))
         XCTAssertTrue(wireBody.contains("mathcal"))
         XCTAssertTrue(wireBody.contains("binom"))
+        XCTAssertFalse(store.isCurrentlyStreaming)
+        store.regenerateLastResponse()
+        let regenerated = try XCTUnwrap(store.activeConversation.messages.last { $0.role == .user })
+        XCTAssertNotEqual(regenerated.id, userMsg.id)
+        XCTAssertEqual(regenerated.attachedFormulas, userMsg.attachedFormulas)
+        try await Task.sleep(for: .milliseconds(250))
     }
     #endif
 
     #if !targetEnvironment(simulator) && os(iOS)
     // MARK: - Physical Device Telemetry: On-Device Voice Metal GPU Memory, Latency & Reclamation
+
+    func testDeviceKeychainColdRead() throws {
+        let service = "top.dsharnessgo.tests." + UUID().uuidString
+        let account = UUID().uuidString
+        let storage = AppleKeychainStore(service: service)
+        defer { storage.delete(account: account) }
+        try storage.save(secret: "isolated-test", account: account)
+        // 直接检查系统项，防止内存或沙盒回退掩盖签名与权限问题。
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: service,
+                                    kSecAttrAccount as String: account,
+                                    kSecReturnData as String: true]
+        var value: CFTypeRef?
+        XCTAssertEqual(SecItemCopyMatching(query as CFDictionary, &value), errSecSuccess)
+        XCTAssertEqual(value as? Data, Data("isolated-test".utf8))
+        XCTAssertEqual(AppleKeychainStore(service: service).load(account: account), "isolated-test")
+        storage.delete(account: account)
+        XCTAssertEqual(SecItemCopyMatching(query as CFDictionary, nil), errSecItemNotFound)
+        XCTAssertNil(AppleKeychainStore(service: service).load(account: account))
+    }
 
     private func currentPhysFootprintMB() -> Double {
         var info = task_vm_info_data_t()
@@ -1181,6 +1268,9 @@ final class AppStoreRegressionTests: XCTestCase {
 
         OnDeviceVoiceEngine.shared.unloadAllModelsSync()
         OnDeviceSenseVoiceRecognizer.shared.releaseSync()
+        guard !store.installedVoicePackIds.isEmpty else {
+            throw XCTSkip("未预装本地语音包，跳过真机基准")
+        }
         let baselineMB = currentPhysFootprintMB()
         let availBeforeMB = Double(os_proc_available_memory()) / 1_048_576.0
         let thermalStart = ProcessInfo.processInfo.thermalState.rawValue
@@ -1197,6 +1287,7 @@ final class AppStoreRegressionTests: XCTestCase {
 
         let voice = VoiceProfile.builtInPresets.first!
         var measuredAny = false
+        var speechSample: Data?
 
         // 2. Kokoro INT8 (Sherpa-ONNX CPU)
         if let kokoroDir = store.resolvedOnDeviceModelDir(for: .onDeviceKokoro) {
@@ -1215,6 +1306,7 @@ final class AppStoreRegressionTests: XCTestCase {
             let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
             let afterMB = currentPhysFootprintMB()
             XCTAssertGreaterThan(wav.count, 1000)
+            speechSample = wav
             print(String(format: "[DEVICE-BENCH] Kokoro-INT8 time=%.0f ms wav=%d B phys=%.1f MB (+%.1f MB)", elapsedMs, wav.count, afterMB, afterMB - baselineMB))
         }
 
@@ -1250,6 +1342,7 @@ final class AppStoreRegressionTests: XCTestCase {
             let q4MB = currentPhysFootprintMB()
             XCTAssertGreaterThan(wav1.count, 1000)
             XCTAssertGreaterThan(wav2.count, 1000)
+            speechSample = wav2
             print(String(format: "[DEVICE-BENCH] OmniVoice-Q4-Metal cold=%.0f ms warm=%.0f ms wav=%d B phys=%.1f MB (+%.1f MB)", coldMs, warmMs, wav2.count, q4MB, q4MB - baselineMB))
         }
 
@@ -1285,19 +1378,48 @@ final class AppStoreRegressionTests: XCTestCase {
             let q8MB = currentPhysFootprintMB()
             XCTAssertGreaterThan(wav1.count, 1000)
             XCTAssertGreaterThan(wav2.count, 1000)
+            speechSample = wav2
             print(String(format: "[DEVICE-BENCH] OmniVoice-Q8-Metal cold=%.0f ms warm=%.0f ms wav=%d B phys=%.1f MB (+%.1f MB)", coldMs, warmMs, wav2.count, q8MB, q8MB - baselineMB))
         }
 
         // 5. SenseVoice 5-Language INT8 ASR
         if let svDir = store.resolvedSenseVoiceModelDir {
             measuredAny = true
-            // 1.0s synthetic sine wave @ 16 kHz to exercise real ONNX graph load & decode path
-            let samples = (0..<16_000).map { i in Float(sin(2.0 * .pi * 440.0 * Double(i) / 16_000.0)) * 0.1 }
+            // 复用本轮生成的人声，不读麦克风或用户录音。
+            let samples: [Float]
+            if let speechSample {
+                let url = tmpDir.appendingPathComponent("speech.wav")
+                try speechSample.write(to: url)
+                let pcm = try AudioReferenceProcessor.decodeToMono24kPCM(fileURL: url).samples
+                samples = stride(from: 0.0, to: Double(pcm.count), by: 1.5).map { pcm[Int($0)] }
+            } else {
+                // 只安装了识别模型时，用系统合成测试人声并限制等待时间。
+                let synth = AVSpeechSynthesizer()
+                let utterance = AVSpeechUtterance(string: "Hello, how are you today?")
+                utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
+                let buffers = OSAllocatedUnfairLock(initialState: [Float]())
+                let finished = expectation(description: "系统合成测试语音")
+                synth.write(utterance) { buffer in
+                    guard let pcm = buffer as? AVAudioPCMBuffer, pcm.frameLength > 0 else {
+                        finished.fulfill()
+                        return
+                    }
+                    guard let channel = pcm.floatChannelData?[0] else { return }
+                    let step = pcm.format.sampleRate / 16_000
+                    let chunk = stride(from: 0.0, to: Double(pcm.frameLength), by: step).map { channel[Int($0)] }
+                    buffers.withLock { $0.append(contentsOf: chunk) }
+                }
+                await fulfillment(of: [finished], timeout: 10)
+                samples = buffers.withLock { $0 }
+            }
+            XCTAssertGreaterThan(samples.count, 1600)
             let t0 = CFAbsoluteTimeGetCurrent()
-            _ = await OnDeviceSenseVoiceRecognizer.shared.transcribe(samples16k: samples, modelDir: svDir)
+            let cold = await OnDeviceSenseVoiceRecognizer.shared.transcribe(samples16k: samples, modelDir: svDir)
+            XCTAssertFalse(try XCTUnwrap(cold).text.isEmpty)
             let coldMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
             let t1 = CFAbsoluteTimeGetCurrent()
-            _ = await OnDeviceSenseVoiceRecognizer.shared.transcribe(samples16k: samples, modelDir: svDir)
+            let warm = await OnDeviceSenseVoiceRecognizer.shared.transcribe(samples16k: samples, modelDir: svDir)
+            XCTAssertFalse(try XCTUnwrap(warm).text.isEmpty)
             let warmMs = (CFAbsoluteTimeGetCurrent() - t1) * 1000.0
             let peakMB = currentPhysFootprintMB()
             print(String(format: "[DEVICE-BENCH] SenseVoice-INT8 cold=%.0f ms warm=%.0f ms peakWithOmni=%.1f MB", coldMs, warmMs, peakMB))
@@ -1312,9 +1434,34 @@ final class AppStoreRegressionTests: XCTestCase {
         let thermalEnd = ProcessInfo.processInfo.thermalState.rawValue
         print(String(format: "[DEVICE-BENCH] afterUnload phys=%.1f MB (reclaimed=%.1f MB) thermal=%d", afterUnloadMB, beforeUnloadMB - afterUnloadMB, thermalEnd))
 
+        XCTAssertTrue(measuredAny, "已安装语音包但未执行推理")
         if measuredAny {
             XCTAssertLessThan(afterUnloadMB, beforeUnloadMB - 100.0, "Unloading resident voice models must reclaim >= 100 MB of physical memory")
         }
     }
     #endif
+}
+
+extension AppStoreRegressionTests {
+    @MainActor
+    func testRegistrationRetryReusesOnlyUnexpiredProof() async throws {
+        var calls = 0
+        let verify = {
+            calls += 1
+            return try JSONDecoder().decode(AccountProof.self, from: Data(#"{"proof":"test","expiresIn":120}"#.utf8))
+        }
+        let first = try await RegistrationProof.resolve(nil, verify: verify)
+        let retry = try await RegistrationProof.resolve(first, verify: verify)
+        XCTAssertEqual(retry.token, "test")
+        XCTAssertEqual(calls, 1)
+        do {
+            _ = try await RegistrationProof.resolve(.init(token: "old", expiresAt: .distantPast), verify: verify)
+            XCTFail("已过期凭证不能用于重试")
+        } catch {
+            XCTAssertEqual(error as? AccountClientError, .httpError(400, "verification_required"))
+        }
+        XCTAssertEqual(calls, 1)
+        _ = try await RegistrationProof.resolve(nil, verify: verify)
+        XCTAssertEqual(calls, 2)
+    }
 }

@@ -242,6 +242,7 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
     public var cachedTokens: Int?
     public var errorBanner: String?
     public var deliveredFiles: [DeliveredFile]
+    public var weatherCard: LiveWeatherCardSnapshot?
     public var deliveredPlaces: [PlaceCardItem]
     public var attachments: [ChatAttachment]
     public var attachedFormulas: [AttachedFormula]
@@ -306,6 +307,7 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
         cachedTokens = try c.decodeIfPresent(Int.self, forKey: .cachedTokens)
         errorBanner = try c.decodeIfPresent(String.self, forKey: .errorBanner)
         deliveredFiles = try c.decodeIfPresent([DeliveredFile].self, forKey: .deliveredFiles) ?? []
+        weatherCard = try c.decodeIfPresent(LiveWeatherCardSnapshot.self, forKey: .weatherCard)
         deliveredPlaces = try c.decodeIfPresent([PlaceCardItem].self, forKey: .deliveredPlaces) ?? []
         attachments = try c.decodeIfPresent([ChatAttachment].self, forKey: .attachments) ?? []
         attachedFormulas = try c.decodeIfPresent([AttachedFormula].self, forKey: .attachedFormulas) ?? []
@@ -439,6 +441,8 @@ public struct ConversationComposerState: Equatable, Sendable {
     public var attachments: [ChatAttachment]
     public var attachedFormulas: [AttachedFormula]
     public var editingMessageId: String?
+    public var editingOriginalAttachments: [ChatAttachment] = []
+    public var editingOriginalFormulas: [AttachedFormula] = []
     public var editingOriginalDraft: String
 
     public init(

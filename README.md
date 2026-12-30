@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B%20(arm64)-0EA5E9?style=flat-square&logo=android&logoColor=white&labelColor=1E293B"></a>
   <a href="./iosApp"><img alt="iOS 18+ SwiftUI" src="https://img.shields.io/badge/iOS-18%2B%20SwiftUI%20Liquid%20Glass-6366F1?style=flat-square&logo=apple&logoColor=white&labelColor=1E293B"></a>
-  <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="最新版本 v1.3.1" src="https://img.shields.io/badge/%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC-v1.3.1%20(iOS)-2563EB?style=flat-square&labelColor=1E293B"></a>
+  <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="最新版本 v1.3.2" src="https://img.shields.io/badge/%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC-v1.3.2%20(iOS)-2563EB?style=flat-square&labelColor=1E293B"></a>
   <a href="https://github.com/mionio233-collab/dsh-go-plugins"><img alt="插件广场 Schema v2" src="https://img.shields.io/badge/%E6%8F%92%E4%BB%B6%E5%B9%BF%E5%9C%BA-Schema%20v2%20Liquid%20Glass-0284C7?style=flat-square&labelColor=1E293B"></a>
   <a href="https://github.com/Xiamen-Menggenda-Technology-Co-Ltd/DSH-Go-workspace-site/releases/tag/plugin-v0.6.4-desktop.16"><img alt="桌面互联插件" src="https://img.shields.io/badge/%E6%A1%8C%E9%9D%A2%E6%8F%92%E4%BB%B6-0.6.4--desktop.16-0F766E?style=flat-square&labelColor=1E293B"></a>
 </p>
@@ -30,7 +30,7 @@
 <br>
 
 <a id="download"></a>
-<h3 align="center">下载 DSHarness Go（iOS v1.3.1 / Android v1.1.0）</h3>
+<h3 align="center">下载 DSHarness Go（iOS v1.3.2 / Android v1.1.0）</h3>
 
 <p align="center">
   <b>Android（Kotlin + Jetpack Compose）与 iOS（Swift 6 + SwiftUI 原生 Liquid Glass）现已同步开源！</b><br>
@@ -201,8 +201,8 @@ v1.1.0 Release 包启用了 R8 代码压缩、资源裁剪与原生符号剥离�
 
 ## 开源计划与路线图
 
-- **Android 端**：已完成 `:shared-core` 跨平台无依赖共享内核、`design-tokens/glass-tokens.json` 单一设计真源及 C-ABI 推理桥接准备；
-- **iOS 端**：基于同一套 Liquid Glass 设计令牌与 SwiftUI 开发中，暂未开放下载；
+- **Android 端**：签名发布包为 `v1.1.0`，仓库公开源码版本为 `1.0.12`。
+- **iOS 端**：[SwiftUI 源码与构建说明](./iosApp/README.md) 已更新至 `v1.3.2`。本版完善 WeatherKit 天气与 MapKit 地点推荐、桌面证书校验和七语界面。端侧神经语音需本地构建框架。各渠道可下载的版本以发布页为准。
 - **开源协议**：本仓库公开代码采用 [AGPL-3.0](./LICENSE) 协议，可查阅 [构建说明](./docs/BUILDING.md) 与 [Android 源码目录](./app/src/main)；正式签名密钥与桌面伴侣插件构建单独维护。
 
 ---

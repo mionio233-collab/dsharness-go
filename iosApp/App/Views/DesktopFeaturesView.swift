@@ -36,13 +36,13 @@ struct DesktopFeaturesView: View {
             } else {
                 VStack(spacing: 10) {
                     Picker("", selection: $tab) {
-                        Text("电脑插件 (\(store.desktopPlugins.count))").tag(0)
-                        Text("电脑自动化 (\(store.desktopAutomations.count))").tag(1)
+                        Text(String(format: store.t("电脑插件 (%@)"), "\(store.desktopPlugins.count)")).tag(0)
+                        Text(String(format: store.t("电脑自动化 (%@)"), "\(store.desktopAutomations.count)")).tag(1)
                     }
                     .pickerStyle(.segmented)
                     .padding(.horizontal, 16)
 
-                    TextField("搜索插件或自动化任务…", text: $searchQuery)
+                    TextField(store.t("搜索插件或自动化任务…"), text: $searchQuery)
                         .font(.subheadline)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 9)
@@ -66,7 +66,7 @@ struct DesktopFeaturesView: View {
                             let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
                             let list = q.isEmpty ? rawList : rawList.filter { $0.name.localizedCaseInsensitiveContains(q) || $0.description.localizedCaseInsensitiveContains(q) }
                             if list.isEmpty {
-                                ContentUnavailableView("电脑端暂无匹配条目", systemImage: tab == 0 ? "puzzlepiece.extension" : "clock")
+                                ContentUnavailableView(store.t("电脑端暂无匹配条目"), systemImage: tab == 0 ? "puzzlepiece.extension" : "clock")
                                     .padding(.top, 40)
                             } else {
                                 ForEach(list) { item in
@@ -95,12 +95,14 @@ struct DesktopFeaturesView: View {
                                                 get: { item.enabled },
                                                 set: { nextVal in
                                                     Task {
-                                                        try? await store.desktopClient.performDesktopExtensionAction(
-                                                            kind: tab == 0 ? "plugins" : "automations",
-                                                            id: item.id,
-                                                            action: nextVal ? "enable" : "disable"
-                                                        )
-                                                        await refreshAll()
+                                                        do {
+                                                            try await store.desktopClient.performDesktopExtensionAction(
+                                                                kind: tab == 0 ? "plugins" : "automations",
+                                                                id: item.id,
+                                                                action: nextVal ? "enable" : "disable"
+                                                            )
+                                                            await refreshAll()
+                                                        } catch { errorMsg = error.localizedDescription }
                                                     }
                                                 }
                                             ))
@@ -119,8 +121,10 @@ struct DesktopFeaturesView: View {
                                                 }
                                                 Button(store.t("立即运行")) {
                                                     Task {
-                                                        try? await store.desktopClient.performDesktopExtensionAction(kind: "automations", id: item.id, action: "run")
-                                                        store.showToast("已触发电脑端任务「\(item.name)」")
+                                                        do {
+                                                            try await store.desktopClient.performDesktopExtensionAction(kind: "automations", id: item.id, action: "run")
+                                                            store.showToast(String(format: store.t("已触发电脑端任务「%@」"), "\(item.name)"))
+                                                        } catch { errorMsg = error.localizedDescription }
                                                     }
                                                 }
                                                 .buttonStyle(.borderedProminent)
@@ -157,24 +161,25 @@ struct DesktopFeaturesView: View {
         .sheet(isPresented: $showConnect) {
             DesktopConnectSheet().environment(store)
         }
-        .alert("删除电脑端自动化任务", isPresented: Binding(get: { pendingDeleteItem != nil }, set: { if !$0 { pendingDeleteItem = nil } })) {
+        .alert(store.t("删除电脑端自动化任务"), isPresented: Binding(get: { pendingDeleteItem != nil }, set: { if !$0 { pendingDeleteItem = nil } })) {
             Button(store.t("取消"), role: .cancel) { pendingDeleteItem = nil }
             Button(store.t("删除"), role: .destructive) {
                 if let item = pendingDeleteItem {
                     pendingDeleteItem = nil
                     Task {
-                        try? await store.desktopClient.performDesktopExtensionAction(kind: "automations", id: item.id, action: "delete")
-                        await refreshAll()
+                        do {
+                            try await store.desktopClient.performDesktopExtensionAction(kind: "automations", id: item.id, action: "delete")
+                            await refreshAll()
+                        } catch { errorMsg = error.localizedDescription }
                     }
                 }
             }
         } message: {
-            if let item = pendingDeleteItem { Text("确定要删除桌面端任务「\(item.name)」吗？") }
+            if let item = pendingDeleteItem { Text(String(format: store.t("确定要删除桌面端任务「%@」吗？"), "\(item.name)")) }
         }
     }
 
     private func refreshAll() async {
-        errorMsg = nil
-        await store.refreshDesktopExtensions()
+        errorMsg = await store.refreshDesktopExtensions()
     }
 }

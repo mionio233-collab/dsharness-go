@@ -1,3 +1,5 @@
+import WeatherKit
+import CoreLocation
 import DSHarnessCore
 import SwiftUI
 #if canImport(UIKit)
@@ -30,7 +32,6 @@ struct DSHLiveVoiceView: View {
     @State private var spokenCharOffset: Int = 0
     @State private var activeStreamHasEnqueuedAudio = false
     @State private var isFetchingLiveCard = false
-    @State private var weatherCardsByMessageId: [String: LiveWeatherCardSnapshot] = [:]
     @State private var directSpokenMessageIds: Set<String> = []
     @State private var interruptedTextByMessageId: [String: String] = [:]
     /// What the assistant was saying right when the user voice-interrupted: the barge-in pre-roll can carry the
@@ -91,7 +92,7 @@ struct DSHLiveVoiceView: View {
             LiveAdaptiveAuroraBackdrop(
                 dark: dark,
                 phase: phase,
-                audioEnergy: phase == .speaking ? Double(speaker.outputAudioLevel) : (isMicActive ? Double(recorder.audioLevel) : 0.0),
+                isMicActive: isMicActive, recorder: recorder, speaker: speaker,
                 orbPalette: activeVoice.orbPalette
             )
 
@@ -274,7 +275,7 @@ struct DSHLiveVoiceView: View {
                     statusLabel: capsuleCenterLabel,
                     isMuted: isMuted,
                     isMicActive: isMicActive,
-                    audioEnergy: phase == .speaking ? Double(speaker.outputAudioLevel) : (isMicActive ? Double(recorder.audioLevel) : 0.0),
+                    recorder: recorder, speaker: speaker,
                     onTapPlus: {
                         stopAll(playExitChime: false)
                         onTriggerPhoto()
@@ -446,12 +447,7 @@ struct DSHLiveVoiceView: View {
                     showQuickVoiceSheet = true
                 } label: {
                     HStack(spacing: 7) {
-                        VoiceOrbView(
-                            palette: activeVoice.orbPalette,
-                            size: 18,
-                            isActive: isSpeaking,
-                            pulseLevel: speaker.outputAudioLevel
-                        )
+                        LiveSpeakerOrb(palette: activeVoice.orbPalette, isSpeaking: isSpeaking, speaker: speaker)
                         Text(activeVoice.name)
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
@@ -633,7 +629,7 @@ struct DSHLiveVoiceView: View {
                 return ChatFollowUpAdvisor.stripMarkdownForSpeech(msg.content)
             }()
 
-            let weatherCard = weatherCardsByMessageId[msg.id]
+            let weatherCard = msg.weatherCard
             let sourceChips: [LiveSourceChip] = {
                 var chips = LiveSourceExtractor.extractSources(from: msg.content)
                 if let wc = weatherCard, let u = URL(string: wc.sourceURL), !chips.contains(where: { $0.domain == wc.sourceDomain }) {
@@ -695,7 +691,7 @@ struct DSHLiveVoiceView: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
-                // Gemini-style clickable source attribution pills (`🌐 kuku.baidu.com`, `🌐 open-meteo.com`)
+                // Gemini-style clickable source attribution pills (`🌐 kuku.baidu.com`, `🌐 weather.apple.com`)
                 if !sourceChips.isEmpty && !isSyncWaitingAudio {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
@@ -809,40 +805,42 @@ struct DSHLiveVoiceView: View {
                 let deviceLoc: LiveWeatherService.DeviceLocationHint? = (weatherQuery.cityQuery == nil)
                     ? await LivePlaceSearchService.shared.resolveCurrentDeviceLocationHint(language: weatherOutputLang.appLanguage)
                     : nil
-                let snapshot = await weatherService.fetchWeather(
-                    cityQuery: weatherQuery.cityQuery,
-                    asksTomorrow: weatherQuery.asksTomorrow,
-                    language: weatherOutputLang.appLanguage,
-                    deviceLocation: deviceLoc
-                )
-                guard !Task.isCancelled else { return }
-                await MainActor.run {
+                do {
+                    let snapshot = try await weatherService.fetchWeather(
+                        cityQuery: weatherQuery.cityQuery,
+                        asksTomorrow: weatherQuery.asksTomorrow,
+                        language: weatherOutputLang.appLanguage,
+                        deviceLocation: deviceLoc
+                    )
+                    guard !Task.isCancelled else { return }
                     isFetchingLiveCard = false
-                    if let snapshot {
-                        let assistantId = store.appendLiveLocalExchange(
-                            userText: text,
-                            assistantText: snapshot.spokenSummary
-                        )
-                        weatherCardsByMessageId[assistantId] = snapshot
-                        activeLiveReplyId = assistantId
-                        if store.liveVoiceSettings.playLiveChimes {
-                            recorder.playLiveChime(.cardReady)
-                        }
-                        if autoReadReplies {
-                            speakFullDirectSummary(messageId: assistantId, text: snapshot.spokenSummary, language: weatherOutputLang)
-                        } else if !isMuted {
-                            startContinuousListening()
-                        }
-                    } else {
-                        // Network unavailable for Open-Meteo: fall back cleanly to normal Flash LLM reply
-                        dispatchLLMUtterance(
-                            text,
-                            userSpokenLanguage: userSpokenLang,
-                            replyLanguage: replyTargetLang,
-                            isUserLocked: resolution.isUserLocked,
-                            flexibleTurn: resolution.directive == .oneTurnFlexible
-                        )
+                    let assistantId = store.appendLiveLocalExchange(
+                        userText: text,
+                        assistantText: snapshot.spokenSummary, weatherCard: snapshot
+                    )
+                    activeLiveReplyId = assistantId
+                    if store.liveVoiceSettings.playLiveChimes {
+                        recorder.playLiveChime(.cardReady)
                     }
+                    if autoReadReplies {
+                        speakFullDirectSummary(messageId: assistantId, text: snapshot.spokenSummary, language: weatherOutputLang, userSpokenLang: userSpokenLang)
+                    } else if !isMuted {
+                        startContinuousListening()
+                    }
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    isFetchingLiveCard = false
+                    let message: String
+                    switch error {
+                    case WeatherError.permissionDenied:
+                        message = store.t("当前安装包未启用 Apple WeatherKit 签名权限，暂无法获取天气")
+                    case CLError.denied:
+                        message = store.t("请开启定位权限或说出城市名称")
+                    default:
+                        message = error.localizedDescription
+                    }
+                    activeLiveReplyId = store.appendLiveLocalExchange(userText: text, assistantText: message)
+                    if !isMuted { startContinuousListening() }
                 }
             }
             return
@@ -885,12 +883,14 @@ struct DSHLiveVoiceView: View {
                             recorder.playLiveChime(.cardReady)
                         }
                         if autoReadReplies {
-                            speakFullDirectSummary(messageId: assistantId, text: result.spokenSummary, language: placeOutputLang)
+                            speakFullDirectSummary(messageId: assistantId, text: result.spokenSummary, language: placeOutputLang, userSpokenLang: userSpokenLang)
                         } else if !isMuted {
                             startContinuousListening()
                         }
                     } else {
-                        // Fall back cleanly to Flash LLM if MapKit returns no matches
+                        if placeQuery.locationQuery == nil {
+                            store.showToast(store.t("请开启定位权限或说出城市名称"))
+                        }
                         dispatchLLMUtterance(
                             text,
                             userSpokenLanguage: userSpokenLang,
@@ -937,13 +937,13 @@ struct DSHLiveVoiceView: View {
         }
     }
 
-    private func speakFullDirectSummary(messageId: String, text: String, language: LiveDetectedLanguage? = nil) {
+    private func speakFullDirectSummary(messageId: String, text: String, language: LiveDetectedLanguage? = nil, userSpokenLang: LiveDetectedLanguage) {
         let replyLang = language ?? LiveSpeechLanguageDetector.detect(text: text)
         directSpokenMessageIds.insert(messageId)
         recorder.updateAssistantEchoReference(text)
         if !isMuted && !recorder.isBargeInMonitoring {
             recorder.startBargeInMonitoring(
-                locale: replyLang.speechLocale,
+                locale: userSpokenLang.speechLocale,
                 language: store.languagePreference,
                 assistantText: text
             )
@@ -1153,10 +1153,23 @@ struct DSHLiveVoiceView: View {
 
 // MARK: - Adaptive Light / Dark Pastel & Luminous Aurora Backdrop
 
+private struct LiveSpeakerOrb: View {
+    let palette: VoiceOrbPalette
+    let isSpeaking: Bool
+    let speaker: NativeSpeechSpeaker
+
+    var body: some View {
+        VoiceOrbView(palette: palette, size: 18, isActive: isSpeaking, pulseLevel: speaker.outputAudioLevel)
+    }
+}
+
 private struct LiveAdaptiveAuroraBackdrop: View {
     let dark: Bool
     let phase: DSHLiveVoiceView.VisualPhase
-    let audioEnergy: Double
+    let isMicActive: Bool
+    let recorder: NativeVoiceRecorder
+    let speaker: NativeSpeechSpeaker
+    private var audioEnergy: Double { phase == .speaking ? Double(speaker.outputAudioLevel) : (isMicActive ? Double(recorder.audioLevel) : 0.0) }
     let orbPalette: VoiceOrbPalette
 
     var body: some View {
@@ -1297,7 +1310,9 @@ private struct LiveBottomGlassCapsule: View {
     let statusLabel: String
     let isMuted: Bool
     let isMicActive: Bool
-    let audioEnergy: Double
+    let recorder: NativeVoiceRecorder
+    let speaker: NativeSpeechSpeaker
+    private var audioEnergy: Double { phase == .speaking ? Double(speaker.outputAudioLevel) : (isMicActive ? Double(recorder.audioLevel) : 0.0) }
     let onTapPlus: () -> Void
     let onTapCamera: () -> Void
     let onTapCenter: () -> Void
@@ -1420,7 +1435,7 @@ private struct LiveBottomGlassCapsule: View {
 
 // MARK: - Gemini-Parity Interactive Live Weather Card (00:08 & 01:02)
 
-private struct LiveWeatherCardView: View {
+struct LiveWeatherCardView: View {
     let snapshot: LiveWeatherCardSnapshot
     let dark: Bool
     @Environment(AppStore.self) private var store
@@ -1438,16 +1453,16 @@ private struct LiveWeatherCardView: View {
         useFahrenheit ? Int(round(Double(c) * 9.0 / 5.0 + 32.0)) : c
     }
 
-    private var weatherStrings: (high: String, low: String, rain: String, tabTemp: String, tabRain: String, tabWind: String, source: String) {
+    private var weatherStrings: (high: String, low: String, rain: String, tabTemp: String, tabRain: String, tabWind: String) {
         switch snapshot.languageCode {
         case "ja":
-            return ("最高", "最低", "降水", "気温", "降水", "風", "Open-Meteo 天気")
+            return ("最高", "最低", "降水", "気温", "降水", "風")
         case "ko":
-            return ("최고", "최저", "강수", "기온", "강수", "바람", "Open-Meteo 날씨")
+            return ("최고", "최저", "강수", "기온", "강수", "바람")
         case "en", "es", "fr":
-            return ("H", "L", "Rain", "Temp", "Rain", "Wind", "Open-Meteo Weather")
+            return ("H", "L", "Rain", "Temp", "Rain", "Wind")
         default:
-            return ("高", "低", "降水", "温度", "降水", "风", "Open-Meteo 天气")
+            return ("高", "低", "降水", "温度", "降水", "风")
         }
     }
 
@@ -1542,9 +1557,11 @@ private struct LiveWeatherCardView: View {
                 .padding(.vertical, 2)
             }
 
-            Text(wText.source)
-                .font(.caption2)
-                .foregroundStyle(secondaryText)
+            if let legalURL = URL(string: snapshot.sourceURL) {
+                Link(" Weather · " + store.t("法律声明"), destination: legalURL)
+                    .font(.caption2)
+                    .foregroundStyle(secondaryText)
+            }
         }
         .padding(16)
         .background(

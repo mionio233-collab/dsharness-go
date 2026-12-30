@@ -47,11 +47,14 @@ struct DeliveredFileViewer: View {
         file.resolvedLocalURL
     }
 
+    @State private var loadedText = ""
+    @State private var officeFailed = false
+    @State private var entries: [(name: String, size: Int64)] = []
+
     private var textContent: String {
         if let inline = file.inlineContent { return inline }
         if file.kind == .office, let plain = parsedOffice?.plainText, !plain.isEmpty { return plain }
-        if let url = fileURL, let str = try? String(contentsOf: url, encoding: .utf8) { return str }
-        return ""
+        return loadedText
     }
 
     var body: some View {
@@ -94,17 +97,19 @@ struct DeliveredFileViewer: View {
                         if let url = fileURL {
                             PDFKitViewer(url: url).ignoresSafeArea(edges: .bottom)
                         } else {
-                            ContentUnavailableView("无法加载 PDF 文档", systemImage: "doc.richtext")
+                            ContentUnavailableView(store.t("无法加载 PDF 文档"), systemImage: "doc.richtext")
                         }
                     case .office:
                         if useSystemQuickLook, let url = fileURL {
                             QuickLookPreviewBridge(url: url).ignoresSafeArea(edges: .bottom)
+                        } else if officeFailed {
+                            ContentUnavailableView(store.t("无法预览该办公文档"), systemImage: "doc.text.magnifyingglass")
                         } else if let parsed = parsedOffice {
                             officeDocumentReaderView(parsed)
                         } else if let url = fileURL {
                             VStack(spacing: 12) {
                                 ProgressView()
-                                Text("正在解析办公文档…")
+                                Text(store.t("正在解析办公文档…"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -114,18 +119,19 @@ struct DeliveredFileViewer: View {
                                     guard let data = try? Data(contentsOf: url) else { return nil }
                                     return OfficeDocumentParser.parse(data: data, fileName: name)
                                 }.value
+                                officeFailed = loaded == nil
                                 parsedOffice = loaded
                                 selectedSheetIdx = 0
                                 selectedSlideIdx = 0
                             }
                         } else {
-                            ContentUnavailableView("无法预览该办公文档", systemImage: "doc.text.magnifyingglass")
+                            ContentUnavailableView(store.t("无法预览该办公文档"), systemImage: "doc.text.magnifyingglass")
                         }
                     case .archive:
                         if let url = fileURL {
                             zipArchiveView(url: url)
                         } else {
-                            ContentUnavailableView("无法读取压缩包", systemImage: "doc.zipper")
+                            ContentUnavailableView(store.t("无法读取压缩包"), systemImage: "doc.zipper")
                         }
                     case .image:
                         imageZoomView
@@ -134,7 +140,7 @@ struct DeliveredFileViewer: View {
                             VideoPlayer(player: player)
                                 .ignoresSafeArea(edges: .bottom)
                         } else {
-                            ContentUnavailableView("无法加载视频文件", systemImage: "play.slash")
+                            ContentUnavailableView(store.t("无法加载视频文件"), systemImage: "play.slash")
                         }
                     case .audio:
                         audioPlayerCardView
@@ -161,9 +167,23 @@ struct DeliveredFileViewer: View {
                         if let url = fileURL {
                             QuickLookPreviewBridge(url: url).ignoresSafeArea(edges: .bottom)
                         } else {
-                            codeScrollView("（二进制文件：\(file.formattedSize)）")
+                            codeScrollView(String(format: store.t("（二进制文件：%@）"), "\(file.formattedSize)"))
                         }
                     }
+                }
+            }
+            .task(id: fileURL) {
+                loadedText = ""
+                guard file.inlineContent == nil, let url = fileURL,
+                      [.markdown, .code, .text, .html, .svg, .csv].contains(file.kind) else { return }
+                do {
+                    loadedText = try await Task.detached {
+                        let handle = try FileHandle(forReadingFrom: url)
+                        defer { try? handle.close() }
+                        return String(decoding: try handle.read(upToCount: 2 * 1024 * 1024) ?? Data(), as: UTF8.self)
+                    }.value
+                } catch {
+                    loadedText = error.localizedDescription
                 }
             }
             .navigationTitle(file.name)
@@ -187,7 +207,7 @@ struct DeliveredFileViewer: View {
                         } label: {
                             Image(systemName: useSystemQuickLook ? "doc.text.magnifyingglass" : "rectangle.expand.vertical")
                         }
-                        .accessibilityLabel(useSystemQuickLook ? "内置阅读" : "系统 QuickLook")
+                        .accessibilityLabel(useSystemQuickLook ? store.t("内置阅读") : store.t("系统 QuickLook"))
                     }
                     if file.kind == .html || file.kind == .svg || file.kind == .csv || file.kind == .markdown {
                         Button {
@@ -195,7 +215,7 @@ struct DeliveredFileViewer: View {
                         } label: {
                             Image(systemName: showSource ? "eye" : "chevron.left.forwardslash.chevron.right")
                         }
-                        .accessibilityLabel(showSource ? "渲染预览" : "查看源码")
+                        .accessibilityLabel(showSource ? store.t("渲染预览") : store.t("查看源码"))
                     }
                     if file.kind == .code || file.kind == .text || showSource {
                         Button {
@@ -347,7 +367,7 @@ struct DeliveredFileViewer: View {
                 .padding(.bottom, 4)
 
                 if doc.wordBlocks.isEmpty {
-                    ContentUnavailableView("文档暂无可显示文本内容", systemImage: "doc.text")
+                    ContentUnavailableView(store.t("文档暂无可显示文本内容"), systemImage: "doc.text")
                         .padding(.vertical, 40)
                 } else {
                     ForEach(doc.wordBlocks) { block in
@@ -399,7 +419,7 @@ struct DeliveredFileViewer: View {
         let accent = Color(dsh: store.activeAccent.seed)
         return VStack(spacing: 12) {
             if slides.isEmpty {
-                ContentUnavailableView("演示文稿暂无幻灯片内容", systemImage: "rectangle.on.rectangle.angled")
+                ContentUnavailableView(store.t("演示文稿暂无幻灯片内容"), systemImage: "rectangle.on.rectangle.angled")
             } else {
                 let safeIdx = min(max(0, selectedSlideIdx), slides.count - 1)
                 HStack {
@@ -407,7 +427,7 @@ struct DeliveredFileViewer: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.orange)
                     Spacer()
-                    Text("第 \(safeIdx + 1) / \(slides.count) 页")
+                    Text(String(format: store.t("第 %@ / %@ 页"), "\(safeIdx + 1)", "\(slides.count)"))
                         .font(.caption.weight(.semibold).monospacedDigit())
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 10)
@@ -477,7 +497,7 @@ struct DeliveredFileViewer: View {
 
                                 if let notes = slide.notes, !notes.isEmpty {
                                     VStack(alignment: .leading, spacing: 6) {
-                                        Label("演讲者备注", systemImage: "text.bubble")
+                                        Label(store.t("演讲者备注"), systemImage: "text.bubble")
                                             .font(.caption.weight(.semibold))
                                             .foregroundStyle(accent)
                                         Text(notes)
@@ -541,7 +561,7 @@ struct DeliveredFileViewer: View {
         let accent = Color(dsh: store.activeAccent.seed)
         return VStack(spacing: 0) {
             if sheets.isEmpty {
-                ContentUnavailableView("表格暂无数据", systemImage: "tablecells")
+                ContentUnavailableView(store.t("表格暂无数据"), systemImage: "tablecells")
             } else {
                 let safeIdx = min(max(0, selectedSheetIdx), sheets.count - 1)
                 let sheet = sheets[safeIdx]
@@ -564,7 +584,7 @@ struct DeliveredFileViewer: View {
                             }
                         }
                     }
-                    Text("\(sheet.rows.count) 行 × \(sheet.columnCount) 列")
+                    Text(String(format: store.t("%@ 行 × %@ 列"), "\(sheet.rows.count)", "\(sheet.columnCount)"))
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .fixedSize()
@@ -679,7 +699,7 @@ struct DeliveredFileViewer: View {
                     }
                 }
 
-                Button("倍速 \(String(format: "%.1f×", audioRate))") {
+                Button(String(format: store.t("倍速 %@"), "\(String(format: "%.1f×", audioRate))")) {
                     audioRate = audioRate == 1.0 ? 1.5 : (audioRate == 1.5 ? 2.0 : 1.0)
                     if isPlayingAudio { mediaPlayer?.rate = audioRate }
                 }
@@ -730,7 +750,7 @@ struct DeliveredFileViewer: View {
             } else if isLoadingPreviewImage {
                 ProgressView()
             } else {
-                ContentUnavailableView("无法解码图片", systemImage: "photo.badge.exclamationmark")
+                ContentUnavailableView(store.t("无法解码图片"), systemImage: "photo.badge.exclamationmark")
             }
         }
         .task(id: file.id) {
@@ -752,9 +772,10 @@ struct DeliveredFileViewer: View {
     private func saveImageToPhotos() {
         #if canImport(UIKit)
         if let img = loadedPreviewImage {
-            UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
-            savedPhoto = true
-            store.showToast("已保存到系统相册")
+            savePhoto(img, report: { store.showToast($0) }) {
+                savedPhoto = true
+                store.showToast(store.t("已保存到系统相册"))
+            }
             return
         }
         guard let url = fileURL else { return }
@@ -764,18 +785,18 @@ struct DeliveredFileViewer: View {
                 return UIImage(data: data)
             }.value
             guard let img else { return }
-            UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
-            savedPhoto = true
-            store.showToast("已保存到系统相册")
+            savePhoto(img, report: { store.showToast($0) }) {
+                savedPhoto = true
+                store.showToast(store.t("已保存到系统相册"))
+            }
         }
         #endif
     }
 
     /// Lightweight ZIP central-directory reader (pure Swift, zero external dependencies).
     private func zipArchiveView(url: URL) -> some View {
-        let entries = parseZipEntryNames(url: url)
         return List {
-            Section("压缩包内容（\(entries.count) 项）") {
+            Section(String(format: store.t("压缩包内容（%@ 项）"), "\(entries.count)")) {
                 if entries.isEmpty {
                     Text(store.t("未能读取压缩包条目或文件为空")).foregroundStyle(.secondary)
                 } else {
@@ -796,33 +817,15 @@ struct DeliveredFileViewer: View {
             }
         }
         .scrollContentBackground(.hidden)
-    }
-
-    private func parseZipEntryNames(url: URL) -> [(name: String, size: Int64)] {
-        guard let data = try? Data(contentsOf: url), data.count >= 22 else { return [] }
-        let bytes = [UInt8](data)
-        var results: [(String, Int64)] = []
-        var i = 0
-        // Scan central directory headers (PK\x01\x02)
-        while i + 46 <= bytes.count {
-            if bytes[i] == 0x50 && bytes[i + 1] == 0x4B && bytes[i + 2] == 0x01 && bytes[i + 3] == 0x02 {
-                let uncompSize = Int64(UInt32(bytes[i + 24]) | (UInt32(bytes[i + 25]) << 8) | (UInt32(bytes[i + 26]) << 16) | (UInt32(bytes[i + 27]) << 24))
-                let nameLen = Int(UInt16(bytes[i + 28]) | (UInt16(bytes[i + 29]) << 8))
-                let extraLen = Int(UInt16(bytes[i + 30]) | (UInt16(bytes[i + 31]) << 8))
-                let commentLen = Int(UInt16(bytes[i + 32]) | (UInt16(bytes[i + 33]) << 8))
-                let nameStart = i + 46
-                if nameStart + nameLen <= bytes.count {
-                    let nameData = Data(bytes[nameStart..<(nameStart + nameLen)])
-                    if let name = String(data: nameData, encoding: .utf8) {
-                        results.append((name, uncompSize))
-                    }
-                    i = nameStart + nameLen + extraLen + commentLen
-                    continue
-                }
+        .task(id: url) {
+            do {
+                entries = try await Task.detached {
+                    MiniZipReader.entryNames(from: try Data(contentsOf: url, options: .mappedIfSafe))
+                }.value
+            } catch {
+                store.showToast(error.localizedDescription)
             }
-            i += 1
         }
-        return results
     }
 }
 
@@ -938,7 +941,7 @@ struct InAppBrowserView: View {
     @Environment(\.openURL) private var openURL
     @State private var addressText: String
     @State private var currentURL: URL
-    @State private var pageTitle: String = "内置浏览器"
+    @State private var pageTitle: String = L10n.t("内置浏览器", lang: AppStore.savedLanguage)
     @State private var canGoBack = false
     @State private var canGoForward = false
     @State private var isLoading = false
@@ -964,7 +967,7 @@ struct InAppBrowserView: View {
                     Image(systemName: currentURL.scheme == "https" ? "lock.fill" : "globe")
                         .font(.caption)
                         .foregroundStyle(currentURL.scheme == "https" ? .green : .secondary)
-                    TextField("输入网址或搜索内容…", text: $addressText)
+                    TextField(store.t("输入网址或搜索内容…"), text: $addressText)
                         .font(.footnote)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -1020,7 +1023,8 @@ struct InAppBrowserView: View {
     private func navigateToAddress() {
         let trimmed = addressText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        if let url = URL(string: trimmed), url.scheme != nil {
+        if let url = URL(string: trimmed), let scheme = url.scheme {
+            guard ["http", "https"].contains(scheme.lowercased()) else { return }
             triggerNav = .load(url)
         } else if trimmed.contains(".") && !trimmed.contains(" "), let url = URL(string: "https://\(trimmed)") {
             triggerNav = .load(url)
@@ -1072,7 +1076,7 @@ private struct BrowserWebViewBridge: UIViewRepresentable {
         }
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             parent.isLoading = false
-            parent.pageTitle = webView.title?.isEmpty == false ? webView.title! : "内置浏览器"
+            parent.pageTitle = webView.title?.isEmpty == false ? webView.title! : L10n.t("内置浏览器", lang: AppStore.savedLanguage)
             if let u = webView.url {
                 parent.currentURL = u
                 parent.addressText = u.absoluteString

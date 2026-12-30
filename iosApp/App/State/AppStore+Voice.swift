@@ -1,3 +1,4 @@
+import Speech
 import DSHarnessCore
 import Foundation
 
@@ -23,6 +24,7 @@ extension AppStore {
     }
 
     func updateLiveVoiceSettings(_ next: LiveVoiceSettings) {
+        NativeSpeechSpeaker.clearCloudBlock(for: next.engine)
         liveVoiceSettings = next
         if let data = try? JSONEncoder().encode(next) {
             userDefaults.set(data, forKey: Keys.liveVoiceSettings)
@@ -47,6 +49,7 @@ extension AppStore {
     }
 
     func saveTTSApiKey(_ key: String, for engine: TTSEngineKind) {
+        NativeSpeechSpeaker.clearCloudBlock(for: engine)
         guard engine != .system else { return }
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
@@ -59,6 +62,7 @@ extension AppStore {
     /// Consumes a one-shot device-provisioned voice config (`Application Support/DSHarnessGo/pending_voice_setup.json`),
     /// imports the API key securely into Apple Keychain, updates `liveVoiceSettings`, and immediately deletes the file.
     func applyPendingVoiceBootstrapIfNeeded() {
+        #if DEBUG
         struct PendingVoiceSetup: Decodable {
             let engine: String
             let modelId: String?
@@ -71,8 +75,9 @@ extension AppStore {
         let fileURL = appSupport
             .appendingPathComponent("DSHarnessGo", isDirectory: true)
             .appendingPathComponent("pending_voice_setup.json")
-        guard FileManager.default.fileExists(atPath: fileURL.path),
-              let data = try? Data(contentsOf: fileURL),
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        guard let data = try? Data(contentsOf: fileURL),
               let setup = try? JSONDecoder().decode(PendingVoiceSetup.self, from: data),
               let engineKind = TTSEngineKind(rawValue: setup.engine) else {
             return
@@ -86,7 +91,7 @@ extension AppStore {
         if let key = setup.apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
             saveTTSApiKey(key, for: engineKind)
         }
-        try? FileManager.default.removeItem(at: fileURL)
+        #endif
     }
 
     func resolvedTTSApiKey(for settings: LiveVoiceSettings? = nil) -> String {
@@ -103,11 +108,14 @@ extension AppStore {
         let engine = liveVoiceSettings.engine
         if engine == .system { return false }
         if engine.isOnDevice {
-            return resolvedOnDeviceModelDir(for: engine) != nil
+            let available = engine == .onDeviceOmniVoice
+                ? OnDeviceVoiceEngine.isOmniVoiceRuntimeAvailable
+                : OnDeviceVoiceEngine.isSherpaOnnxRuntimeAvailable
+            return available && resolvedOnDeviceModelDir(for: engine) != nil
         }
         let base = liveVoiceSettings.effectiveBaseURL.lowercased()
-        let isSelfHosted = base.contains("127.0.0.1") || base.contains("localhost") || base.contains("192.168.") || base.contains("10.")
-            || (engine == .fishAudio && !base.contains("fish.audio"))
+        let isSelfHosted = ExpressiveTTSClient.isLocal(base)
+            || (engine == .fishAudio && !ExpressiveTTSClient.isFishCloud(base))
         return isSelfHosted || !resolvedTTSApiKey().isEmpty
     }
 
@@ -157,6 +165,7 @@ extension AppStore {
 
     /// Returns the local directory for the installed SenseVoice 5-language offline ASR pack (if present).
     var resolvedSenseVoiceModelDir: URL? {
+        guard OnDeviceVoiceEngine.isSherpaOnnxRuntimeAvailable else { return nil }
         let id = OnDeviceVoiceModelCatalog.senseVoiceMultilingualASR.id
         return installedVoicePackIds.contains(id) ? voiceModelDirectory(for: id) : nil
     }
@@ -340,9 +349,7 @@ extension AppStore {
         let docs = storageRootURL
             ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        let root = docs.appendingPathComponent("dsh-voices", isDirectory: true)
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        return root
+        return privateDirectory(migrating: docs.appendingPathComponent("dsh-voices", isDirectory: true))
     }
 
     func voiceReferenceAudioURL(for voice: VoiceProfile) -> URL? {
@@ -658,6 +665,7 @@ extension AppStore {
     /// an untruncated long audio file (mismatched with the saved WAV duration) or cut mid-word at 15.0s:
     /// trims cleanly to a natural silence valley (<= 12.8s) and re-transcribes that exact trimmed WAV!
     func repairMismatchedCustomVoicesIfNeeded() async {
+        guard SFSpeechRecognizer.authorizationStatus() == .authorized else { return }
         let speechLocale = resolvedSpeechLocale
         let snapshot = liveVoiceSettings.customVoices
         guard !snapshot.isEmpty else { return }

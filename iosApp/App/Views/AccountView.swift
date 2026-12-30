@@ -27,7 +27,7 @@ struct AccountView: View {
     @State private var showConfirmPassword = false
     @State private var codeInput = ""
     @State private var challengeId = ""
-    @State private var verifiedProof = ""
+    @State private var verifiedProof: RegistrationProof?
     @State private var resendCountdown = 0
     @State private var statusMessage: String?
     @State private var statusIsError = false
@@ -106,7 +106,7 @@ struct AccountView: View {
         .sheet(isPresented: $showDeleteAccountSheet) {
             deleteAccountSheet
         }
-        .alert("核对安全码并连接电脑", isPresented: Binding(get: { pendingConnectDevice != nil }, set: { if !$0 { pendingConnectDevice = nil } })) {
+        .alert(store.t("核对安全码并连接电脑"), isPresented: Binding(get: { pendingConnectDevice != nil }, set: { if !$0 { pendingConnectDevice = nil } })) {
             Button(store.t("取消"), role: .cancel) { pendingConnectDevice = nil }
             Button(store.t("确认连接")) {
                 if let dev = pendingConnectDevice {
@@ -118,7 +118,7 @@ struct AccountView: View {
                             try await store.connectAccountRelayComputer(dev)
                         } catch {
                             statusIsError = true
-                            statusMessage = "中继连接失败：\(error.localizedDescription)"
+                            statusMessage = String(format: store.t("中继连接失败：%@"), "\(error.localizedDescription)")
                             store.showToast(statusMessage!)
                         }
                     }
@@ -126,10 +126,10 @@ struct AccountView: View {
             }
         } message: {
             if let dev = pendingConnectDevice {
-                Text("设备：\(dev.name)\n安全码：\(dev.remote?.safetyCode ?? "待验证")\n\n请确认与电脑端「DSHarness Go 互联插件」显示的安全码一致。")
+                Text(String(format: store.t("设备：%@\n安全码：%@\n\n请确认与电脑端「DSHarness Go 互联插件」显示的安全码一致。"), "\(dev.name)", "\(dev.remote?.safetyCode ?? store.t("待验证"))"))
             }
         }
-        .alert("移除登录设备", isPresented: Binding(get: { pendingRemoveDevice != nil }, set: { if !$0 { pendingRemoveDevice = nil } })) {
+        .alert(store.t("移除登录设备"), isPresented: Binding(get: { pendingRemoveDevice != nil }, set: { if !$0 { pendingRemoveDevice = nil } })) {
             Button(store.t("取消"), role: .cancel) { pendingRemoveDevice = nil }
             Button(store.t("移除"), role: .destructive) {
                 if let dev = pendingRemoveDevice {
@@ -139,18 +139,27 @@ struct AccountView: View {
             }
         } message: {
             if let dev = pendingRemoveDevice {
-                Text("确定要从账号设备列表中移除「\(dev.name)」吗？")
+                Text(String(format: store.t("确定要从账号设备列表中移除「%@」吗？"), "\(dev.name)"))
+            }
+        }
+        .onChange(of: emailInput) { _, _ in
+            if authMode == 1 {
+                challengeId = ""
+                verifiedProof = nil
+                codeInput = ""
+                statusMessage = nil
             }
         }
         .onChange(of: avatarPickerItem) { _, item in
             guard let item else { return }
             Task {
-                if let data = try? await item.loadTransferable(type: Data.self) {
+                do {
+                    guard let data = try await item.loadTransferable(type: Data.self) else { throw CocoaError(.fileReadCorruptFile) }
                     #if canImport(UIKit)
                     let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.78) ?? data
-                    try? await store.uploadAccountAvatar(jpegData: jpeg)
+                    try await store.uploadAccountAvatar(jpegData: jpeg)
                     #endif
-                }
+                } catch { store.showToast(error.localizedDescription) }
             }
         }
     }
@@ -240,7 +249,7 @@ struct AccountView: View {
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.primary)
                                 if let hint = store.expiredAccountDisplayHint {
-                                    Text("原登录账号：\(hint.nickname)（\(hint.username)），已自动清除失效凭证并保留本地聊天与文件。")
+                                    Text(String(format: store.t("原登录账号：%@（%@），已自动清除失效凭证并保留本地聊天与文件。"), "\(hint.nickname)", "\(hint.username)"))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -414,7 +423,7 @@ struct AccountView: View {
             confirmPasswordInput = ""
             codeInput = ""
             challengeId = ""
-            verifiedProof = ""
+            verifiedProof = nil
         }
     }
 
@@ -463,7 +472,7 @@ struct AccountView: View {
 
             authLabeledField(
                 label: store.t("用户名"),
-                placeholder: store.t("设置一个用户名（4–20 位字母或数字）"),
+                placeholder: store.t("4–20 位英文字母、数字或下划线"),
                 text: $usernameInput,
                 focus: .username,
                 keyboard: .asciiCapable,
@@ -668,13 +677,13 @@ struct AccountView: View {
                 .foregroundStyle(dark ? Color.white.opacity(0.90) : Color(hex: 0x1F2937))
 
             HStack(spacing: 10) {
-                TextField(store.t("6 位验证码"), text: $codeInput)
+                TextField(verifiedProof == nil ? store.t("6 位验证码") : store.t("邮箱已验证"), text: $codeInput)
                     .keyboardType(.numberPad)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.system(size: 16))
                     .focused($focusedField, equals: .code)
-                    .disabled(isBusy)
+                    .disabled(isBusy || verifiedProof != nil)
                     .padding(.horizontal, 16)
                     .frame(height: 52)
                     .background(
@@ -700,12 +709,14 @@ struct AccountView: View {
                                 purpose: purpose
                             )
                             challengeId = ch.challengeId
+                            verifiedProof = nil
+                            codeInput = ""
                             resendCountdown = max(60, ch.retryAfter)
                             statusIsError = false
-                            statusMessage = "验证码已发送至 \(emailInput)"
+                            statusMessage = String(format: store.t("验证码已发送至 %@"), "\(emailInput)")
                         } catch {
                             statusIsError = true
-                            statusMessage = error.localizedDescription
+                            statusMessage = store.t(error.localizedDescription)
                         }
                     }
                 } label: {
@@ -908,11 +919,11 @@ struct AccountView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(dev.name)
                                 .font(.subheadline.weight(.semibold))
-                            Text("\(dev.platform) · \(dev.online ? "在线" : "离线")")
+                            Text("\(dev.platform) · \(dev.online ? store.t("在线") : store.t("离线"))")
                                 .font(.caption)
                                 .foregroundStyle(dev.online ? .green : .secondary)
                             if let code = dev.remote?.safetyCode {
-                                Text("安全码：\(code)")
+                                Text(String(format: store.t("安全码：%@"), "\(code)"))
                                     .font(.caption2.monospaced())
                                     .foregroundStyle(.tertiary)
                             }
@@ -983,7 +994,7 @@ struct AccountView: View {
                 }
 
                 Section(store.t("输入当前登录密码以确认")) {
-                    SecureField("当前密码", text: $deletePasswordInput)
+                    SecureField(store.t("当前密码"), text: $deletePasswordInput)
                 }
 
                 if let msg = deleteStatusMessage {
@@ -1001,9 +1012,9 @@ struct AccountView: View {
                                 let deletedOnServer = try await store.deleteAccount(password: deletePasswordInput)
                                 showDeleteAccountSheet = false
                                 if deletedOnServer {
-                                    store.showToast("账号已永久注销并清除本地凭证")
+                                    store.showToast(store.t("账号已永久注销并清除本地凭证"))
                                 } else {
-                                    store.showToast("已清除本机登录数据；如需人工加速彻底销毁云端档案，请联系 contact@xmmgd.top")
+                                    store.showToast(store.t("已清除本机登录数据；如需人工加速彻底销毁云端档案，请联系 contact@xmmgd.top"))
                                 }
                             } catch {
                                 deleteStatusMessage = error.localizedDescription
@@ -1047,8 +1058,8 @@ struct AccountView: View {
                 Text(store.t("确认批准电脑端登录？"))
                     .font(.title3.weight(.bold))
                 VStack(spacing: 6) {
-                    Text("设备：\(preview.deviceName) (\(preview.platform))").font(.subheadline)
-                    Text("确认码：\(preview.confirmCode)")
+                    Text(String(format: store.t("设备：%@ (%@)"), "\(preview.deviceName)", "\(preview.platform)")).font(.subheadline)
+                    Text(String(format: store.t("确认码：%@"), "\(preview.confirmCode)"))
                         .font(.title2.monospaced().weight(.bold))
                         .foregroundStyle(accentColor)
                         .padding(.horizontal, 16)
@@ -1063,11 +1074,11 @@ struct AccountView: View {
                                 scanToken: preview.token,
                                 approve: true
                             )
-                            store.showToast("已批准电脑端登录")
+                            store.showToast(store.t("已批准电脑端登录"))
                             qrPreview = nil
                             await store.refreshAccountDevices()
                         } catch {
-                            store.showToast("批准失败：\(error.localizedDescription)")
+                            store.showToast(String(format: store.t("批准失败：%@"), "\(error.localizedDescription)"))
                         }
                     }
                 } label: {
@@ -1092,8 +1103,8 @@ struct AccountView: View {
         NavigationStack {
             Form {
                 Section(store.t("个人资料")) {
-                    TextField("昵称", text: $editNickname)
-                    TextField("个人简介", text: $editBio, axis: .vertical).lineLimit(2...4)
+                    TextField(store.t("昵称"), text: $editNickname)
+                    TextField(store.t("个人简介"), text: $editBio, axis: .vertical).lineLimit(2...4)
                 }
             }
             .navigationTitle(store.t("编辑资料"))
@@ -1103,8 +1114,10 @@ struct AccountView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(store.t("保存")) {
                         Task {
-                            try? await store.updateAccountProfile(nickname: editNickname, bio: editBio)
-                            showProfileEditor = false
+                            do {
+                                try await store.updateAccountProfile(nickname: editNickname, bio: editBio)
+                                showProfileEditor = false
+                            } catch { store.showToast(error.localizedDescription) }
                         }
                     }
                     .bold()
@@ -1120,7 +1133,7 @@ struct AccountView: View {
             return
         }
         guard let qr = AccountLoginQR.parse(scanned) else {
-            store.showToast("未识别到有效的账号登录二维码")
+            store.showToast(store.t("未识别到有效的账号登录二维码"))
             return
         }
         Task {
@@ -1128,12 +1141,13 @@ struct AccountView: View {
                 let preview = try await store.previewAccountQRLogin(qr)
                 qrPreview = preview
             } catch {
-                store.showToast("解析登录二维码失败：\(error.localizedDescription)")
+                store.showToast(String(format: store.t("解析登录二维码失败：%@"), "\(error.localizedDescription)"))
             }
         }
     }
 
     private func submitAuth() async {
+        guard !isBusy else { return }
         submittedValidation = true
         statusMessage = nil
         statusIsError = false
@@ -1142,34 +1156,37 @@ struct AccountView: View {
                 return
             }
         } else {
-            if authMode == 1 && usernameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if authMode == 1 && !AccountClient.isValidUsername(usernameInput) {
                 statusIsError = true
-                statusMessage = "请输入用户名"
+                statusMessage = usernameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? store.t("请输入用户名")
+                    : store.t("用户名须为 4–20 位英文字母、数字或下划线。")
+                focusedField = .username
                 return
             }
             if emailInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 statusIsError = true
-                statusMessage = "请输入邮箱地址"
+                statusMessage = store.t("请输入邮箱地址")
                 return
             }
-            if challengeId.isEmpty {
+            if verifiedProof == nil && challengeId.isEmpty {
                 statusIsError = true
-                statusMessage = "请先点击「获取验证码」获取邮箱验证码"
+                statusMessage = store.t("请先点击「获取验证码」获取邮箱验证码")
                 return
             }
-            if codeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if verifiedProof == nil && codeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 statusIsError = true
-                statusMessage = "请输入收到的邮箱验证码"
+                statusMessage = store.t("请输入收到的邮箱验证码")
                 return
             }
             if passwordInput.count < 8 {
                 statusIsError = true
-                statusMessage = "密码长度至少需要 8 位"
+                statusMessage = store.t("密码长度至少需要 8 位")
                 return
             }
             if passwordInput != confirmPasswordInput {
                 statusIsError = true
-                statusMessage = "两次输入的密码不一致"
+                statusMessage = store.t("两次输入的密码不一致")
                 return
             }
         }
@@ -1179,20 +1196,44 @@ struct AccountView: View {
             if authMode == 0 {
                 try await store.loginAccount(serverUrl: AccountClient.defaultServer, account: accountInput, password: passwordInput)
             } else if authMode == 1 {
-                let proof = try await store.accountClient.verifyCode(serverUrl: AccountClient.defaultServer, challengeId: challengeId, code: codeInput)
-                try await store.registerAccount(serverUrl: AccountClient.defaultServer, username: usernameInput, email: emailInput, password: passwordInput, nickname: usernameInput, proof: proof.proof)
+                let proof = try await RegistrationProof.resolve(verifiedProof) {
+                    try await store.accountClient.verifyCode(serverUrl: AccountClient.defaultServer, challengeId: challengeId, code: codeInput)
+                }
+                verifiedProof = proof
+                challengeId = ""
+                codeInput = ""
+                try await store.registerAccount(serverUrl: AccountClient.defaultServer, username: usernameInput, email: emailInput, password: passwordInput, nickname: usernameInput, proof: proof.token)
+                verifiedProof = nil
             } else {
                 let proof = try await store.accountClient.verifyCode(serverUrl: AccountClient.defaultServer, challengeId: challengeId, code: codeInput)
                 try await store.accountClient.resetPassword(serverUrl: AccountClient.defaultServer, email: emailInput, password: passwordInput, proof: proof.proof)
                 statusIsError = false
-                statusMessage = "密码已重置，请使用新密码登录。"
+                statusMessage = store.t("密码已重置，请使用新密码登录。")
                 authMode = 0
                 passwordInput = ""
                 confirmPasswordInput = ""
             }
         } catch {
+            if case AccountClientError.httpError(_, "verification_required") = error {
+                verifiedProof = nil
+            }
             statusIsError = true
-            statusMessage = error.localizedDescription
+            statusMessage = store.t(error.localizedDescription)
         }
+    }
+}
+
+struct RegistrationProof {
+    let token: String
+    let expiresAt: Date
+
+    @MainActor
+    static func resolve(_ cached: Self?, verify: () async throws -> AccountProof) async throws -> Self {
+        if let cached {
+            guard cached.expiresAt > Date() else { throw AccountClientError.httpError(400, "verification_required") }
+            return cached
+        }
+        let proof = try await verify()
+        return Self(token: proof.proof, expiresAt: Date().addingTimeInterval(TimeInterval(proof.expiresIn)))
     }
 }

@@ -22,6 +22,7 @@ extension AppStore {
         automationTasks.removeAll { $0.id == id }
         removeAutomationNotifications(for: id)
         persistAutomations()
+        scheduleNextBackgroundAutomationRefresh()
     }
 
     func toggleAutomationTask(_ id: String) {
@@ -50,7 +51,7 @@ extension AppStore {
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.automationBGTaskId)
             return
         }
-        let req = BGAppRefreshTaskRequest(identifier: Self.automationBGTaskId)
+        let req = BGProcessingTaskRequest(identifier: Self.automationBGTaskId)
         req.earliestBeginDate = max(Date(timeIntervalSinceNow: 15 * 60), earliestDate)
         try? BGTaskScheduler.shared.submit(req)
     }
@@ -83,6 +84,7 @@ extension AppStore {
 
         let run = AutomationRunRecord(taskId: task.id, title: task.title, model: task.model, conversationId: conv.id)
         automationRuns.insert(run, at: 0)
+        if automationRuns.count > 50 { automationRuns.removeLast() }
         persistAutomations()
 
         guard let provider = providers.first(where: { $0.id == task.providerId }) else {
@@ -107,7 +109,8 @@ extension AppStore {
             allowImage: canWriteImages,
             allowMusic: false,
             allowVideo: false,
-            allowSystemActions: false
+            allowSystemActions: false,
+            allowPlaceSearch: task.allowNetwork
         )
 
         var collected = ""
@@ -147,7 +150,8 @@ extension AppStore {
                     let t0 = Date()
                     let res = await executeAgentTool(
                         call: call,
-                        permission: task.allowWrite ? .auto : .readOnly,
+                        permission: .auto,
+                        automation: true,
                         allowWrite: task.allowWrite,
                         allowNetwork: task.allowNetwork,
                         allowImage: canWriteImages,
@@ -191,7 +195,7 @@ extension AppStore {
         guard let idx = automationRuns.firstIndex(where: { $0.id == runId }) else { return }
         automationRuns[idx].status = status
         automationRuns[idx].finishedAt = Date()
-        automationRuns[idx].outputPreview = output
+        automationRuns[idx].outputPreview = String(output.prefix(2000))
         persistAutomations()
     }
 

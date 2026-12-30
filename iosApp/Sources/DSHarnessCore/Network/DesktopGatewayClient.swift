@@ -9,10 +9,12 @@ import Security
 final class DesktopGatewayTLSDelegate: NSObject, URLSessionDelegate, Sendable {
     private let expectedInstanceHex: String?
     private let pinnedCADER: Data?
+    let hasPin: Bool
     private let allowBootstrapCAFetch: Bool
 
     init(expectedInstanceHex: String?, caBase64: String? = nil, allowBootstrapCAFetch: Bool = false) {
-        self.expectedInstanceHex = expectedInstanceHex?.lowercased()
+        hasPin = caBase64 != nil || expectedInstanceHex != nil
+        self.expectedInstanceHex = caBase64 == nil ? expectedInstanceHex?.lowercased() : nil
         if let caBase64, let der = Data(base64Encoded: caBase64), der.count <= 16_384 {
             let digest = SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
             if expectedInstanceHex == nil || digest == expectedInstanceHex?.lowercased() {
@@ -36,39 +38,33 @@ final class DesktopGatewayTLSDelegate: NSObject, URLSessionDelegate, Sendable {
             completionHandler(.performDefaultHandling, nil)
             return
         }
-        if allowBootstrapCAFetch {
-            completionHandler(.useCredential, URLCredential(trust: trust))
-            return
-        }
-        // 1. Strict private-CA trust anchor pinning (matches Android TrustManagerFactory + validateCa)
-        if let der = pinnedCADER, let caCert = SecCertificateCreateWithData(nil, der as CFData) {
-            SecTrustSetAnchorCertificates(trust, [caCert] as CFArray)
-            SecTrustSetAnchorCertificatesOnly(trust, true)
-            var evalErr: CFError?
-            if SecTrustEvaluateWithError(trust, &evalErr) {
-                completionHandler(.useCredential, URLCredential(trust: trust))
-                return
-            }
-            completionHandler(.cancelAuthenticationChallenge, nil)
-            return
-        }
-        guard let expectedHex = expectedInstanceHex else {
+        if !hasPin && !allowBootstrapCAFetch {
             completionHandler(.performDefaultHandling, nil)
-            return
-        }
-        guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate] else {
+        } else if hasPin ? accepts(trust) : allowBootstrapCAFetch {
+            completionHandler(.useCredential, URLCredential(trust: trust))
+        } else {
             completionHandler(.cancelAuthenticationChallenge, nil)
-            return
         }
-        for cert in chain {
-            let der = SecCertificateCopyData(cert) as Data
-            let digest = SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
-            if digest == expectedHex {
-                completionHandler(.useCredential, URLCredential(trust: trust))
-                return
+    }
+
+    func accepts(_ trust: SecTrust) -> Bool {
+        guard hasPin else { return SecTrustEvaluateWithError(trust, nil) }
+        let anchor: SecCertificate?
+        if let pinnedCADER {
+            anchor = SecCertificateCreateWithData(nil, pinnedCADER as CFData)
+        } else if let expectedInstanceHex,
+                  let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate] {
+            anchor = chain.first {
+                let der = SecCertificateCopyData($0) as Data
+                return SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined() == expectedInstanceHex
             }
+        } else {
+            return false
         }
-        completionHandler(.performDefaultHandling, nil)
+        guard let anchor,
+              SecTrustSetAnchorCertificates(trust, [anchor] as CFArray) == errSecSuccess,
+              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess else { return false }
+        return SecTrustEvaluateWithError(trust, nil)
     }
 }
 
@@ -169,12 +165,14 @@ public actor DesktopGatewayClient {
                 let port = try await proxy.start()
                 self.relayProxy = proxy
                 self.relayPort = port
+                self.session.invalidateAndCancel()
                 self.session = Self.makeSession(delegate: delegate, relay: true)
                 return
             } catch {
                 // Fall through to direct session; next ensureRelayHealthy() call will retry restarting relay
             }
         }
+        self.session.invalidateAndCancel()
         self.session = Self.makeSession(delegate: delegate, relay: false)
     }
 
@@ -205,6 +203,7 @@ public actor DesktopGatewayClient {
                 )
                 self.relayProxy = proxy
                 self.relayPort = port
+                self.session.invalidateAndCancel()
                 self.session = Self.makeSession(delegate: delegate, relay: true)
                 oldSession.invalidateAndCancel()
             } catch {
@@ -300,6 +299,7 @@ public actor DesktopGatewayClient {
             self.inFlightRenew = nil
             self.inFlightRelayRestart = nil
             self.credential = cred
+            self.session.invalidateAndCancel()
             self.session = relaySession
             return cred
         } catch {
@@ -394,6 +394,7 @@ public actor DesktopGatewayClient {
         )
         self.inFlightRenew = nil
         self.credential = cred
+        self.session.invalidateAndCancel()
         self.session = pinnedSession
         return cred
     }
@@ -939,7 +940,7 @@ public actor DesktopGatewayClient {
     }
 
     private func encodeSegment(_ segment: String) -> String {
-        segment.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? segment
+        segment.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? segment
     }
 
     /// Strict RFC 3986 query value encoder so paths containing `&`, `+`, `=`, `?`, `#`, spaces, or CJK characters never corrupt query strings.
@@ -973,6 +974,7 @@ public actor DesktopGatewayClient {
             delegate: DesktopGatewayTLSDelegate(expectedInstanceHex: nil, allowBootstrapCAFetch: true),
             delegateQueue: nil
         )
+        defer { bootstrap.invalidateAndCancel() }
         let (der, response) = try await bootstrap.data(from: url)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode), der.count <= 16_384 else {
             throw DesktopGatewayError.unsupportedGateway

@@ -98,7 +98,7 @@ struct ChatMessageRow: View {
                                     #if os(iOS)
                                     UIPasteboard.general.string = formula.latex
                                     #endif
-                                    onShowToast?("已复制公式 LaTeX")
+                                    onShowToast?(L10n.t("已复制公式 LaTeX", lang: language))
                                 } label: {
                                     Label(L10n.t("复制公式", lang: language), systemImage: "doc.on.doc")
                                 }
@@ -220,8 +220,8 @@ struct ChatMessageRow: View {
                 } else if message.isInterrupted && message.errorBanner == nil {
                     HStack(spacing: 6) {
                         Image(systemName: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
-                        let secStr = message.durationSeconds.map { String(format: " · 用时 %.1f 秒", $0) } ?? ""
-                        Text("已中断\(secStr)").font(.caption.weight(.medium)).foregroundStyle(.orange)
+                        let secStr = message.durationSeconds.map { String(format: L10n.t(" · 用时 %.1f 秒", lang: language), $0) } ?? ""
+                        Text(String(format: L10n.t("已中断%@", lang: language), "\(secStr)")).font(.caption.weight(.medium)).foregroundStyle(.orange)
                     }
                 }
 
@@ -252,10 +252,10 @@ struct ChatMessageRow: View {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 6) {
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                            Text("请求未能完成").font(.subheadline.weight(.bold))
+                            Text(L10n.t("请求未能完成", lang: language)).font(.subheadline.weight(.bold))
                             Spacer()
                             if isLatestAssistant {
-                                Button("重试") { onRegenerate() }
+                                Button(L10n.t("重试", lang: language)) { onRegenerate() }
                                     .font(.caption.weight(.bold))
                                     .foregroundStyle(accentColor)
                             }
@@ -284,7 +284,7 @@ struct ChatMessageRow: View {
                         onShowToast: onShowToast
                     )
                     if isHuge {
-                        Button("展开完整内容（共 \(displayBody.count) 字）") {
+                        Button(String(format: L10n.t("展开完整内容（共 %@ 字）", lang: language), "\(displayBody.count)")) {
                             expandLongMessage = true
                         }
                         .font(.caption.weight(.semibold))
@@ -324,6 +324,9 @@ struct ChatMessageRow: View {
                 }
 
                 // 5c. ChatGPT-Parity Interactive Place Recommendation Cards (tap to open in 高德地图 / 百度 / Google / Apple Maps)
+                if let weather = message.weatherCard {
+                    LiveWeatherCardView(snapshot: weather, dark: dark)
+                }
                 if !message.deliveredPlaces.isEmpty {
                     LivePlaceCardsSection(
                         places: message.deliveredPlaces,
@@ -339,7 +342,7 @@ struct ChatMessageRow: View {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 6) {
                             Image(systemName: "shippingbox.fill").font(.caption).foregroundStyle(accentColor)
-                            Text("交付了 \(message.deliveredFiles.count) 个文件")
+                            Text(String(format: L10n.t("交付了 %@ 个文件", lang: language), "\(message.deliveredFiles.count)"))
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
                         }
@@ -361,12 +364,12 @@ struct ChatMessageRow: View {
                                 .buttonStyle(.plain)
 
                                 Menu {
-                                    Button("应用内预览", systemImage: "eye") { onOpenFile(file) }
+                                    Button(L10n.t("应用内预览", lang: language), systemImage: "eye") { onOpenFile(file) }
                                     if file.name.lowercased().hasSuffix(".dshgo.json") {
-                                        Button("安装为 DSH 插件", systemImage: "puzzlepiece.extension") { onInstallPluginFile(file) }
+                                        Button(L10n.t("安装为 DSH 插件", lang: language), systemImage: "puzzlepiece.extension") { onInstallPluginFile(file) }
                                     }
                                     if let u = file.resolvedLocalURL {
-                                        ShareLink(item: u) { Label("分享 / 导出", systemImage: "square.and.arrow.up") }
+                                        ShareLink(item: u) { Label(L10n.t("分享 / 导出", lang: language), systemImage: "square.and.arrow.up") }
                                     }
                                 } label: {
                                     Image(systemName: "ellipsis")
@@ -485,17 +488,17 @@ struct ChatMessageRow: View {
 
     private func reasoningHeaderSummary(reasoning: String) -> String {
         if message.isInterrupted {
-            let secStr = message.durationSeconds.map { String(format: " · %.1f 秒", $0) } ?? ""
-            return "已中断深度思考\(secStr)"
+            let secStr = message.durationSeconds.map { String(format: L10n.t(" · %.1f 秒", lang: language), $0) } ?? ""
+            return String(format: L10n.t("已中断深度思考%@", lang: language), "\(secStr)")
         }
         if isActivelyStreaming {
-            let previewLine = reasoning.split(whereSeparator: \.isNewline).last.map(String.init) ?? "深度思考中…"
+            let previewLine = reasoning.split(whereSeparator: \.isNewline).last.map(String.init) ?? L10n.t("深度思考中…", lang: language)
             return previewLine.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         if let sec = message.durationSeconds {
-            return String(format: "已完成深度思考 · %.1f 秒", sec)
+            return String(format: L10n.t("已完成深度思考 · %.1f 秒", lang: language), sec)
         }
-        return "已完成深度思考"
+        return L10n.t("已完成深度思考", lang: language)
     }
 
     @ViewBuilder

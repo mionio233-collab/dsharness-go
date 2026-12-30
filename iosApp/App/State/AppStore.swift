@@ -51,6 +51,10 @@ final class AppStore {
     static let automationBGTaskId = "top.dsharnessgo.ios.automation"
     static weak var sharedLiveInstance: AppStore?
 
+    nonisolated static var savedLanguage: AppLanguagePreference {
+        UserDefaults.standard.string(forKey: Keys.language).flatMap(AppLanguagePreference.init(rawValue:)) ?? .system
+    }
+
     enum Keys {
         static let conversations = "dsh.ios.conversations.v1"
         static let folders = "dsh.ios.folders.v1"
@@ -58,7 +62,6 @@ final class AppStore {
         static let activeProviderId = "dsh.ios.activeProviderId"
         static let visualTheme = "dsh.ios.visualTheme"
         static let glassIntensity = "dsh.ios.glassIntensity"
-        static let featureTileIconStyle = "dsh.ios.featureTileIconStyle"
         static let colorScheme = "dsh.ios.colorScheme"
         static let accentId = "dsh.ios.accentId"
         static let customAccentHex = "dsh.ios.customAccentHex"
@@ -126,13 +129,13 @@ final class AppStore {
     var streamingConversationIds: Set<String> = []
     var isAppInBackground = false
     var refreshSystemPermissionsTrigger = 0
-    var activeStreamTasksByConv: [String: Task<Void, Never>] = [:]
-    var activeStreamTokensByConv: [String: UUID] = [:]
-    var streamStartDatesByConv: [String: Date] = [:]
+    @ObservationIgnored var activeStreamTasksByConv: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored var activeStreamTokensByConv: [String: UUID] = [:]
+    @ObservationIgnored var streamStartDatesByConv: [String: Date] = [:]
 
     // Per-conversation suspended approval gates for Ask/Auto write/delete/network/system tool calls
     var pendingLocalApprovalsByConv: [String: LocalToolApprovalRequest] = [:]
-    var localApprovalContinuationsByConv: [String: CheckedContinuation<Bool, Never>] = [:]
+    @ObservationIgnored var localApprovalContinuationsByConv: [String: CheckedContinuation<Bool, Never>] = [:]
 
     // MARK: - Built-in Multi-Tab Terminal
     var terminalTabs: [TerminalTabState] = [
@@ -158,9 +161,8 @@ final class AppStore {
     var activeLocalImageModelId: String?
     var downloadedModelFiles: [String: URL] = [:]
     var activeDownloads: [String: ModelDownloadProgress] = [:]
-    var pausedResumeData: [String: Data] = [:]
-    var downloadTasks: [String: Task<Void, Never>] = [:]
-    var downloadTokensByModelId: [String: UUID] = [:]
+    @ObservationIgnored var downloadTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored var downloadTokensByModelId: [String: UUID] = [:]
     var multimodalSettings = MultimodalSettings()
     var liveVoiceSettings = LiveVoiceSettings()
     /// Transient override within an active Live Voice session if the user manually picks another route.
@@ -231,9 +233,9 @@ final class AppStore {
     var lastRelayAccountCheckAt: Date?
     var activeRelayCredentialTask: Task<AccountCredential?, Never>?
     var remoteLiveTurnKeysBySessionId: [String: (turn: Int, step: Int)] = [:]
-    var remoteLiveBlocksBySessionId: [String: [Int: (isReasoning: Bool, text: String)]] = [:]
+    @ObservationIgnored var remoteLiveBlocksBySessionId: [String: [Int: (isReasoning: Bool, text: String)]] = [:]
     var remoteLiveToolCallsBySessionId: [String: [ToolCallRecord]] = [:]
-    var remoteLiveLastFlushAtBySessionId: [String: Date] = [:]
+    @ObservationIgnored var remoteLiveLastFlushAtBySessionId: [String: Date] = [:]
     var remoteLiveFlushTasksBySessionId: [String: Task<Void, Never>] = [:]
     /// Per-session active outbound desktop send request IDs so failed sends only roll back their own request.
     var activeDesktopSendRequestIdsBySessionId: [String: Set<String>] = [:]
@@ -247,7 +249,6 @@ final class AppStore {
     // MARK: - Appearance, Language & Plugins
     var visualTheme: AppVisualTheme = .liquidClear
     var glassIntensity: GlassIntensityPreference = .balanced
-    var featureTileIconStyle: FeatureTileIconStyle = .flatDuotone
     var colorSchemePreference: AppColorSchemePreference = .system
     var languagePreference: AppLanguagePreference = .system
     var accentId: String = DshAccent.mist.id
@@ -314,11 +315,6 @@ final class AppStore {
         }
         scanDownloadedLocalModels()
         scanInstalledVoicePacks()
-        if autoRunLaunchTasks && enableSystemSideEffects {
-            Task { @MainActor [weak self] in
-                await self?.repairMismatchedCustomVoicesIfNeeded()
-            }
-        }
         let localConvs = conversations.filter { !$0.isRemote }
         if localConvs.isEmpty {
             let welcome = ChatConversation(title: "新会话")
@@ -629,6 +625,8 @@ final class AppStore {
         var state = composerStatesByConv[key] ?? ConversationComposerState()
         if state.editingMessageId == nil {
             state.editingOriginalDraft = state.text
+            state.editingOriginalAttachments = state.attachments
+            state.editingOriginalFormulas = state.attachedFormulas
         }
         state.editingMessageId = message.id
         state.text = message.content
@@ -644,8 +642,10 @@ final class AppStore {
         state.text = state.editingOriginalDraft
         state.editingMessageId = nil
         state.editingOriginalDraft = ""
-        state.attachments = []
-        state.attachedFormulas = []
+        state.attachments = state.editingOriginalAttachments
+        state.attachedFormulas = state.editingOriginalFormulas
+        state.editingOriginalAttachments = []
+        state.editingOriginalFormulas = []
         if state.isEmpty {
             composerStatesByConv.removeValue(forKey: key)
         } else {
@@ -797,19 +797,14 @@ final class AppStore {
         return enabledPlugins.compactMap(\.glassPreset).first
     }
 
-    var activePluginBackground: GoBackground? {
+    var activePluginBackground: GoPlugin? {
         guard !pluginSafeMode else { return nil }
-        return enabledPlugins.compactMap(\.background).first
+        return enabledPlugins.first { $0.background != nil }
     }
 
     var activeThinkingStatus: GoThinkingStatus? {
         guard !pluginSafeMode else { return nil }
         return enabledPlugins.compactMap(\.thinking).first
-    }
-
-    var activeComposerChips: [GoComposerChip] {
-        guard !pluginSafeMode else { return [] }
-        return enabledPlugins.flatMap { $0.composerChips ?? [] }
     }
 
     var activePetPlugin: GoPlugin? {
@@ -933,6 +928,7 @@ final class AppStore {
     }
 
     func drainPendingIntents() {
+        if DshIntentInbox.drainNewChat() { createNewConversation() }
         if let prompt = DshIntentInbox.drainPrompt() {
             createNewConversation()
             enqueueOrSend(prompt)
@@ -960,11 +956,14 @@ final class AppStore {
         unhydratedConversationIds.remove(id)
         if let idx = conversations.firstIndex(where: { $0.id == id }) {
             // Preserve any newer in-memory metadata (title/pin/archive/folder) while restoring full messages.
-            if conversations[idx].messages.isEmpty && !loaded.messages.isEmpty {
-                conversations[idx].messages = loaded.messages
-            }
+            mergeHistory(loaded, at: idx)
         }
         return true
+    }
+
+    private func mergeHistory(_ loaded: ChatConversation, at index: Int) {
+        var ids = Set(conversations[index].messages.map(\.id))
+        conversations[index].messages.insert(contentsOf: loaded.messages.filter { ids.insert($0.id).inserted }, at: 0)
     }
 
     private func hydrateRemainingConversationsInBackground() {
@@ -976,9 +975,8 @@ final class AppStore {
             for loaded in loadedList {
                 guard self.unhydratedConversationIds.contains(loaded.id) else { continue }
                 self.unhydratedConversationIds.remove(loaded.id)
-                if let idx = self.conversations.firstIndex(where: { $0.id == loaded.id }),
-                   self.conversations[idx].messages.isEmpty && !loaded.messages.isEmpty {
-                    self.conversations[idx].messages = loaded.messages
+                if let idx = self.conversations.firstIndex(where: { $0.id == loaded.id }) {
+                    self.mergeHistory(loaded, at: idx)
                 }
             }
         }
@@ -1023,7 +1021,6 @@ final class AppStore {
         }
         if let raw = ud.string(forKey: Keys.visualTheme), let t = AppVisualTheme(rawValue: raw) { visualTheme = t }
         if let raw = ud.string(forKey: Keys.glassIntensity), let g = GlassIntensityPreference(rawValue: raw) { glassIntensity = g }
-        if let raw = ud.string(forKey: Keys.featureTileIconStyle), let f = FeatureTileIconStyle(rawValue: raw) { featureTileIconStyle = f }
         if let raw = ud.string(forKey: Keys.colorScheme), let c = AppColorSchemePreference(rawValue: raw) { colorSchemePreference = c }
         if let raw = ud.string(forKey: Keys.language), let l = AppLanguagePreference(rawValue: raw) { languagePreference = l }
         if let acc = ud.string(forKey: Keys.accentId) { accentId = acc }
@@ -1045,7 +1042,15 @@ final class AppStore {
         if let data = ud.data(forKey: Keys.multimodalSettings), let m = try? JSONDecoder().decode(MultimodalSettings.self, from: data) { multimodalSettings = m }
         if let data = ud.data(forKey: Keys.liveVoiceSettings), let v = try? JSONDecoder().decode(LiveVoiceSettings.self, from: data) { liveVoiceSettings = v }
         if let data = ud.data(forKey: Keys.automationTasks), let t = try? JSONDecoder().decode([AutomationTaskItem].self, from: data) { automationTasks = t }
-        if let data = ud.data(forKey: Keys.automationRuns), let r = try? JSONDecoder().decode([AutomationRunRecord].self, from: data) { automationRuns = r }
+        if let data = ud.data(forKey: Keys.automationRuns), let r = try? JSONDecoder().decode([AutomationRunRecord].self, from: data) {
+            automationRuns = r.prefix(50).map { run in
+                var record = run
+                if record.status == .running { record.status = .interrupted }
+                record.outputPreview = String(record.outputPreview.prefix(2000))
+                return record
+            }
+            if r != automationRuns { persistAutomations() }
+        }
         if let data = ud.data(forKey: Keys.mobileSkills), let s = try? JSONDecoder().decode([MobileSkill].self, from: data) { mobileSkills = s }
         if let fileData = try? Data(contentsOf: installedPluginsFileURL),
            let decoded = try? JSONDecoder().decode([GoPlugin].self, from: fileData) {

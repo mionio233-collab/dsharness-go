@@ -137,11 +137,14 @@ extension AppStore {
     }
 
     func selectRemoteSession(_ sessionId: String) {
+        let switching = activeRemoteSessionId != sessionId
+        if switching {
+            pendingQuestions = []
+            pendingApprovals = []
+            remoteCommands = []
+        }
         activeRemoteSessionId = sessionId
         remoteHistoryError = nil
-        pendingQuestions = []
-        pendingApprovals = []
-        remoteCommands = []
         if workspaceEnvironment != .desktop && desktopCredential != nil {
             workspaceEnvironment = .desktop
             userDefaults.set(AppWorkspaceEnvironment.desktop.rawValue, forKey: Keys.workspaceEnvironment)
@@ -160,7 +163,7 @@ extension AppStore {
         let extrasFresh = (summary?.running != true) &&
             (remoteExtrasSyncedAtBySessionId[sessionId].map { Date().timeIntervalSince($0) < 45 } ?? false)
 
-        if hasCached && isFresh && extrasFresh {
+        if !switching && hasCached && isFresh && extrasFresh {
             return
         }
 
@@ -549,13 +552,17 @@ extension AppStore {
                 do {
                     let applied = try await applyRemoteModelToServer(sessionId: sid, selection: sanitized)
                     preferredRemoteModelBySessionId[sid] = applied
-                    if let updated = try? await desktopClient.fetchSessionModels(sessionId: sid) {
+                    guard activeRemoteSessionId == sid else { return }
+                    let updated = try? await desktopClient.fetchSessionModels(sessionId: sid)
+                    guard activeRemoteSessionId == sid else { return }
+                    if let updated {
                         remoteSessionModels = updated
                     } else if let prev = remoteSessionModels {
                         remoteSessionModels = RemoteSessionModels(current: applied, routable: prev.routable, groups: prev.groups)
                     }
                     showToast("已切换电脑端模型：\(ModelNameFormatter.displayTitle(for: applied.model))")
                 } catch {
+                    guard activeRemoteSessionId == sid else { return }
                     showToast("切换电脑端模型失败：\(error.localizedDescription)")
                 }
             }
@@ -846,7 +853,15 @@ extension AppStore {
 
         case let .approvalChanged(sessionId):
             if sessionId == activeRemoteSessionId {
-                Task { pendingApprovals = (try? await desktopClient.pendingApprovals(sessionId: sessionId)) ?? [] }
+                Task {
+                    do {
+                        let approvals = try await desktopClient.pendingApprovals(sessionId: sessionId)
+                        guard activeRemoteSessionId == sessionId else { return }
+                        pendingApprovals = approvals
+                    } catch {
+                        if activeRemoteSessionId == sessionId { showToast(error.localizedDescription) }
+                    }
+                }
             }
 
         case let .questionRequested(sessionId, question):
@@ -990,17 +1005,24 @@ extension AppStore {
         return !histReasoning.isEmpty || !histContent.isEmpty
     }
 
-    func refreshDesktopExtensions() async {
-        guard desktopCredential != nil else { return }
-        async let p = try? desktopClient.fetchDesktopExtensions(kind: "plugins")
-        async let a = try? desktopClient.fetchDesktopExtensions(kind: "automations")
-        desktopPlugins = await p ?? []
-        desktopAutomations = await a ?? []
+    @discardableResult
+    func refreshDesktopExtensions() async -> String? {
+        guard desktopCredential != nil else { return nil }
+        do {
+            async let plugins = desktopClient.fetchDesktopExtensions(kind: "plugins")
+            async let automations = desktopClient.fetchDesktopExtensions(kind: "automations")
+            (desktopPlugins, desktopAutomations) = try await (plugins, automations)
+            return nil
+        } catch {
+            showToast(error.localizedDescription)
+            return error.localizedDescription
+        }
     }
 
     func refreshDesktopProviders() async {
         guard desktopCredential != nil else { return }
-        desktopProviders = (try? await desktopClient.fetchDesktopProviders()) ?? []
+        do { desktopProviders = try await desktopClient.fetchDesktopProviders() }
+        catch { showToast(error.localizedDescription) }
     }
 
     func refreshRemoteSessionState(sessionId: String) async {

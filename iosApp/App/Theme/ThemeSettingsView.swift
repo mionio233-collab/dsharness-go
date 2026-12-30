@@ -29,7 +29,6 @@ struct ThemeSettingsView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     appearanceSection(accentColor: accentColor)
                     accentColorSection(dark: dark, accentColor: accentColor)
-                    featureIconSection(accentColor: accentColor)
                     appIconsSection(accentColor: accentColor)
                     themeGallerySection(dark: dark, accentColor: accentColor)
                     slimModeSection
@@ -141,7 +140,7 @@ struct ThemeSettingsView: View {
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
                         Spacer()
-                        ColorPicker("系统调色盘", selection: $customColor, supportsOpacity: false)
+                        ColorPicker(store.t("系统调色盘"), selection: $customColor, supportsOpacity: false)
                             .labelsHidden()
                             .onChange(of: customColor) { _, next in
                                 let resolved = next.resolve(in: EnvironmentValues())
@@ -162,43 +161,6 @@ struct ThemeSettingsView: View {
         }
         .padding(14)
         .dshGlassCard(cornerRadius: 20, theme: store.visualTheme, intensity: store.glassIntensity, pluginOverride: store.activeGlassPreset)
-    }
-
-    @ViewBuilder
-    private func featureIconSection(accentColor: Color) -> some View {
-        sectionHeader(store.t("功能图标风格"))
-        HStack(spacing: 10) {
-            ForEach(FeatureTileIconStyle.allCases) { style in
-                let selected = store.featureTileIconStyle == style
-                Button {
-                    withAnimation(.snappy) { store.setFeatureTileIconStyle(style) }
-                } label: {
-                    VStack(spacing: 8) {
-                        HStack(spacing: 6) {
-                            miniTileGlyph("folder.fill", style: style, accent: accentColor)
-                            miniTileGlyph("puzzlepiece.extension.fill", style: style, accent: .purple)
-                        }
-                        Text(style.labelZh)
-                            .font(.caption.weight(selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? accentColor : .primary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .dshGlassCard(
-                        cornerRadius: 16,
-                        theme: store.visualTheme,
-                        intensity: store.glassIntensity,
-                        tint: selected ? accentColor : nil,
-                        interactive: true
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(selected ? accentColor : .clear, lineWidth: 1.5)
-                    )
-                }
-                .buttonStyle(.plain)
-            }
-        }
     }
 
     @ViewBuilder
@@ -245,7 +207,7 @@ struct ThemeSettingsView: View {
 
     @ViewBuilder
     private func themeGallerySection(dark: Bool, accentColor: Color) -> some View {
-        sectionHeader("液态玻璃与主题插件")
+        sectionHeader(store.t("液态玻璃与主题插件"))
         VStack(spacing: 14) {
             let themePlugins = store.installedPlugins.filter { $0.glassPreset != nil || $0.theme != nil }
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
@@ -285,8 +247,8 @@ struct ThemeSettingsView: View {
                     } label: {
                         themeGalleryCard(
                             title: plugin.name,
-                            tag: plugin.effectiveSchemaVersion >= 2 ? "插件 v2" : "主题插件",
-                            subtitle: plugin.description ?? "自定义液态玻璃或主题插件",
+                            tag: plugin.effectiveSchemaVersion >= 2 ? store.t("插件 v2") : store.t("主题插件"),
+                            subtitle: plugin.description ?? store.t("自定义液态玻璃或主题插件"),
                             previewColors: [Color(hex: 0x2563EB), Color(hex: 0x7C3AED)],
                             isClassic: false,
                             selected: selected,
@@ -502,7 +464,7 @@ struct ThemeSettingsView: View {
         store.setAppIcon(icon)
         #if os(iOS)
         guard UIApplication.shared.supportsAlternateIcons else {
-            iconError = "当前设备或模拟器暂不支持切换桌面图标。"
+            iconError = store.t("当前设备或模拟器暂不支持切换桌面图标。")
             return
         }
         Task { @MainActor in
@@ -510,7 +472,7 @@ struct ThemeSettingsView: View {
                 try await UIApplication.shared.setAlternateIconName(icon.alternateIconName)
                 iconError = nil
             } catch {
-                iconError = "切换图标失败：\(error.localizedDescription)"
+                iconError = String(format: store.t("切换图标失败：%@"), "\(error.localizedDescription)")
             }
         }
         #endif

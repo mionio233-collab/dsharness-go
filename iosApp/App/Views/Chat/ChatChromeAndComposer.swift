@@ -264,7 +264,7 @@ extension ChatView {
             if let data = store.accountAvatarData,
                let img = DshThumbnailCache.shared.thumbnail(
                    forData: data,
-                   cacheKey: "avatar-\(data.count)-\(data.prefix(16).hashValue)",
+                   cacheKey: "avatar-\(data.count)-\((data.prefix(64) + data.suffix(64)).hashValue)",
                    maxPixelSize: 120
                ) {
                 Image(uiImage: img)
@@ -475,7 +475,7 @@ extension ChatView {
             }
             .padding(.top, 6)
         } label: {
-            Label("电脑端任务清单（\(done)/\(store.remoteTodos.count)）", systemImage: "checklist")
+            Label(String(format: store.t("电脑端任务清单（%@/%@）"), "\(done)", "\(store.remoteTodos.count)"), systemImage: "checklist")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(accentColor)
         }
@@ -1004,7 +1004,7 @@ extension ChatView {
                 ZStack(alignment: .leading) {
                     if isRecordingInline {
                         DshInlineDictationWaveform(
-                            levels: voiceRecorder.dictationWaveformLevels,
+                            recorder: voiceRecorder,
                             isDark: dark
                         )
                         .frame(maxWidth: .infinity, minHeight: 34, maxHeight: 34, alignment: .center)
@@ -1171,8 +1171,9 @@ extension ChatView {
                     Spacer()
                     if isRemote {
                         Button(store.t("插话")) {
-                            store.removeQueuedPrompt(item.id)
-                            store.enqueueOrSend(item.text, steerRemote: true)
+                            if store.sendDesktopMessage(item.text, steer: true, queued: item) {
+                                store.removeQueuedPrompt(item.id)
+                            }
                         }
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(accentColor)

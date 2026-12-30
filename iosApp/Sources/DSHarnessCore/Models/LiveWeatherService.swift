@@ -1,3 +1,5 @@
+import WeatherKit
+import CoreLocation
 import Foundation
 
 // MARK: - Live Voice Native Weather Card & Source Attribution Helpers
@@ -57,8 +59,8 @@ public struct LiveWeatherCardSnapshot: Identifiable, Codable, Sendable, Equatabl
         sfSymbol: String,
         hourlySlots: [LiveWeatherHourlySlot],
         spokenSummary: String,
-        sourceDomain: String = "open-meteo.com",
-        sourceURL: String = "https://open-meteo.com/",
+        sourceDomain: String = "weather.apple.com",
+        sourceURL: String = "https://weatherkit.apple.com/legal-attribution.html",
         languageCode: String = "zh"
     ) {
         self.id = id
@@ -90,8 +92,8 @@ public struct LiveWeatherCardSnapshot: Identifiable, Codable, Sendable, Equatabl
         sfSymbol = try c.decode(String.self, forKey: .sfSymbol)
         hourlySlots = try c.decode([LiveWeatherHourlySlot].self, forKey: .hourlySlots)
         spokenSummary = try c.decode(String.self, forKey: .spokenSummary)
-        sourceDomain = try c.decodeIfPresent(String.self, forKey: .sourceDomain) ?? "open-meteo.com"
-        sourceURL = try c.decodeIfPresent(String.self, forKey: .sourceURL) ?? "https://open-meteo.com/"
+        sourceDomain = try c.decodeIfPresent(String.self, forKey: .sourceDomain) ?? "weather.apple.com"
+        sourceURL = try c.decodeIfPresent(String.self, forKey: .sourceURL) ?? "https://weatherkit.apple.com/legal-attribution.html"
         languageCode = try c.decodeIfPresent(String.self, forKey: .languageCode) ?? "zh"
     }
 }
@@ -153,6 +155,7 @@ public enum LiveWeatherQueryDetector {
         guard !trimmed.isEmpty, trimmed.count <= 48 else { return nil }
         let lower = trimmed.lowercased()
 
+        guard !["发烧", "体温", "cpu", "gpu", "显卡", "沸点", "熔点", "水温", "烤箱", "空调设定"].contains(where: lower.contains) else { return nil }
         let triggers = ["天气", "天氣", "气温", "氣溫", "下雨", "温度", "溫度", "weather", "forecast", "temperature", "天気", "날씨"]
         guard triggers.contains(where: { lower.contains($0) }) else { return nil }
 
@@ -280,7 +283,6 @@ public enum LiveWeatherQueryDetector {
     }
 }
 
-/// Zero-API-key live weather fetcher backed by Open-Meteo (geocoding + hourly/daily forecast) + real GPS priority + IP fallback.
 public struct LiveWeatherService: Sendable {
     public struct DeviceLocationHint: Sendable, Equatable {
         public let latitude: Double
@@ -298,119 +300,58 @@ public struct LiveWeatherService: Sendable {
 
     public init() {}
 
-    private struct GeoResponse: Decodable {
-        struct Item: Decodable {
-            let name: String
-            let admin1: String?
-            let country: String?
-            let latitude: Double
-            let longitude: Double
-        }
-        let results: [Item]?
-    }
-
-    private struct IPGeoResponse: Decodable {
-        let city: String?
-        let region: String?
-        let country: String?
-        let latitude: Double?
-        let longitude: Double?
-    }
-
-    private struct ForecastResponse: Decodable {
-        struct Current: Decodable {
-            let time: String?
-            let temperature_2m: Double
-            let weather_code: Int
-            let wind_speed_10m: Double?
-            let is_day: Int?
-        }
-        struct Hourly: Decodable {
-            let time: [String]
-            let temperature_2m: [Double]
-            let precipitation_probability: [Int]?
-            let weather_code: [Int]
-            let wind_speed_10m: [Double]?
-        }
-        struct Daily: Decodable {
-            let temperature_2m_max: [Double]
-            let temperature_2m_min: [Double]
-            let precipitation_probability_max: [Int]?
-        }
-        let current: Current
-        let hourly: Hourly
-        let daily: Daily
-    }
-
     public func fetchWeather(
         cityQuery: String?,
         asksTomorrow: Bool = false,
         language: AppLanguagePreference = .zhHans,
         deviceLocation: DeviceLocationHint? = nil
-    ) async -> LiveWeatherCardSnapshot? {
+    ) async throws -> LiveWeatherCardSnapshot {
         let lang = L10n.resolve(language)
         let isZh = (lang == .zhHans || lang == .zhHant)
         let isJa = (lang == .ja)
         let isKo = (lang == .ko)
 
-        // 1. Resolve coordinates (explicit city -> real device GPS -> approximate IP fallback)
-        guard let coords = await resolveCoordinates(cityQuery: cityQuery, lang: lang, deviceLocation: deviceLocation) else {
-            return nil
+        let geocoder = CLGeocoder()
+        let mark: CLPlacemark?
+        if let cityQuery, !cityQuery.isEmpty {
+            mark = try await geocoder.geocodeAddressString(cityQuery).first
+        } else if let deviceLocation {
+            let location = CLLocation(latitude: deviceLocation.latitude, longitude: deviceLocation.longitude)
+            mark = try await geocoder.reverseGeocodeLocation(location).first
+        } else {
+            throw CLError(.denied)
         }
-
-        // 2. Fetch current + hourly + 2-day daily forecast from Open-Meteo
-        var comps = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
-        comps.queryItems = [
-            URLQueryItem(name: "latitude", value: String(format: "%.4f", coords.lat)),
-            URLQueryItem(name: "longitude", value: String(format: "%.4f", coords.lon)),
-            URLQueryItem(name: "current", value: "temperature_2m,weather_code,wind_speed_10m,is_day"),
-            URLQueryItem(name: "hourly", value: "temperature_2m,precipitation_probability,weather_code,wind_speed_10m"),
-            URLQueryItem(name: "daily", value: "temperature_2m_max,temperature_2m_min,precipitation_probability_max"),
-            URLQueryItem(name: "timezone", value: "auto"),
-            URLQueryItem(name: "forecast_days", value: "2"),
-        ]
-        guard let url = comps.url else { return nil }
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 8
-
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              let forecast = try? JSONDecoder().decode(ForecastResponse.self, from: data) else {
-            return nil
+        guard let mark, let location = mark.location, let zone = mark.timeZone else { throw CLError(.geocodeFoundNoResult) }
+        let coords = (city: mark.locality ?? mark.name ?? cityQuery ?? "", region: mark.administrativeArea ?? "")
+        let service = WeatherService.shared
+        let (current, hourly, daily) = try await service.weather(for: location, including: .current, .hourly, .daily)
+        let attribution = try await service.attribution
+        let offset = asksTomorrow ? 1 : 0
+        guard daily.count > offset else { throw WeatherError.unknown }
+        let day = daily[offset]
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let now = Date()
+        let hours = hourly.filter {
+            asksTomorrow ? calendar.isDate($0.date, inSameDayAs: day.date) : $0.date >= now
         }
-
-        let dayIdx = (asksTomorrow && forecast.daily.temperature_2m_max.count > 1) ? 1 : 0
-        let curTemp = Int(round(forecast.current.temperature_2m))
-        let highTemp = Int(round(forecast.daily.temperature_2m_max[safe: dayIdx] ?? forecast.current.temperature_2m))
-        let lowTemp = Int(round(forecast.daily.temperature_2m_min[safe: dayIdx] ?? forecast.current.temperature_2m))
-        let precipMax = forecast.daily.precipitation_probability_max?[safe: dayIdx] ?? 0
-        let isDay = (forecast.current.is_day ?? 1) == 1
-        let cond = describeWMO(code: forecast.current.weather_code, isDay: isDay, lang: lang)
-
-        // Pick next 7 upcoming hourly slots starting at the target city's exact local hour (from forecast.current.time!)
-        let startHourOffset = asksTomorrow ? 24 + 8 : currentCityHourIndex(currentTime: forecast.current.time, in: forecast.hourly.time)
-        var slots: [LiveWeatherHourlySlot] = []
-        for offset in 0..<7 {
-            let idx = startHourOffset + offset
-            guard idx < forecast.hourly.time.count,
-                  idx < forecast.hourly.temperature_2m.count,
-                  idx < forecast.hourly.weather_code.count else { break }
-            let iso = forecast.hourly.time[idx]
-            let hourInt = parseHour(from: iso)
-            let hourLabel: String = isZh ? "\(hourInt)时" : (isJa ? "\(hourInt)時" : (isKo ? "\(hourInt)시" : "\(hourInt):00"))
-            let slotIsDay = (6...18).contains(hourInt)
-            let slotCond = describeWMO(code: forecast.hourly.weather_code[idx], isDay: slotIsDay, lang: lang)
-            slots.append(LiveWeatherHourlySlot(
-                id: iso,
-                hourLabel: hourLabel,
-                tempC: Int(round(forecast.hourly.temperature_2m[idx])),
-                precipProbability: forecast.hourly.precipitation_probability?[safe: idx] ?? 0,
-                windKmh: Int(round(forecast.hourly.wind_speed_10m?[safe: idx] ?? 0)),
-                sfSymbol: slotCond.symbol
-            ))
+        let slots = hours.prefix(7).map { hour in
+            let h = calendar.component(.hour, from: hour.date)
+            return LiveWeatherHourlySlot(
+                id: hour.date.ISO8601Format(),
+                hourLabel: isZh ? "\(h)时" : (isJa ? "\(h)時" : (isKo ? "\(h)시" : "\(h):00")),
+                tempC: Int(hour.temperature.converted(to: .celsius).value.rounded()),
+                precipProbability: Int((hour.precipitationChance * 100).rounded()),
+                windKmh: Int(hour.wind.speed.converted(to: .kilometersPerHour).value.rounded()),
+                sfSymbol: hour.symbolName)
         }
-
-        let weekdayStr = formattedWeekday(asksTomorrow: asksTomorrow, lang: lang)
+        let highTemp = Int(day.highTemperature.converted(to: .celsius).value.rounded())
+        let lowTemp = Int(day.lowTemperature.converted(to: .celsius).value.rounded())
+        let curTemp = asksTomorrow ? (slots.first?.tempC ?? highTemp) : Int(current.temperature.converted(to: .celsius).value.rounded())
+        let precipMax = Int((day.precipitationChance * 100).rounded())
+        let cond = (text: (asksTomorrow ? day.condition : current.condition).description,
+                    symbol: asksTomorrow ? day.symbolName : current.symbolName)
+        let weekdayStr = formattedWeekday(date: day.date, zone: zone, lang: lang)
         let locHeader = coords.region.isEmpty
             ? "\(weekdayStr) · \(coords.city)"
             : "\(weekdayStr) · \(coords.region)，\(coords.city)"
@@ -418,13 +359,13 @@ public struct LiveWeatherService: Sendable {
         let spoken: String
         if isZh {
             let dayWord = asksTomorrow ? "明天" : "今天"
-            spoken = "\(coords.city)\(dayWord)\(cond.text)，当前\(spokenZhTemp(curTemp))，最高\(spokenZhTemp(highTemp))，最低\(spokenZhTemp(lowTemp))，降水概率百分之\(precipMax)。详细信息已经呈现在屏幕上了。"
+            spoken = "\(coords.city)\(dayWord)\(cond.text)，\(spokenZhTemp(curTemp))，最高\(spokenZhTemp(highTemp))，最低\(spokenZhTemp(lowTemp))，降水概率百分之\(precipMax)。详细信息已经呈现在屏幕上了。"
         } else if isJa {
             let dayWord = asksTomorrow ? "明日" : "今日"
-            spoken = "\(coords.city)の\(dayWord)の天気は\(cond.text)です。現在の気温は\(curTemp)度、最高\(highTemp)度、最低\(lowTemp)度、降水確率は\(precipMax)パーセントです。"
+            spoken = "\(coords.city)の\(dayWord)の天気は\(cond.text)です。気温は\(curTemp)度、最高\(highTemp)度、最低\(lowTemp)度、降水確率は\(precipMax)パーセントです。"
         } else if isKo {
             let dayWord = asksTomorrow ? "내일" : "오늘"
-            spoken = "\(coords.city)의 \(dayWord) 날씨는 \(cond.text)이며, 현재 \(curTemp)도, 최고 \(highTemp)도, 최저 \(lowTemp)도입니다."
+            spoken = "\(coords.city)의 \(dayWord) 날씨는 \(cond.text)이며, \(curTemp)도, 최고 \(highTemp)도, 최저 \(lowTemp)도입니다."
         } else {
             let dayWord = asksTomorrow ? "tomorrow" : "today"
             spoken = "In \(coords.city) \(dayWord), it's \(cond.text.lowercased()) at \(curTemp) degrees, with a high of \(highTemp) and a low of \(lowTemp). Full details are on your screen."
@@ -450,8 +391,8 @@ public struct LiveWeatherService: Sendable {
             sfSymbol: cond.symbol,
             hourlySlots: slots,
             spokenSummary: spoken,
-            sourceDomain: "open-meteo.com",
-            sourceURL: "https://open-meteo.com/",
+            sourceDomain: "weather.apple.com",
+            sourceURL: attribution.legalPageURL.absoluteString,
             languageCode: langCode
         )
     }
@@ -479,7 +420,7 @@ public struct LiveWeatherService: Sendable {
         "布里斯班": "Brisbane", "奥克兰": "Auckland", "迪拜": "Dubai",
     ]
 
-    /// Generates ordered Open-Meteo geocoding lookup candidates so Chinese prefecture cities like "厦门"
+    /// Generates ordered  geocoding lookup candidates so Chinese prefecture cities like "厦门"
     /// (indexed in GeoNames as "厦门市" / "Xiamen") always resolve accurately on the first pass!
     public static func geocodingCandidates(for rawCity: String) -> [String] {
         let trimmed = rawCity.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -505,7 +446,7 @@ public struct LiveWeatherService: Sendable {
                 return out
             }
             if !hasAdminSuffix {
-                // Open-Meteo's GeoNames prefix index stores Chinese prefecture cities like "厦门市"/"福州市" with "市"
+                // 's GeoNames prefix index stores Chinese prefecture cities like "厦门市"/"福州市" with "市"
                 push(trimmed + "市")
             }
             push(trimmed)
@@ -523,93 +464,11 @@ public struct LiveWeatherService: Sendable {
         return out
     }
 
-    private func resolveCoordinates(
-        cityQuery: String?,
-        lang: ResolvedLanguage,
-        deviceLocation: DeviceLocationHint?
-    ) async -> (city: String, region: String, lat: Double, lon: Double)? {
-        let isZh = (lang == .zhHans || lang == .zhHant)
-        let geoLang: String = switch lang {
-        case .zhHans, .zhHant: "zh"
-        case .ja: "ja"
-        case .ko: "ko"
-        case .es: "es"
-        case .fr: "fr"
-        default: "en"
-        }
-        if let city = cityQuery, !city.isEmpty {
-            let candidates = Self.geocodingCandidates(for: city)
-            for candidate in candidates {
-                var comps = URLComponents(string: "https://geocoding-api.open-meteo.com/v1/search")!
-                comps.queryItems = [
-                    URLQueryItem(name: "name", value: candidate),
-                    URLQueryItem(name: "count", value: "3"),
-                    URLQueryItem(name: "language", value: geoLang),
-                    URLQueryItem(name: "format", value: "json"),
-                ]
-                guard let url = comps.url else { continue }
-                var req = URLRequest(url: url)
-                req.timeoutInterval = 6
-                if let (data, resp) = try? await URLSession.shared.data(for: req),
-                   let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                   let geo = try? JSONDecoder().decode(GeoResponse.self, from: data),
-                   let first = geo.results?.first {
-                    let region = [first.country, first.admin1].compactMap { $0 }.filter { !$0.isEmpty && $0 != first.name }.joined(separator: " ")
-                    return (first.name, region, first.latitude, first.longitude)
-                }
-            }
-            // CRITICAL: Never silently fall back to VPN/proxy IP geolocation (e.g. Tokyo) when the user explicitly named a city!
-            return nil
-        }
-
-        // Priority 1 when no explicit city was given: real on-device CoreLocation GPS (immune to VPN/proxy Tokyo IP!)
-        if let dev = deviceLocation {
-            let city = dev.city.trimmingCharacters(in: .whitespacesAndNewlines)
-            let fallbackCity = isZh ? "当前位置" : (lang == .ja ? "現在地" : (lang == .ko ? "현재 위치" : "Current Location"))
-            return (city.isEmpty ? fallbackCity : city, dev.region, dev.latitude, dev.longitude)
-        }
-
-        // Approximate IP-based fallback ONLY when user asks "今天天气" with NO explicit city
-        if let url = URL(string: "https://ipwho.is/") {
-            var req = URLRequest(url: url)
-            req.timeoutInterval = 5
-            if let (data, resp) = try? await URLSession.shared.data(for: req),
-               let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-               let ip = try? JSONDecoder().decode(IPGeoResponse.self, from: data),
-               let lat = ip.latitude, let lon = ip.longitude {
-                let city = (ip.city?.isEmpty == false) ? ip.city! : (isZh ? "当前位置" : "Current Location")
-                let region = [ip.country, ip.region].compactMap { $0 }.filter { !$0.isEmpty && $0 != city }.joined(separator: " ")
-                return (city, region, lat, lon)
-            }
-        }
-        return nil
-    }
-
     private func spokenZhTemp(_ c: Int) -> String {
         c < 0 ? "零下\(abs(c))度" : "\(c)度"
     }
 
-    private func currentCityHourIndex(currentTime: String?, in times: [String]) -> Int {
-        if let cur = currentTime, cur.count >= 13 {
-            let hourPrefix = String(cur.prefix(13)) // "2026-12-28T16"
-            if let idx = times.firstIndex(where: { $0.hasPrefix(hourPrefix) }) {
-                return idx
-            }
-        }
-        let hour = Calendar.current.component(.hour, from: Date())
-        return min(max(0, hour), max(0, times.count - 1))
-    }
-
-    private func parseHour(from iso: String) -> Int {
-        // Format: "2026-12-28T15:00"
-        guard let tIdx = iso.firstIndex(of: "T") else { return 0 }
-        let afterT = iso[iso.index(after: tIdx)...]
-        let hh = afterT.prefix(2)
-        return Int(hh) ?? 0
-    }
-
-    private func formattedWeekday(asksTomorrow: Bool, lang: ResolvedLanguage) -> String {
-        let date = asksTomorrow ? Date().addingTimeInterval(86_400) : Date()
+    private func formattedWeekday(date: Date, zone: TimeZone, lang: ResolvedLanguage) -> String {
         let fmt = DateFormatter()
         let locId: String = switch lang {
         case .zhHans: "zh-CN"
@@ -620,40 +479,9 @@ public struct LiveWeatherService: Sendable {
         case .fr: "fr-FR"
         default: "en-US"
         }
+        fmt.timeZone = zone
         fmt.locale = Locale(identifier: locId)
         fmt.dateFormat = "EEEE"
         return fmt.string(from: date)
-    }
-
-    private func describeWMO(code: Int, isDay: Bool, lang: ResolvedLanguage) -> (text: String, symbol: String) {
-        let isZh = (lang == .zhHans || lang == .zhHant)
-        let isJa = (lang == .ja)
-        let isKo = (lang == .ko)
-        switch code {
-        case 0:
-            return (isZh ? "晴朗" : (isJa ? "晴れ" : (isKo ? "맑음" : "Clear")), isDay ? "sun.max.fill" : "moon.stars.fill")
-        case 1, 2:
-            return (isZh ? "晴间多云" : (isJa ? "晴れ時々曇り" : (isKo ? "구름 조금" : "Partly Cloudy")), isDay ? "cloud.sun.fill" : "cloud.moon.fill")
-        case 3:
-            return (isZh ? "多云" : (isJa ? "曇り" : (isKo ? "흐림" : "Cloudy")), "cloud.fill")
-        case 45, 48:
-            return (isZh ? "有雾" : (isJa ? "霧" : (isKo ? "안개" : "Foggy")), "cloud.fog.fill")
-        case 51, 53, 55, 56, 57:
-            return (isZh ? "细雨" : (isJa ? "霧雨" : (isKo ? "이슬비" : "Drizzle")), "cloud.drizzle.fill")
-        case 61, 63, 65, 66, 67, 80, 81, 82:
-            return (isZh ? "降雨" : (isJa ? "雨" : (isKo ? "비" : "Rain")), "cloud.rain.fill")
-        case 71, 73, 75, 77, 85, 86:
-            return (isZh ? "降雪" : (isJa ? "雪" : (isKo ? "눈" : "Snow")), "cloud.snow.fill")
-        case 95, 96, 99:
-            return (isZh ? "雷阵雨" : (isJa ? "雷雨" : (isKo ? "뇌우" : "Thunderstorm")), "cloud.bolt.rain.fill")
-        default:
-            return (isZh ? "多云" : (isJa ? "曇り" : (isKo ? "흐림" : "Cloudy")), isDay ? "cloud.sun.fill" : "cloud.moon.fill")
-        }
-    }
-}
-
-private extension Array {
-    subscript(safe idx: Int) -> Element? {
-        indices.contains(idx) ? self[idx] : nil
     }
 }

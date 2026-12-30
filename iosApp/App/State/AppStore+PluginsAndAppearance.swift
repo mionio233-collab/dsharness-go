@@ -125,11 +125,6 @@ extension AppStore {
         userDefaults.set(intensity.rawValue, forKey: Keys.glassIntensity)
     }
 
-    func setFeatureTileIconStyle(_ style: FeatureTileIconStyle) {
-        featureTileIconStyle = style
-        userDefaults.set(style.rawValue, forKey: Keys.featureTileIconStyle)
-    }
-
     func setColorSchemePreference(_ pref: AppColorSchemePreference) {
         colorSchemePreference = pref
         userDefaults.set(pref.rawValue, forKey: Keys.colorScheme)

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Lightweight catalog metadata stored in `index.json` so cold launch with thousands of historical
@@ -90,6 +91,7 @@ public final class ConversationDiskStore: @unchecked Sendable {
     private var catalogCache: [String: ConversationCatalogEntry] = [:]
     private var persistedIdsOnDisk: Set<String> = []
     private var migratedLegacyIds: Set<String> = []
+    private var hasLegacySnapshot = false
     private var deletedIds: Set<String> = []
 
     public init(directoryURL: URL? = nil) {
@@ -111,8 +113,9 @@ public final class ConversationDiskStore: @unchecked Sendable {
     }
 
     public func fileURL(for conversationId: String) -> URL {
-        let safe = conversationId.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_" ? Character($0) : "_" }
-        return directoryURL.appendingPathComponent("conv-\(String(safe)).json")
+        let safe = String(conversationId.map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") ? $0 : "_" })
+        let suffix = safe == conversationId ? "" : "-" + SHA256.hash(data: Data(conversationId.utf8)).prefix(4).map { String(format: "%02x", $0) }.joined()
+        return directoryURL.appendingPathComponent("conv-\(safe)\(suffix).json")
     }
 
     public func loadAll(legacyUserDefaultsData: Data? = nil) -> (conversations: [ChatConversation], migratedFromLegacy: Bool) {
@@ -136,6 +139,7 @@ public final class ConversationDiskStore: @unchecked Sendable {
                let idxData = try? Data(contentsOf: indexURL),
                let index = try? JSONDecoder().decode(IndexEnvelope.self, from: idxData),
                let metaMap = index.entries,
+               (index.deletedIds ?? []).isEmpty,
                !index.orderedIds.isEmpty,
                index.orderedIds.allSatisfy({ metaMap[$0] != nil }) {
                 let indexedFileNames = Set(index.orderedIds.map { fileURL(for: $0).lastPathComponent })
@@ -148,7 +152,8 @@ public final class ConversationDiskStore: @unchecked Sendable {
 
                 if !hasOrphans {
                     catalogCache = metaMap
-                    migratedLegacyIds = Set(index.migratedLegacyIds ?? [])
+                    hasLegacySnapshot = false
+                    migratedLegacyIds = []
                     deletedIds = Set(index.deletedIds ?? [])
                     // Only treat IDs whose backing file actually exists on disk as persisted.
                     persistedIdsOnDisk = Set(index.orderedIds.filter { fm.fileExists(atPath: fileURL(for: $0).path) })
@@ -269,6 +274,7 @@ public final class ConversationDiskStore: @unchecked Sendable {
         var orderedIds: [String] = []
         var loadedFileNames = Set<String>()
         var indexNeedsRebuild = false
+        hasLegacySnapshot = !(legacyUserDefaultsData?.isEmpty ?? true)
         var knownMigrated = migratedLegacyIds
         var knownDeleted = deletedIds
 
@@ -282,7 +288,7 @@ public final class ConversationDiskStore: @unchecked Sendable {
                 indexNeedsRebuild = true
             }
             for id in index.orderedIds {
-                guard loadedById[id] == nil else { continue }
+                guard !knownDeleted.contains(id), loadedById[id] == nil else { continue }
                 let url = fileURL(for: id)
                 loadedFileNames.insert(url.lastPathComponent)
                 guard let data = try? Data(contentsOf: url),
@@ -308,6 +314,7 @@ public final class ConversationDiskStore: @unchecked Sendable {
                       let conv = try? decoder.decode(ChatConversation.self, from: data) else {
                     continue
                 }
+                if knownDeleted.contains(conv.id) { continue }
                 if let existing = loadedById[conv.id] {
                     if conv.updatedAt > existing.updatedAt {
                         loadedById[conv.id] = conv
@@ -328,8 +335,8 @@ public final class ConversationDiskStore: @unchecked Sendable {
             }
         }
 
-        migratedLegacyIds = knownMigrated
-        deletedIds = knownDeleted
+        migratedLegacyIds = hasLegacySnapshot ? knownMigrated : []
+        deletedIds = hasLegacySnapshot ? knownDeleted : knownDeleted.filter { fm.fileExists(atPath: fileURL(for: $0).path) }
         persistedIdsOnDisk = Set(loadedById.keys)
 
         // 3. Idempotent legacy UserDefaults migration honoring deletion tombstones & evolved on-disk records!
@@ -628,8 +635,9 @@ public final class ConversationDiskStore: @unchecked Sendable {
             try? FileManager.default.removeItem(at: self.fileURL(for: id))
             self.persistedIdsOnDisk.remove(id)
             self.catalogCache.removeValue(forKey: id)
-            self.migratedLegacyIds.insert(id)
-            self.deletedIds.insert(id)
+            if self.hasLegacySnapshot || FileManager.default.fileExists(atPath: self.fileURL(for: id).path) {
+                self.deletedIds.insert(id)
+            }
             try? self.writeIndexLocked(orderedIds: orderedIds, encoder: JSONEncoder(), indexURL: indexURL)
         }
     }

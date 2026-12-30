@@ -193,7 +193,7 @@ public enum OpenAIStreamParser {
         }
         if type == "message_delta", let usage = json["usage"] as? [String: Any] {
             let out = usage["output_tokens"] as? Int
-            return StreamDelta(completionTokens: out, totalTokens: out)
+            return StreamDelta(completionTokens: out)
         }
         if type == "content_block_delta", let delta = json["delta"] as? [String: Any] {
             if let text = delta["text"] as? String {
@@ -429,10 +429,14 @@ public actor OpenAIChatClient {
                                     }
                                     anthropicMsgs.append(["role": "assistant", "content": blocks])
                                 case let .toolResult(callId, _, content):
-                                    anthropicMsgs.append([
-                                        "role": "user",
-                                        "content": [["type": "tool_result", "tool_use_id": callId, "content": content]]
-                                    ])
+                                    let result = ["type": "tool_result", "tool_use_id": callId, "content": content]
+                                    if var blocks = anthropicMsgs.last?["content"] as? [[String: String]],
+                                       blocks.last?["type"] == "tool_result" {
+                                        blocks.append(result)
+                                        anthropicMsgs[anthropicMsgs.count - 1]["content"] = blocks
+                                    } else {
+                                        anthropicMsgs.append(["role": "user", "content": [result]])
+                                    }
                                 }
                             }
 
@@ -455,6 +459,7 @@ public actor OpenAIChatClient {
                                 }
                                 let lower = provider.selectedModel.lowercased()
                                 if lower.contains("claude-3-7") || lower.contains("claude-sonnet-4") || lower.contains("claude-opus-4") || lower.contains("claude-haiku-4") || lower.contains("5-5") {
+                                    payload["max_tokens"] = max(payload["max_tokens"] as? Int ?? 0, budget + 2048)
                                     payload["thinking"] = ["type": "enabled", "budget_tokens": budget]
                                 }
                             }
@@ -657,6 +662,8 @@ public actor OpenAIChatClient {
                         if payloadStr == "[DONE]" {
                             let tail = splitter.flush()
                             let toolsOut = collectAccumulatedTools()
+                            openAIToolAccum.removeAll()
+                            anthropicToolAccum.removeAll()
                             let total = (accumPromptTokens ?? 0) + (accumCompletionTokens ?? 0)
                             continuation.yield(StreamDelta(
                                 contentDelta: tail.content,
@@ -720,6 +727,8 @@ public actor OpenAIChatClient {
                         if parsed.isDone {
                             let tail = splitter.flush()
                             let toolsOut = collectAccumulatedTools()
+                            openAIToolAccum.removeAll()
+                            anthropicToolAccum.removeAll()
                             let total = parsed.totalTokens ?? {
                                 let sum = (accumPromptTokens ?? 0) + (accumCompletionTokens ?? 0)
                                 return sum > 0 ? sum : nil

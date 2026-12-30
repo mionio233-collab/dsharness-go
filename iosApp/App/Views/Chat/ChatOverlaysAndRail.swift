@@ -9,7 +9,8 @@ import UIKit
 /// Quiet room rests as crisp uniform micro-dots (`2.4pt`), while speech excites each frequency bar
 /// in place with zero scrolling (deep vowels lift center bands, consonants/sibilants spark outer bands).
 struct DshInlineDictationWaveform: View {
-    let levels: [CGFloat]
+    let recorder: NativeVoiceRecorder
+    private var levels: [CGFloat] { recorder.dictationWaveformLevels }
     let isDark: Bool
 
     private static let barCount = 17
@@ -415,6 +416,7 @@ struct DshPlusActionSheet: View {
                                 title: store.t("生成图片"),
                                 subtitle: store.t("做图与修图")
                             ) {
+                                store.setTaskMode(.smart)
                                 onInsertPrompt("\(store.t("帮我生成一张图片"))：")
                             }
                             plusCleanRow(
@@ -422,6 +424,7 @@ struct DshPlusActionSheet: View {
                                 title: store.t("生成视频"),
                                 subtitle: store.t("让奇思妙想成为现实")
                             ) {
+                                store.setTaskMode(.smart)
                                 onInsertPrompt("\(store.t("帮我生成一段视频"))：")
                             }
                             plusCleanRow(
@@ -429,6 +432,7 @@ struct DshPlusActionSheet: View {
                                 title: store.t("创作音乐"),
                                 subtitle: store.t("制作音轨")
                             ) {
+                                store.setTaskMode(.smart)
                                 onInsertPrompt("\(store.t("帮我创作一段音乐"))：")
                             }
                             plusCleanRow(
@@ -445,6 +449,7 @@ struct DshPlusActionSheet: View {
                                 subtitle: store.t("获取详细报告")
                             ) {
                                 store.setReasoningEffort(.high)
+                                store.setTaskMode(.smart)
                                 onInsertPrompt("\(store.t("深度研究并撰写报告"))：")
                             }
                             plusCleanRow(
@@ -605,6 +610,7 @@ struct DshPlusActionSheet: View {
 // MARK: - Right-Edge Interactive Conversation Turn Rail (Long-Press / Tap Turn List + Live Drag Scrub)
 
 struct DshConversationTurnRail: View {
+    @Environment(AppStore.self) private var store
     let turns: [ChatMessage]
     let accentColor: Color
     let theme: AppVisualTheme
@@ -648,7 +654,7 @@ struct DshConversationTurnRail: View {
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if cleaned.isEmpty {
-            return msg.attachments.isEmpty ? "（空消息）" : "📎 附件消息"
+            return msg.attachments.isEmpty ? store.t("（空消息）") : store.t("📎 附件消息")
         }
         return cleaned
     }
@@ -825,6 +831,7 @@ struct DshConversationTurnRail: View {
 // MARK: - Expandable Execution Timeline Bar
 
 struct ExpandableTimelineBar: View {
+    @Environment(AppStore.self) private var store
     let snapshot: ExecutionTimelineSnapshot
     @Binding var isExpanded: Bool
     let theme: AppVisualTheme
@@ -839,7 +846,7 @@ struct ExpandableTimelineBar: View {
                     ProgressView().controlSize(.mini).tint(accent)
                     Text(snapshot.statusLabel).font(.caption.weight(.semibold)).foregroundStyle(.primary)
                     if snapshot.stepCount > 0 {
-                        Text("· \(snapshot.stepCount) 步").font(.caption2).foregroundStyle(.secondary)
+                        Text(String(format: store.t("· %@ 步"), "\(snapshot.stepCount)")).font(.caption2).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.up")

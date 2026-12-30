@@ -46,7 +46,7 @@ struct LocalModelsView: View {
                             store.scanDownloadedLocalModels()
                             showStorageSheet = true
                         } label: {
-                            Label("存储与任务 (\(store.downloadedModelFiles.count))", systemImage: "internaldrive")
+                            Label(String(format: store.t("存储与任务 (%@)"), "\(store.downloadedModelFiles.count)"), systemImage: "internaldrive")
                                 .font(.subheadline.weight(.medium))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 10)
@@ -59,7 +59,7 @@ struct LocalModelsView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 8) {
                             Image(systemName: "memorychip.fill").foregroundStyle(accentColor)
-                            Text("本地权重管理（本机 \(store.deviceMemoryGB)GB · 可用约 \(String(format: "%.1f", store.availableAppMemoryGB))GB）")
+                            Text(String(format: store.t("本地权重管理（本机 %@GB · 可用约 %@GB）"), "\(store.deviceMemoryGB)", "\(String(format: "%.1f", store.availableAppMemoryGB))"))
                                 .font(.subheadline.weight(.bold))
                         }
                         Text(store.t("支持 GGUF 权重多源断点下载、本地导入与存储空间管理（可一键清理缓存或导出配合电脑端使用）；手机端日常对话请使用云端 API 供应商或连接电脑端工作区。"))
@@ -67,11 +67,11 @@ struct LocalModelsView: View {
                             .foregroundStyle(.secondary)
                         Divider()
                         HStack {
-                            Text("已选对话权重：\(selectedName(store.activeLocalChatModelId))")
+                            Text("\(store.t("已下载")) · \(store.downloadedModelFiles.count)")
                                 .font(.caption.weight(.medium))
                             Spacer()
                             if !store.activeDownloads.isEmpty {
-                                Text("下载中 \(store.activeDownloads.count)")
+                                Text(String(format: store.t("下载中 %@"), "\(store.activeDownloads.count)"))
                                     .font(.caption2.weight(.bold))
                                     .foregroundStyle(accentColor)
                             }
@@ -91,12 +91,10 @@ struct LocalModelsView: View {
                                     Image(systemName: "doc.fill").foregroundStyle(accentColor)
                                     Text(key).font(.caption.weight(.semibold)).lineLimit(1)
                                     Spacer()
-                                    Button(store.activeLocalChatModelId == key ? "已选用" : "选用") {
-                                        store.selectLocalChatModel(key)
+                                    if let url = store.downloadedModelFiles[key] {
+                                        ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }
+                                            .accessibilityLabel(store.t("导出"))
                                     }
-                                    .buttonStyle(.borderedProminent)
-                                    .tint(store.activeLocalChatModelId == key ? .green : accentColor)
-                                    .controlSize(.mini)
                                     Button(role: .destructive) {
                                         store.deleteDownloadedModel(key)
                                     } label: {
@@ -116,9 +114,9 @@ struct LocalModelsView: View {
                         Text(store.t("首选下载源（失败时自动按序回退其他源）"))
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(.secondary)
-                        Picker("下载源", selection: Binding(get: { store.localModelSource }, set: { store.setLocalModelSource($0) })) {
+                        Picker(store.t("下载源"), selection: Binding(get: { store.localModelSource }, set: { store.setLocalModelSource($0) })) {
                             ForEach(ModelDownloadSource.allCases) { src in
-                                Text(src.labelZh).tag(src)
+                                Text(store.t(src.labelZh)).tag(src)
                             }
                         }
                         .pickerStyle(.segmented)
@@ -128,16 +126,16 @@ struct LocalModelsView: View {
                     }
 
                     // Category Tabs: 语言模型 / 视觉模型 / 生图模型
-                    Picker("模型分类", selection: $selectedCategory) {
+                    Picker(store.t("模型分类"), selection: $selectedCategory) {
                         ForEach(LocalModelCategory.allCases) { cat in
-                            Text(cat.labelZh).tag(cat)
+                            Text(store.t(cat.labelZh)).tag(cat)
                         }
                     }
                     .pickerStyle(.segmented)
 
                     // Search & <= 2 GiB Filter
                     HStack(spacing: 10) {
-                        TextField("搜索模型 / 仓库 / 量化（如 Qwen4、Gemma）", text: $searchQuery)
+                        TextField(store.t("搜索模型 / 仓库 / 量化（如 Qwen4、Gemma）"), text: $searchQuery)
                             .font(.subheadline)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 9)
@@ -171,7 +169,7 @@ struct LocalModelsView: View {
                                         Text(group.family)
                                             .font(.subheadline.weight(.bold))
                                             .foregroundStyle(.primary)
-                                        Text("\(group.models.count) 个推荐量化版本")
+                                        Text(String(format: store.t("%@ 个推荐量化版本"), "\(group.models.count)"))
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                     }
@@ -214,7 +212,6 @@ struct LocalModelsView: View {
 
     private func modelRow(_ model: LocalCatalogModel, accentColor: Color) -> some View {
         let isDownloaded = store.downloadedModelFiles[model.id] != nil
-        let isSelected = store.activeLocalChatModelId == model.id || store.activeLocalImageModelId == model.id
         let progress = store.activeDownloads[model.id]
         let exceedsMemory = Double(model.minRamGB) > Double(store.deviceMemoryGB) || model.sizeGiB > store.availableAppMemoryGB * 1.15
 
@@ -233,7 +230,7 @@ struct LocalModelsView: View {
                                 .background(Capsule().fill(Color.red.opacity(0.14)))
                         }
                     }
-                    Text("\(model.quantization) · \(model.formattedSize) · 建议 \(model.minRamGB)GB+ 内存")
+                    Text(String(format: store.t("%@ · %@ · 建议 %@GB+ 内存"), "\(model.quantization)", "\(model.formattedSize)", "\(model.minRamGB)"))
                         .font(.caption2)
                         .foregroundStyle(exceedsMemory ? .red : .secondary)
                     Text("\(model.repo)  ·  \(model.availableSourcesLabel)")
@@ -257,14 +254,11 @@ struct LocalModelsView: View {
                     }
                 } else if isDownloaded {
                     HStack(spacing: 6) {
-                        Button(isSelected ? "使用中" : "选用") {
-                            if model.category == .image { store.selectLocalImageModel(model.id) }
-                            else { store.selectLocalChatModel(model.id) }
+                        Text(store.t("已下载")).font(.caption)
+                        if let url = store.downloadedModelFiles[model.id] {
+                            ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }
+                                .accessibilityLabel(store.t("导出"))
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(isSelected ? .green : accentColor)
-                        .controlSize(.small)
-
                         Button(role: .destructive) {
                             store.deleteDownloadedModel(model.id)
                         } label: {
@@ -295,15 +289,15 @@ struct LocalModelsView: View {
         return NavigationStack {
             List {
                 Section(store.t("存储空间统计")) {
-                    LabeledContent("已下载模型占用", value: ByteCountFormatter.string(fromByteCount: stats.modelsBytes, countStyle: .file))
-                    LabeledContent("未完成断点缓存 (.part)", value: ByteCountFormatter.string(fromByteCount: stats.cacheBytes, countStyle: .file))
-                    LabeledContent("设备剩余可用空间", value: ByteCountFormatter.string(fromByteCount: stats.freeBytes, countStyle: .file))
+                    LabeledContent(store.t("已下载模型占用"), value: ByteCountFormatter.string(fromByteCount: stats.modelsBytes, countStyle: .file))
+                    LabeledContent(store.t("未完成断点缓存 (.part)"), value: ByteCountFormatter.string(fromByteCount: stats.cacheBytes, countStyle: .file))
+                    LabeledContent(store.t("设备剩余可用空间"), value: ByteCountFormatter.string(fromByteCount: stats.freeBytes, countStyle: .file))
                     Button(store.t("清理未完成断点缓存"), role: .destructive) {
                         store.clearIncompleteModelCaches()
                     }
                     .disabled(stats.cacheBytes == 0)
                 }
-                Section("活跃下载任务（\(store.activeDownloads.count)）") {
+                Section(String(format: store.t("活跃下载任务（%@）"), "\(store.activeDownloads.count)")) {
                     if store.activeDownloads.isEmpty {
                         Text(store.t("当前没有正在下载的任务")).foregroundStyle(.secondary)
                     } else {
@@ -333,7 +327,7 @@ struct LocalModelsView: View {
     }
 
     private func selectedName(_ id: String?) -> String {
-        guard let id else { return "未选择" }
+        guard let id else { return store.t("未选择") }
         return LocalModelCatalog.all.first(where: { $0.id == id })?.name ?? id
     }
 }

@@ -39,7 +39,7 @@ struct ConversationReplaySheet: View {
                 VStack(spacing: 12) {
                     // Subtitle meta + Show All
                     HStack {
-                        Text("\(conversation.updatedAt.formatted(date: .abbreviated, time: .shortened)) · \(conversation.messages.count) 条消息")
+                        Text(String(format: store.t("%@ · %@ 条消息"), "\(conversation.updatedAt.formatted(date: .abbreviated, time: .shortened))", "\(conversation.messages.count)"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -136,7 +136,7 @@ struct ConversationReplaySheet: View {
                                 } else {
                                     VStack(alignment: .leading, spacing: 6) {
                                         if let r = msg.reasoning, !r.isEmpty {
-                                            Text("深度思考：\(r)")
+                                            Text(String(format: store.t("深度思考：%@"), "\(r)"))
                                                 .font(.caption)
                                                 .foregroundStyle(.secondary)
                                                 .padding(10)
@@ -146,7 +146,7 @@ struct ConversationReplaySheet: View {
                                         if !msg.toolCalls.isEmpty {
                                             HStack(spacing: 6) {
                                                 Image(systemName: "wrench.and.screwdriver.fill").font(.caption2).foregroundStyle(accentColor)
-                                                Text("已调用 \(msg.toolCalls.count) 个工具：" + msg.toolCalls.map(\.name).joined(separator: "、"))
+                                                Text(String(format: store.t("已调用 %@ 个工具："), "\(msg.toolCalls.count)") + msg.toolCalls.map(\.name).joined(separator: "、"))
                                                     .font(.caption2)
                                                     .foregroundStyle(.secondary)
                                                     .lineLimit(1)
@@ -185,7 +185,11 @@ struct ConversationReplaySheet: View {
 
                     // Bottom "接着聊" Action (activates this exact conversation!)
                     Button {
-                        store.selectConversation(conversation.id)
+                        if conversation.id.hasPrefix("desktop-") {
+                            store.selectRemoteSession(String(conversation.id.dropFirst("desktop-".count)))
+                        } else {
+                            store.selectConversation(conversation.id)
+                        }
                         dismiss()
                     } label: {
                         Text(store.t("接着聊"))
@@ -199,7 +203,7 @@ struct ConversationReplaySheet: View {
                     .padding(.bottom, 12)
                 }
             }
-            .navigationTitle("对话回放 · \(conversation.title)")
+            .navigationTitle(String(format: store.t("对话回放 · %@"), "\(conversation.title)"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

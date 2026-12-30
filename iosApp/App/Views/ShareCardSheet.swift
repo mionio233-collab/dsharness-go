@@ -1,3 +1,4 @@
+import Photos
 import CoreImage.CIFilterBuiltins
 import DSHarnessCore
 import SwiftUI
@@ -55,7 +56,7 @@ struct ShareCardSheet: View {
                                         withAnimation(.snappy) { style = item }
                                         renderSnapshot()
                                     } label: {
-                                        Text(item.rawValue)
+                                        Text(store.t(item.rawValue))
                                             .font(.subheadline.weight(selected ? .semibold : .regular))
                                             .padding(.horizontal, 14)
                                             .padding(.vertical, 8)
@@ -79,7 +80,7 @@ struct ShareCardSheet: View {
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
                                 .onChange(of: includeMeta) { _, _ in renderSnapshot() }
-                            Picker("轮数", selection: $maxRounds) {
+                            Picker(store.t("轮数"), selection: $maxRounds) {
                                 Text(store.t("1 轮")).tag(1)
                                 Text(store.t("2 轮")).tag(2)
                                 Text(store.t("4 轮")).tag(4)
@@ -99,13 +100,14 @@ struct ShareCardSheet: View {
                             Button {
                                 #if canImport(UIKit)
                                 if let img = renderedImage {
-                                    UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
-                                    savedToPhotos = true
-                                    store.showToast("分享快照卡已保存到系统相册")
+                                    savePhoto(img, report: { store.showToast($0) }) {
+                                        savedToPhotos = true
+                                        store.showToast(store.t("分享快照卡已保存到系统相册"))
+                                    }
                                 }
                                 #endif
                             } label: {
-                                Label(savedToPhotos ? "已存相册" : "保存相册", systemImage: savedToPhotos ? "checkmark" : "square.and.arrow.down")
+                                Label(savedToPhotos ? store.t("已存相册") : store.t("保存相册"), systemImage: savedToPhotos ? "checkmark" : "square.and.arrow.down")
                                     .font(.subheadline.weight(.semibold))
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 13)
@@ -173,12 +175,12 @@ struct ShareCardSheet: View {
                                 .foregroundStyle(accent)
                         }
                         if let sec = lastAst.durationSeconds {
-                            Text(String(format: "用时 %.1fs", sec))
+                            Text(String(format: store.t("用时 %.1fs"), sec))
                                 .font(.caption2)
                                 .foregroundStyle(isDarkText ? Color(hex: 0x4B5563) : .white.opacity(0.78))
                         }
                         if !lastAst.toolCalls.isEmpty {
-                            Text("· \(lastAst.toolCalls.count) 步工具")
+                            Text(String(format: store.t("· %@ 步工具"), "\(lastAst.toolCalls.count)"))
                                 .font(.caption2)
                                 .foregroundStyle(isDarkText ? Color(hex: 0x4B5563) : .white.opacity(0.78))
                         }
@@ -215,7 +217,7 @@ struct ShareCardSheet: View {
                         )
                     } else {
                         let assistantInk = isDarkText ? Color(hex: 0x111827) : Color.white.opacity(0.94)
-                        let bodyText = msg.content.isEmpty ? "暂无回复内容" : msg.content
+                        let bodyText = msg.content.isEmpty ? store.t("暂无回复内容") : msg.content
                         if MathMarkdownParser.containsMath(bodyText) {
                             MathRichTextView(
                                 text: bodyText,
@@ -254,7 +256,7 @@ struct ShareCardSheet: View {
                             .foregroundStyle(isDarkText ? Color(hex: 0x6B7280) : .white.opacity(0.68))
                     }
                     Spacer()
-                    if let qr = generateQRCode(from: "https://github.com/mionio233-collab/dsharness-go-src") {
+                    if let qr = generateQRCode(from: "https://github.com/mionio233-collab/dsharness-go") {
                         Image(uiImage: qr)
                             .interpolation(.none)
                             .resizable()
@@ -298,13 +300,14 @@ struct ShareCardSheet: View {
         }
     }
 
+    private static let qrContext = CIContext()
+
     private func generateQRCode(from string: String) -> UIImage? {
-        let context = CIContext()
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(string.utf8)
         filter.correctionLevel = "M"
         guard let output = filter.outputImage,
-              let cgImage = context.createCGImage(output, from: output.extent) else { return nil }
+              let cgImage = Self.qrContext.createCGImage(output, from: output.extent) else { return nil }
         return UIImage(cgImage: cgImage)
     }
 
@@ -313,5 +316,19 @@ struct ShareCardSheet: View {
         let renderer = ImageRenderer(content: cardCanvas(accent: accent))
         renderer.scale = 3.0
         renderedImage = renderer.uiImage
+    }
+}
+
+@MainActor
+func savePhoto(_ image: UIImage, report: @escaping @MainActor (String) -> Void, success: @escaping @MainActor () -> Void) {
+    Task {
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetChangeRequest.creationRequestForAsset(from: image)
+            }
+            success()
+        } catch {
+            report(error.localizedDescription)
+        }
     }
 }

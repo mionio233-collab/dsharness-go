@@ -19,16 +19,12 @@ struct PetOverlayView: View {
     @State private var isSleeping = false
     @State private var showCompanionPopover = false
     @State private var lastActiveAt = Date()
-    #if canImport(UIKit)
-    @State private var cachedBase64PetImage: UIImage?
-    @State private var cachedBase64Source: String?
-    #endif
-
     private var activeSpriteName: String {
+        if isDragging { return "drag" }
         if tapped || celebrating { return "happy" }
         if store.hasAnyPendingApproval { return "notification" }
         if store.isAnyConversationStreaming { return "typing" }
-        if isSleeping { return "sleep" }
+        if isSleeping { return "sleeping" }
         return "idle"
     }
 
@@ -112,21 +108,7 @@ struct PetOverlayView: View {
                         }
                     }
                 }
-                .accessibilityLabel("桌宠伴侣")
-                #if canImport(UIKit)
-                .task(id: pet.imageBase64) {
-                    guard pet.imageBase64 != cachedBase64Source else { return }
-                    cachedBase64Source = pet.imageBase64
-                    guard let b64 = pet.imageBase64, !b64.isEmpty else {
-                        cachedBase64PetImage = nil
-                        return
-                    }
-                    cachedBase64PetImage = await Task.detached(priority: .utility) {
-                        guard let data = Data(base64Encoded: b64) else { return nil }
-                        return UIImage(data: data)
-                    }.value
-                }
-                #endif
+                .accessibilityLabel(store.t("桌宠伴侣"))
             }
         }
     }
@@ -139,13 +121,19 @@ struct PetOverlayView: View {
                 .padding(4)
         } else {
             #if canImport(UIKit)
-            if let uiImg = cachedBase64PetImage {
-                Image(uiImage: uiImg)
-                    .resizable()
-                    .interpolation(.none)
-                    .scaledToFit()
-                    .frame(width: size, height: size)
-                    .padding(4)
+            if let b64 = pet.imageBase64, let plugin = store.activePetPlugin {
+                let key = "pet|\(plugin.id)|v\(plugin.effectiveVersion)"
+                if let sheet = pet.spriteSheet {
+                    let track = tapped || celebrating ? sheet.tapped : (store.isAnyConversationStreaming ? sheet.working : sheet.idle)
+                    Base64SpriteFrameView(assetKey: "\(key)|r\(track.row)|\(size)", base64: b64,
+                                          columns: max(1, sheet.columns), rows: max(1, sheet.rows),
+                                          frameDurations: track.durations, rowIndex: track.row, size: size)
+                        .padding(4)
+                } else {
+                    AsyncBase64BannerImageView(assetKey: key, base64: b64, maxPixelEdge: 260, contentMode: .fit)
+                        .frame(width: size, height: size)
+                        .padding(4)
+                }
             } else {
                 Image("BrandDeepSeek")
                     .resizable()
@@ -170,12 +158,12 @@ struct PetOverlayView: View {
                             .foregroundStyle(bal.isLowBalance ? .orange : .green)
                     }
                 } else {
-                    Text(store.isLoadingBalance ? "查询余额中…" : "点击工作台刷新官方余额")
+                    Text(store.isLoadingBalance ? store.t("查询余额中…") : store.t("点击工作台刷新官方余额"))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
             } else {
-                Text(isSleeping ? "呼呼大睡中…" : (store.isAnyConversationStreaming ? "全力思考干活中…" : "摸摸头！随时待命"))
+                Text(isSleeping ? store.t("呼呼大睡中…") : (store.isAnyConversationStreaming ? store.t("全力思考干活中…") : store.t("摸摸头！随时待命")))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }

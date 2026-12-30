@@ -118,6 +118,9 @@ for fw_rel, fw_name, should_embed, module_name in native_xcframeworks:
 info_fref = uid("fref:App/Info.plist")
 file_refs.append(f'\t\t{info_fref} /* Info.plist */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "App/Info.plist"; sourceTree = "<group>"; }};')
 group_children.append(f'\t\t\t\t{info_fref} /* Info.plist */,')
+entitlements_fref = uid("fref:App/DSHarnessGo.entitlements")
+file_refs.append(f'\t\t{entitlements_fref} /* DSHarnessGo.entitlements */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "App/DSHarnessGo.entitlements"; sourceTree = "<group>"; }};')
+group_children.append(f'\t\t\t\t{entitlements_fref} /* DSHarnessGo.entitlements */,')
 
 product_ref = uid("product:DSHarnessGo.app")
 unittest_product_ref = uid("product:DSHarnessGoTests.xctest")
@@ -192,6 +195,125 @@ unittest_debug = uid("cfg:unittest:debug")
 unittest_release = uid("cfg:unittest:release")
 uitest_debug = uid("cfg:uitest:debug")
 uitest_release = uid("cfg:uitest:release")
+
+proj_appstore = uid("cfg:proj:appstore")
+
+def proj_configuration(config_id, name):
+    return f"""		{config_id} /* {name} */ = {{
+			isa = XCBuildConfiguration;
+			buildSettings = {{
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+				VALIDATE_PRODUCT = YES;
+			}};
+			name = {name};
+		}};"""
+
+tgt_appstore = uid("cfg:tgt:appstore")
+
+def tgt_configuration(config_id, name):
+    conditions = 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = "APPSTORE $(inherited)";\n\t\t\t\t' if name == "AppStore" else ""
+    return f"""		{config_id} /* {name} */ = {{
+			isa = XCBuildConfiguration;
+			buildSettings = {{
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 10302;
+				DEVELOPMENT_TEAM = X942FW8YX4;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks",
+				);
+{device_sdk_settings_block}				GENERATE_INFOPLIST_FILE = NO;
+				CODE_SIGN_ENTITLEMENTS = App/DSHarnessGo.entitlements;
+				INFOPLIST_FILE = App/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.3.2;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					Metal,
+					"-framework",
+					MetalKit,
+					"-framework",
+					CoreAudio,
+					"-framework",
+					AudioToolbox,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = top.dsharnessgo.ios;
+				PRODUCT_NAME = DSHarnessGo;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				{conditions}SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			}};
+			name = {name};
+		}};"""
+
+unittest_appstore = uid("cfg:unittest:appstore")
+
+def unittest_configuration(config_id, name):
+    return f"""		{config_id} /* {name} */ = {{
+			isa = XCBuildConfiguration;
+			buildSettings = {{
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = X942FW8YX4;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks",
+				);
+{device_sdk_settings_block}				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 1.3.2;
+				PRODUCT_BUNDLE_IDENTIFIER = top.dsharnessgo.ios.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DSHarnessGo.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/DSHarnessGo";
+			}};
+			name = {name};
+		}};"""
+
+uitest_appstore = uid("cfg:uitest:appstore")
+
+def uitest_configuration(config_id, name):
+    return f"""		{config_id} /* {name} */ = {{
+			isa = XCBuildConfiguration;
+			buildSettings = {{
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = X942FW8YX4;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 1.3.2;
+				PRODUCT_BUNDLE_IDENTIFIER = top.dsharnessgo.ios.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = DSHarnessGo;
+			}};
+			name = {name};
+		}};"""
 
 pbxproj = f"""// !$*UTF8*$!
 {{
@@ -512,29 +634,16 @@ pbxproj = f"""// !$*UTF8*$!
 			}};
 			name = Debug;
 		}};
-		{proj_release} /* Release */ = {{
-			isa = XCBuildConfiguration;
-			buildSettings = {{
-				ALWAYS_SEARCH_USER_PATHS = NO;
-				CLANG_ENABLE_MODULES = YES;
-				ENABLE_NS_ASSERTIONS = NO;
-				ENABLE_STRICT_OBJC_MSGSEND = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				SDKROOT = iphoneos;
-				SWIFT_COMPILATION_MODE = wholemodule;
-				SWIFT_OPTIMIZATION_LEVEL = "-O";
-				SWIFT_VERSION = 6.0;
-				VALIDATE_PRODUCT = YES;
-			}};
-			name = Release;
-		}};
+{proj_configuration(proj_release, "Release")}
+{proj_configuration(proj_appstore, "AppStore")}
+
 		{tgt_debug} /* Debug */ = {{
 			isa = XCBuildConfiguration;
 			buildSettings = {{
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 10301;
+				CURRENT_PROJECT_VERSION = 10302;
 				DEVELOPMENT_TEAM = X942FW8YX4;
 				ENABLE_TESTABILITY = YES;
 				FRAMEWORK_SEARCH_PATHS = (
@@ -542,13 +651,14 @@ pbxproj = f"""// !$*UTF8*$!
 					"$(PROJECT_DIR)/Frameworks",
 				);
 {device_sdk_settings_block}				GENERATE_INFOPLIST_FILE = NO;
+				CODE_SIGN_ENTITLEMENTS = App/DSHarnessGo.entitlements;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.3.1;
+				MARKETING_VERSION = 1.3.2;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lc++",
@@ -573,50 +683,9 @@ pbxproj = f"""// !$*UTF8*$!
 			}};
 			name = Debug;
 		}};
-		{tgt_release} /* Release */ = {{
-			isa = XCBuildConfiguration;
-			buildSettings = {{
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 10301;
-				DEVELOPMENT_TEAM = X942FW8YX4;
-				FRAMEWORK_SEARCH_PATHS = (
-					"$(inherited)",
-					"$(PROJECT_DIR)/Frameworks",
-				);
-{device_sdk_settings_block}				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = App/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-				);
-				MARKETING_VERSION = 1.3.1;
-				OTHER_LDFLAGS = (
-					"$(inherited)",
-					"-lc++",
-					"-framework",
-					Accelerate,
-					"-framework",
-					Metal,
-					"-framework",
-					MetalKit,
-					"-framework",
-					CoreAudio,
-					"-framework",
-					AudioToolbox,
-				);
-				PRODUCT_BUNDLE_IDENTIFIER = top.dsharnessgo.ios;
-				PRODUCT_NAME = DSHarnessGo;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-				SUPPORTS_MACCATALYST = NO;
-				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_VERSION = 6.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			}};
-			name = Release;
-		}};
+{tgt_configuration(tgt_release, "Release")}
+{tgt_configuration(tgt_appstore, "AppStore")}
+
 		{unittest_debug} /* Debug */ = {{
 			isa = XCBuildConfiguration;
 			buildSettings = {{
@@ -630,7 +699,7 @@ pbxproj = f"""// !$*UTF8*$!
 				);
 {device_sdk_settings_block}				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 1.3.1;
+				MARKETING_VERSION = 1.3.2;
 				PRODUCT_BUNDLE_IDENTIFIER = top.dsharnessgo.ios.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -640,29 +709,9 @@ pbxproj = f"""// !$*UTF8*$!
 			}};
 			name = Debug;
 		}};
-		{unittest_release} /* Release */ = {{
-			isa = XCBuildConfiguration;
-			buildSettings = {{
-				BUNDLE_LOADER = "$(TEST_HOST)";
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = X942FW8YX4;
-				FRAMEWORK_SEARCH_PATHS = (
-					"$(inherited)",
-					"$(PROJECT_DIR)/Frameworks",
-				);
-{device_sdk_settings_block}				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 1.3.1;
-				PRODUCT_BUNDLE_IDENTIFIER = top.dsharnessgo.ios.tests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-				SWIFT_VERSION = 6.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DSHarnessGo.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/DSHarnessGo";
-			}};
-			name = Release;
-		}};
+{unittest_configuration(unittest_release, "Release")}
+{unittest_configuration(unittest_appstore, "AppStore")}
+
 		{uitest_debug} /* Debug */ = {{
 			isa = XCBuildConfiguration;
 			buildSettings = {{
@@ -671,7 +720,7 @@ pbxproj = f"""// !$*UTF8*$!
 				DEVELOPMENT_TEAM = X942FW8YX4;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 1.3.1;
+				MARKETING_VERSION = 1.3.2;
 				PRODUCT_BUNDLE_IDENTIFIER = top.dsharnessgo.ios.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -681,24 +730,9 @@ pbxproj = f"""// !$*UTF8*$!
 			}};
 			name = Debug;
 		}};
-		{uitest_release} /* Release */ = {{
-			isa = XCBuildConfiguration;
-			buildSettings = {{
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = X942FW8YX4;
-				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 1.3.1;
-				PRODUCT_BUNDLE_IDENTIFIER = top.dsharnessgo.ios.uitests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-				SWIFT_VERSION = 6.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_TARGET_NAME = DSHarnessGo;
-			}};
-			name = Release;
-		}};
+{uitest_configuration(uitest_release, "Release")}
+{uitest_configuration(uitest_appstore, "AppStore")}
+
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -707,6 +741,7 @@ pbxproj = f"""// !$*UTF8*$!
 			buildConfigurations = (
 				{proj_debug} /* Debug */,
 				{proj_release} /* Release */,
+				{proj_appstore} /* AppStore */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
@@ -716,6 +751,7 @@ pbxproj = f"""// !$*UTF8*$!
 			buildConfigurations = (
 				{tgt_debug} /* Debug */,
 				{tgt_release} /* Release */,
+				{tgt_appstore} /* AppStore */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
@@ -725,6 +761,7 @@ pbxproj = f"""// !$*UTF8*$!
 			buildConfigurations = (
 				{unittest_debug} /* Debug */,
 				{unittest_release} /* Release */,
+				{unittest_appstore} /* AppStore */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
@@ -734,6 +771,7 @@ pbxproj = f"""// !$*UTF8*$!
 			buildConfigurations = (
 				{uitest_debug} /* Debug */,
 				{uitest_release} /* Release */,
+				{uitest_appstore} /* AppStore */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

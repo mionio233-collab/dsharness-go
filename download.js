@@ -2,6 +2,7 @@
   'use strict';
 
   const config = Object.freeze({
+    // iOS v1.3.2 独立发布。Android v1.1.0 签名包仍托管在 v1.2.0 标签下。
     github: 'https://github.com/mionio233-collab/dsharness-go/releases/download/v1.2.0/DSHarness-Go-v1.1.0-arm64-v8a.apk',
     china: '',
     countryApi: 'https://api.country.is/',

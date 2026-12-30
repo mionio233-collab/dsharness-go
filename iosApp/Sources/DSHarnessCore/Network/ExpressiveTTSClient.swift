@@ -57,6 +57,27 @@ public struct ExpressiveTTSRequest: Sendable {
 /// - MiniMax Speech (`t2a_v2` `speech-02-turbo` / `speech-2.5-turbo` + `/files/upload` + `/voice_clone`)
 /// - OpenAI-compatible & self-hosted open-source gateways (`gpt-4o-mini-tts` with `instructions`, CosyVoice / Qwen3-TTS / UNITTS)
 public actor ExpressiveTTSClient {
+    public static func isFishCloud(_ base: String) -> Bool {
+        guard let host = URL(string: base)?.host?.lowercased() else { return false }
+        return host == "fish.audio" || host.hasSuffix(".fish.audio")
+    }
+
+    public static func isLocal(_ base: String) -> Bool {
+        guard let host = URL(string: base)?.host?.lowercased() else { return false }
+        if ["localhost", "[::1]", "::1"].contains(host) { return true }
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4, parts.allSatisfy({ UInt8($0) != nil }) else { return false }
+        return parts[0] == "127" || parts[0] == "10" || (parts[0] == "192" && parts[1] == "168")
+    }
+
+    private func validateAudio(_ data: Data, _ response: URLResponse) throws {
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              data.count > 128, !["application/json", "text/html"].contains(http.mimeType?.lowercased() ?? ""),
+              let first = data.first(where: { $0 > 32 }), ![123, 91, 60].contains(first) else {
+            throw ExpressiveTTSError.invalidAudioResponse
+        }
+    }
+
     private let session: URLSession
 
     public init(session: URLSession = .shared) {
@@ -93,7 +114,7 @@ public actor ExpressiveTTSClient {
 
         case .fishAudio:
             let base = baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            let isCloud = base.lowercased().contains("fish.audio")
+            let isCloud = Self.isFishCloud(base)
             if isCloud && token.isEmpty {
                 throw ExpressiveTTSError.missingApiKey(engine: "Fish Audio")
             }
@@ -211,16 +232,19 @@ public actor ExpressiveTTSClient {
                 }
                 if let audioURLStr = (nested?["audio_url"] as? String) ?? (obj["audio_url"] as? String),
                    let dlURL = URL(string: audioURLStr) {
-                    let (audioData, _) = try await session.data(from: dlURL)
-                    if audioData.count > 128 { return audioData }
+                    guard dlURL.scheme?.lowercased() == "https" else { throw ExpressiveTTSError.invalidEndpoint }
+                    let (audioData, download) = try await session.data(from: dlURL)
+                    guard download.url?.scheme?.lowercased() == "https" else { throw ExpressiveTTSError.invalidEndpoint }
+                    try validateAudio(audioData, download)
+                    return audioData
                 }
             }
-            if data.count > 256 { return data }
-            throw ExpressiveTTSError.invalidAudioResponse
+            try validateAudio(data, response)
+            return data
 
         case .openAICompatible:
             let root = OpenAIStreamParser.normalizeApiRoot(baseURL)
-            let isLocalHost = root.contains("127.0.0.1") || root.contains("localhost") || root.contains("192.168.") || root.contains("10.")
+            let isLocalHost = Self.isLocal(root)
             if !isLocalHost && token.isEmpty {
                 throw ExpressiveTTSError.missingApiKey(engine: "OpenAI / TTS")
             }
@@ -298,13 +322,14 @@ public actor ExpressiveTTSClient {
 
         case .fishAudio:
             let base = baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            let isCloud = base.lowercased().contains("fish.audio")
+            let isCloud = Self.isFishCloud(base)
             if !isCloud {
                 // Self-hosted fish-speech supports direct zero-shot inline MessagePack references without cloud model registration!
                 return "inline"
             }
             guard !token.isEmpty else { throw ExpressiveTTSError.missingApiKey(engine: "Fish Audio") }
-            guard let url = URL(string: base + "/model") else { throw ExpressiveTTSError.invalidEndpoint }
+            let root = base.hasSuffix("/v1") ? String(base.dropLast(3)) : base
+            guard let url = URL(string: root + "/model") else { throw ExpressiveTTSError.invalidEndpoint }
             let boundary = "DSHFish-\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
@@ -454,9 +479,7 @@ public actor ExpressiveTTSClient {
         guard (200..<300).contains(http.statusCode) else {
             throw ExpressiveTTSError.httpStatus(http.statusCode, String(data: data, encoding: .utf8) ?? "")
         }
-        guard data.count > 128 else {
-            throw ExpressiveTTSError.invalidAudioResponse
-        }
+        try validateAudio(data, http)
         return data
     }
 
@@ -475,7 +498,7 @@ public actor ExpressiveTTSClient {
             guard (200..<300).contains(http.statusCode) else {
                 throw ExpressiveTTSError.httpStatus(http.statusCode, String(data: data, encoding: .utf8) ?? "")
             }
-            guard data.count > 128 else { throw ExpressiveTTSError.invalidAudioResponse }
+            try validateAudio(data, http)
             return data
         }
     }
@@ -499,15 +522,18 @@ public actor ExpressiveTTSClient {
         mimeType: String,
         fileData: Data
     ) -> Data {
+        func clean(_ value: String) -> String {
+            value.components(separatedBy: CharacterSet(charactersIn: "\r\n\"")).joined()
+        }
         var body = Data()
         for (name, value) in fields {
             body.append(Data("--\(boundary)\r\n".utf8))
-            body.append(Data("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n".utf8))
+            body.append(Data("Content-Disposition: form-data; name=\"\(clean(name))\"\r\n\r\n".utf8))
             body.append(Data("\(value)\r\n".utf8))
         }
         body.append(Data("--\(boundary)\r\n".utf8))
-        body.append(Data("Content-Disposition: form-data; name=\"\(fileFieldName)\"; filename=\"\(fileName)\"\r\n".utf8))
-        body.append(Data("Content-Type: \(mimeType)\r\n\r\n".utf8))
+        body.append(Data("Content-Disposition: form-data; name=\"\(clean(fileFieldName))\"; filename=\"\(clean(fileName))\"\r\n".utf8))
+        body.append(Data("Content-Type: \(clean(mimeType))\r\n\r\n".utf8))
         body.append(fileData)
         body.append(Data("\r\n--\(boundary)--\r\n".utf8))
         return body

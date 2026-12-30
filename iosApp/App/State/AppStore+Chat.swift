@@ -493,7 +493,7 @@ extension AppStore {
             guard !isCurrentlyStreaming,
                   let sid = activeRemoteSessionId,
                   let lastUser = (remoteMessagesBySessionId[sid] ?? []).last(where: { $0.role == .user }) else { return }
-            editAndResend(messageId: lastUser.id, newText: lastUser.content)
+            editAndResend(messageId: lastUser.id, newText: lastUser.content, newAttachments: lastUser.attachments, newFormulas: lastUser.attachedFormulas)
             return
         }
         let convId = activeConversation.id
@@ -501,9 +501,9 @@ extension AppStore {
               let cIdx = conversations.firstIndex(where: { $0.id == convId }),
               let lastUserIdx = conversations[cIdx].messages.lastIndex(where: { $0.role == .user }) else { return }
         let prompt = conversations[cIdx].messages[lastUserIdx].content
-        let atts = conversations[cIdx].messages[lastUserIdx].attachments
+        let lastUser = conversations[cIdx].messages[lastUserIdx]
         conversations[cIdx].messages.removeSubrange(lastUserIdx...)
-        sendMessage(prompt, conversationId: convId, attachmentsOverride: atts)
+        sendMessage(prompt, conversationId: convId, attachmentsOverride: lastUser.attachments, formulasOverride: lastUser.attachedFormulas)
     }
 
     /// Shared pre-send validator for desktop outbound messages (used by both normal send and edit-resend).
@@ -762,8 +762,15 @@ extension AppStore {
             ),
             for: convId
         )
-        return await withCheckedContinuation { cont in
-            self.localApprovalContinuationsByConv[convId] = cont
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { cont in
+                localApprovalContinuationsByConv.updateValue(cont, forKey: convId)?.resume(returning: false)
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard self?.pendingLocalApprovalsByConv[convId]?.id == req.id else { return }
+                self?.resolveLocalApproval(approved: false, for: convId)
+            }
         }
     }
 
@@ -933,13 +940,13 @@ extension AppStore {
     }
 
     @discardableResult
-    func sendDesktopMessage(_ rawText: String, steer: Bool = false) -> Bool {
+    func sendDesktopMessage(_ rawText: String, steer: Bool = false, queued: QueuedPrompt? = nil) -> Bool {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         let capturedConvId = activeConversation.id
         let capturedSessionId = activeRemoteSessionId
         let capturedWorkspaceId = selectedRemoteWorkspaceId ?? remoteWorkspaces.first?.id
-        let capturedAttachments = composerStatesByConv[capturedConvId]?.attachments ?? []
-        let capturedFormulas = composerStatesByConv[capturedConvId]?.attachedFormulas ?? []
+        let capturedAttachments = queued?.attachments ?? composerStatesByConv[capturedConvId]?.attachments ?? []
+        let capturedFormulas = queued?.attachedFormulas ?? composerStatesByConv[capturedConvId]?.attachedFormulas ?? []
         guard !text.isEmpty || !capturedAttachments.isEmpty || !capturedFormulas.isEmpty else { return false }
 
         // Desktop gateway's HTTP message endpoint only accepts JSON text payloads (no binary/image upload API).
@@ -949,7 +956,7 @@ extension AppStore {
             return false
         }
 
-        clearComposerState(for: capturedConvId)
+        if queued == nil { clearComposerState(for: capturedConvId) }
         let requestId = "desk-\(UUID().uuidString)"
         let optimisticMsgId = "optimistic-\(requestId)"
 
@@ -1088,13 +1095,15 @@ extension AppStore {
     func appendLiveLocalExchange(
         userText: String,
         assistantText: String,
+        weatherCard: LiveWeatherCardSnapshot? = nil,
         places: [PlaceCardItem] = []
     ) -> String {
         guard let convIndex = conversations.firstIndex(where: { $0.id == activeConversation.id }) else {
             return UUID().uuidString
         }
         let userMsg = ChatMessage(role: .user, content: userText)
-        let assistantMsg = ChatMessage(role: .assistant, content: assistantText, deliveredPlaces: places)
+        var assistantMsg = ChatMessage(role: .assistant, content: assistantText, deliveredPlaces: places)
+        assistantMsg.weatherCard = weatherCard
         conversations[convIndex].messages.append(userMsg)
         conversations[convIndex].messages.append(assistantMsg)
         if conversations[convIndex].id != temporaryConversationId && conversations[convIndex].title == "新会话" {
@@ -1207,7 +1216,7 @@ extension AppStore {
         )
 
         let systemPrompt: String
-        let allowWrite = liveVoiceMode ? false : (convPermissionMode != .readOnly)
+        let allowWrite = !liveVoiceMode && convTaskMode != .chat && convPermissionMode != .readOnly
         let allowNetwork = liveVoiceMode ? false : (convPermissionMode != .readOnly)
         let toolsPayloadData: Data?
         let effectiveEffort: ReasoningEffort
@@ -1466,6 +1475,8 @@ extension AppStore {
                             allowWrite: allowWrite,
                             allowNetwork: allowNetwork,
                             allowImage: multimodalSettings.image.isConfigured,
+                            allowMusic: multimodalSettings.music.isConfigured,
+                            allowVideo: multimodalSettings.video.isConfigured,
                             convId: convId,
                             workspaceTarget: .explicit(convBoundFolderId)
                         )
@@ -1542,6 +1553,7 @@ extension AppStore {
                 }
                 let markdownImageFiles: [DeliveredFile] = liveVoiceMode ? [] : await persistMarkdownImagesToWorkspace(
                     markdown: finalAssistantContent,
+                    allowRemoteImages: convPermissionMode != .readOnly,
                     saveToBoundWorkspace: finalSaveImagesToWorkspace,
                     workspaceTarget: .explicit(convBoundFolderId)
                 )
@@ -1667,9 +1679,12 @@ extension AppStore {
     func executeAgentTool(
         call: ToolCallPayload,
         permission: LocalPermissionMode,
+        automation: Bool = false,
         allowWrite: Bool,
         allowNetwork: Bool,
         allowImage: Bool,
+        allowMusic: Bool = false,
+        allowVideo: Bool = false,
         convId: String? = nil,
         workspaceTarget: WorkspaceBindingTarget
     ) async -> (output: String, deliveredFile: DeliveredFile?, deliveredPlaces: [PlaceCardItem], succeeded: Bool) {
@@ -1681,10 +1696,11 @@ extension AppStore {
         if !allowWrite && LocalSandboxToolEngine.workspaceMutatingToolNames.contains(normalizedTool) {
             return ("error: 当前任务未开启文件写入权限。", nil, [], false)
         }
-        if !allowNetwork && normalizedTool == "http_get" {
+        if !allowNetwork && ["http_get", "search_places"].contains(normalizedTool) {
             return ("error: 当前任务未开启联网权限。", nil, [], false)
         }
         if sandboxEngine.requiresUserApproval(toolName: normalizedTool, permission: permission) {
+            guard !automation else { return ("error: 自动化任务无法执行需人工审批的操作", nil, [], false) }
             let approved = await requestLocalToolApproval(
                 toolName: normalizedTool,
                 arguments: call.arguments,
@@ -1741,6 +1757,7 @@ extension AppStore {
             }
 
         case "generate_music":
+            guard allowMusic else { return ("error: 未开启音乐生成权限", nil, [], false) }
             let prompt = (args["prompt"] as? String) ?? ""
             let lyrics = args["lyrics"] as? String
             do {
@@ -1751,6 +1768,7 @@ extension AppStore {
             }
 
         case "generate_video":
+            guard allowVideo else { return ("error: 未开启视频生成权限", nil, [], false) }
             let prompt = (args["prompt"] as? String) ?? ""
             do {
                 let file = try await generateVideoToWorkspace(prompt: prompt, convId: targetConvId, workspaceTarget: workspaceTarget)
@@ -1817,24 +1835,24 @@ extension AppStore {
             }
 
         case "navigate_maps":
-            let q = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
             #if canImport(UIKit)
-            if let url = URL(string: "maps://?q=\(q)") {
-                await UIApplication.shared.open(url)
+            var parts = URLComponents(string: "maps://")
+            parts?.queryItems = [URLQueryItem(name: "q", value: title)]
+            if let url = parts?.url, await UIApplication.shared.open(url) {
                 return ("已唤起 Apple 地图搜索/导航：\(title)", nil, true)
             }
             #endif
-            return ("error: 无法构造地图导航链接", nil, false)
+            return ("error: 无法唤起地图", nil, false)
 
         case "run_shortcut":
-            let nameEnc = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-            let inputEnc = notes.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-            let urlStr = inputEnc.isEmpty
-                ? "shortcuts://run-shortcut?name=\(nameEnc)"
-                : "shortcuts://run-shortcut?name=\(nameEnc)&input=text&text=\(inputEnc)"
             #if canImport(UIKit)
-            if let url = URL(string: urlStr) {
-                await UIApplication.shared.open(url)
+            var parts = URLComponents(string: "shortcuts://run-shortcut")
+            var items = [URLQueryItem(name: "name", value: title)]
+            if !notes.isEmpty {
+                items += [URLQueryItem(name: "input", value: "text"), URLQueryItem(name: "text", value: notes)]
+            }
+            parts?.queryItems = items
+            if let url = parts?.url, await UIApplication.shared.open(url) {
                 return ("已唤起快捷指令「\(title)」", nil, true)
             }
             #endif
@@ -1843,10 +1861,19 @@ extension AppStore {
         case "share_text":
             let payload = notes.isEmpty ? title : notes
             #if canImport(UIKit)
+            if var host = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive })?.keyWindow?.rootViewController {
+                while let presented = host.presentedViewController { host = presented }
+                let sheet = UIActivityViewController(activityItems: [payload], applicationActivities: nil)
+                sheet.popoverPresentationController?.sourceView = host.view
+                sheet.popoverPresentationController?.sourceRect = CGRect(x: host.view.bounds.midX, y: host.view.bounds.midY, width: 1, height: 1)
+                host.present(sheet, animated: true)
+                return ("已打开系统分享面板", nil, true)
+            }
             UIPasteboard.general.string = payload
+            showToast("没有活跃窗口，已复制到剪贴板")
             #endif
-            showToast("已复制到剪贴板并准备分享")
-            return ("已写入剪贴板供分享：\(String(payload.prefix(80)))", nil, true)
+            return ("未打开分享面板，已复制到剪贴板", nil, false)
 
         default:
             return ("error: 不支持的系统动作 \(action)", nil, false)

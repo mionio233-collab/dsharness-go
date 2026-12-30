@@ -1,8 +1,10 @@
+import DSHarnessCore
 import AVFoundation
 import SwiftUI
 
 /// Native camera QR code scanner for instant Desktop DSH pairing (gracefully reports unavailability in Simulator).
 struct QRScannerSheet: View {
+    @Environment(AppStore.self) private var store
     let onScanned: @MainActor (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var unavailableMessage: String?
@@ -40,11 +42,11 @@ struct QRScannerSheet: View {
                         .shadow(color: .black.opacity(0.4), radius: 10)
                 }
             }
-            .navigationTitle("扫描电脑端配对二维码")
+            .navigationTitle(store.t("扫描电脑端配对二维码"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("取消") { dismiss() }
+                    Button(store.t("取消")) { dismiss() }
                         .foregroundStyle(.white)
                 }
             }
@@ -85,7 +87,7 @@ private final class QRScannerViewController: UIViewController, AVCaptureMetadata
               session.canAddInput(input) else {
             let notify = onUnavailable
             Task { @MainActor in
-                notify?("当前设备无可用相机（模拟器不支持扫码），请返回直接粘贴配对链接或密钥。")
+                notify?(L10n.t("当前设备无可用相机（模拟器不支持扫码），请返回直接粘贴配对链接或密钥。", lang: AppStore.savedLanguage))
             }
             return
         }
@@ -94,7 +96,7 @@ private final class QRScannerViewController: UIViewController, AVCaptureMetadata
         guard session.canAddOutput(output) else {
             let notify = onUnavailable
             Task { @MainActor in
-                notify?("无法初始化二维码扫描器。")
+                notify?(L10n.t("无法初始化二维码扫描器。", lang: AppStore.savedLanguage))
             }
             return
         }

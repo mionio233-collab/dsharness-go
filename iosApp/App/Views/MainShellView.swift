@@ -365,76 +365,76 @@ struct MainShellView: View {
 
     private var phoneAlertsHost: some View {
         Color.clear
-            .alert("新建工作区文件夹", isPresented: $showNewFolderAlert) {
-                TextField("文件夹名称", text: $newFolderName)
+            .alert(store.t("新建工作区文件夹"), isPresented: $showNewFolderAlert) {
+                TextField(store.t("文件夹名称"), text: $newFolderName)
                 Button(store.t("创建")) {
                     store.createFolder(name: newFolderName)
                     newFolderName = ""
                 }
                 Button(store.t("取消"), role: .cancel) { newFolderName = "" }
             }
-            .alert("重命名会话", isPresented: Binding(get: { renamingConv != nil }, set: { if !$0 { renamingConv = nil } })) {
-                TextField("新标题", text: $renameText)
+            .alert(store.t("重命名会话"), isPresented: Binding(get: { renamingConv != nil }, set: { if !$0 { renamingConv = nil } })) {
+                TextField(store.t("新标题"), text: $renameText)
                 Button(store.t("保存")) {
                     if let c = renamingConv { store.renameConversation(c.id, title: renameText) }
                     renamingConv = nil
                 }
                 Button(store.t("取消"), role: .cancel) { renamingConv = nil }
             }
-            .alert("重命名工作区", isPresented: Binding(get: { renamingFolder != nil }, set: { if !$0 { renamingFolder = nil } })) {
-                TextField("工作区名称", text: $renameFolderText)
+            .alert(store.t("重命名工作区"), isPresented: Binding(get: { renamingFolder != nil }, set: { if !$0 { renamingFolder = nil } })) {
+                TextField(store.t("工作区名称"), text: $renameFolderText)
                 Button(store.t("保存")) {
                     if let f = renamingFolder { store.renameFolder(f.id, name: renameFolderText) }
                     renamingFolder = nil
                 }
                 Button(store.t("取消"), role: .cancel) { renamingFolder = nil }
             }
-            .alert("删除会话", isPresented: Binding(get: { pendingDeleteConv != nil }, set: { if !$0 { pendingDeleteConv = nil } })) {
+            .alert(store.t("删除会话"), isPresented: Binding(get: { pendingDeleteConv != nil }, set: { if !$0 { pendingDeleteConv = nil } })) {
                 Button(store.t("取消"), role: .cancel) { pendingDeleteConv = nil }
                 Button(store.t("删除"), role: .destructive) {
                     if let c = pendingDeleteConv { store.deleteConversation(c.id) }
                     pendingDeleteConv = nil
                 }
             } message: {
-                if let c = pendingDeleteConv { Text("确定要删除「\(c.title)」吗？此操作无法撤销。") }
+                if let c = pendingDeleteConv { Text(String(format: store.t("确定要删除「%@」吗？此操作无法撤销。"), "\(c.title)")) }
             }
     }
 
     private var desktopAlertsHost: some View {
         Color.clear
-            .alert("重命名桌面会话", isPresented: Binding(get: { renamingRemoteSession != nil }, set: { if !$0 { renamingRemoteSession = nil } })) {
-                TextField("新标题", text: $renameRemoteSessionText)
+            .alert(store.t("重命名桌面会话"), isPresented: Binding(get: { renamingRemoteSession != nil }, set: { if !$0 { renamingRemoteSession = nil } })) {
+                TextField(store.t("新标题"), text: $renameRemoteSessionText)
                 Button(store.t("保存")) {
                     if let s = renamingRemoteSession { store.renameRemoteSession(s.id, title: renameRemoteSessionText) }
                     renamingRemoteSession = nil
                 }
                 Button(store.t("取消"), role: .cancel) { renamingRemoteSession = nil }
             }
-            .alert("重命名电脑工作区", isPresented: Binding(get: { renamingRemoteWorkspace != nil }, set: { if !$0 { renamingRemoteWorkspace = nil } })) {
-                TextField("工作区名称", text: $renameRemoteWorkspaceText)
+            .alert(store.t("重命名电脑工作区"), isPresented: Binding(get: { renamingRemoteWorkspace != nil }, set: { if !$0 { renamingRemoteWorkspace = nil } })) {
+                TextField(store.t("工作区名称"), text: $renameRemoteWorkspaceText)
                 Button(store.t("保存")) {
                     if let w = renamingRemoteWorkspace { store.renameRemoteWorkspace(w.id, title: renameRemoteWorkspaceText) }
                     renamingRemoteWorkspace = nil
                 }
                 Button(store.t("取消"), role: .cancel) { renamingRemoteWorkspace = nil }
             }
-            .alert("归档桌面会话", isPresented: Binding(get: { pendingArchiveRemoteSession != nil }, set: { if !$0 { pendingArchiveRemoteSession = nil } })) {
+            .alert(store.t("归档桌面会话"), isPresented: Binding(get: { pendingArchiveRemoteSession != nil }, set: { if !$0 { pendingArchiveRemoteSession = nil } })) {
                 Button(store.t("取消"), role: .cancel) { pendingArchiveRemoteSession = nil }
                 Button(store.t("归档"), role: .destructive) {
                     if let s = pendingArchiveRemoteSession { store.archiveRemoteSession(s.id) }
                     pendingArchiveRemoteSession = nil
                 }
             } message: {
-                if let s = pendingArchiveRemoteSession { Text("确定要归档电脑端会话「\(s.title)」吗？") }
+                if let s = pendingArchiveRemoteSession { Text(String(format: store.t("确定要归档电脑端会话「%@」吗？"), "\(s.title)")) }
             }
-            .alert("移除电脑工作区", isPresented: Binding(get: { pendingDeleteRemoteWorkspace != nil }, set: { if !$0 { pendingDeleteRemoteWorkspace = nil } })) {
+            .alert(store.t("移除电脑工作区"), isPresented: Binding(get: { pendingDeleteRemoteWorkspace != nil }, set: { if !$0 { pendingDeleteRemoteWorkspace = nil } })) {
                 Button(store.t("取消"), role: .cancel) { pendingDeleteRemoteWorkspace = nil }
                 Button(store.t("删除"), role: .destructive) {
                     if let w = pendingDeleteRemoteWorkspace { store.deleteRemoteWorkspace(w.id) }
                     pendingDeleteRemoteWorkspace = nil
                 }
             } message: {
-                if let w = pendingDeleteRemoteWorkspace { Text("仅从工作区列表移除「\(w.title)」，不会删除电脑磁盘文件。") }
+                if let w = pendingDeleteRemoteWorkspace { Text(String(format: store.t("仅从工作区列表移除「%@」，不会删除电脑磁盘文件。"), "\(w.title)")) }
             }
     }
 
@@ -980,7 +980,7 @@ struct MainShellView: View {
                                                     showAllRemoteWorkspaceIds.insert(ws.id)
                                                 }
                                             } label: {
-                                                Text("展开其余 \(hiddenCount) 个会话")
+                                                Text(String(format: store.t("展开其余 %@ 个会话"), "\(hiddenCount)"))
                                                     .font(.caption.weight(.medium))
                                                     .foregroundStyle(.secondary)
                                                     .padding(.horizontal, 10)
@@ -1481,7 +1481,7 @@ struct MainShellView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(store.t("工作台")).font(.headline.weight(.bold))
-                    Text(store.isDesktopMode ? "电脑端联机工作区" : "本机沙箱工作区")
+                    Text(store.isDesktopMode ? store.t("电脑端联机工作区") : store.t("本机沙箱工作区"))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -1531,7 +1531,7 @@ struct MainShellView: View {
                             Image(systemName: dark ? "sun.max.fill" : "moon.stars.fill")
                                 .font(.title3)
                                 .foregroundStyle(dark ? .yellow : accentColor)
-                            Text(dark ? "切换浅色" : "切换深色")
+                            Text(dark ? store.t("切换浅色") : store.t("切换深色"))
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.primary)
                         }
@@ -1546,7 +1546,7 @@ struct MainShellView: View {
                             Image(systemName: "bolt.circle.fill")
                                 .font(.title3)
                                 .foregroundStyle(store.slimMode ? accentColor : .secondary)
-                            Text(store.slimMode ? "极简已开" : "极简省电")
+                            Text(store.slimMode ? store.t("极简已开") : store.t("极简省电"))
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(store.slimMode ? accentColor : .primary)
                         }
@@ -1559,32 +1559,32 @@ struct MainShellView: View {
 
                 // Quiet Grouped Action Rows (matching Android 46)
                 VStack(spacing: 0) {
-                    quietInspectorRow(icon: "paintpalette", tint: accentColor, title: "主题与液态玻璃", subtitle: store.visualTheme.displayName) {
+                    quietInspectorRow(icon: "paintpalette", tint: accentColor, title: store.t("主题与液态玻璃"), subtitle: store.visualTheme.displayName) {
                         showRightInspector = false
                         activeDestination = .theme
                     }
                     Divider().padding(.leading, 44)
-                    quietInspectorRow(icon: "globe", tint: .blue, title: store.t("内置浏览器"), subtitle: "不跳外部 App 直接浏览网页") {
+                    quietInspectorRow(icon: "globe", tint: .blue, title: store.t("内置浏览器"), subtitle: store.t("不跳外部 App 直接浏览网页")) {
                         showRightInspector = false
                         store.activeBrowserURL = URL(string: "https://www.bing.com")
                     }
                     Divider().padding(.leading, 44)
-                    quietInspectorRow(icon: "square.and.arrow.up", tint: .teal, title: "生成分享快照卡", subtitle: "多轮卡片 + 二维码 + 存相册") {
+                    quietInspectorRow(icon: "square.and.arrow.up", tint: .teal, title: store.t("生成分享快照卡"), subtitle: store.t("多轮卡片 + 二维码 + 存相册")) {
                         showRightInspector = false
                         store.activeShareConversation = store.activeConversation
                     }
                     Divider().padding(.leading, 44)
-                    quietInspectorRow(icon: "play.circle", tint: .purple, title: "对话回放播放器", subtitle: "1X/2X/4X 过程回放") {
+                    quietInspectorRow(icon: "play.circle", tint: .purple, title: store.t("对话回放播放器"), subtitle: store.t("1X/2X/4X 过程回放")) {
                         showRightInspector = false
                         store.activeReplayConversation = store.activeConversation
                     }
                     Divider().padding(.leading, 44)
-                    quietInspectorRow(icon: "folder", tint: .orange, title: "工作区文件管理", subtitle: "查看代码、HTML、PDF 与媒体") {
+                    quietInspectorRow(icon: "folder", tint: .orange, title: store.t("工作区文件管理"), subtitle: store.t("查看代码、HTML、PDF 与媒体")) {
                         showRightInspector = false
                         activeDestination = .files
                     }
                     Divider().padding(.leading, 44)
-                    quietInspectorRow(icon: "square.and.arrow.down", tint: .indigo, title: "导入 DeepSeek 聊天", subtitle: "支持官方 conversations.json") {
+                    quietInspectorRow(icon: "square.and.arrow.down", tint: .indigo, title: store.t("导入 DeepSeek 聊天"), subtitle: store.t("支持官方 conversations.json")) {
                         showRightInspector = false
                         showDeepSeekImporter = true
                     }
@@ -1707,7 +1707,7 @@ struct MainShellView: View {
                         .accessibilityIdentifier("btn_term_\(quick)")
                     }
                     #if canImport(UIKit)
-                    termKeyBtn("粘贴") {
+                    termKeyBtn(store.t("粘贴")) {
                         if let s = UIPasteboard.general.string { terminalInput += s }
                     }
                     #endif
@@ -1716,7 +1716,7 @@ struct MainShellView: View {
             .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 6) {
-                TextField("输入 ls / cd / grep / cat / help …", text: $terminalInput)
+                TextField(store.t("输入 ls / cd / grep / cat / help …"), text: $terminalInput)
                     .font(.caption.monospaced())
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -1765,27 +1765,27 @@ struct MainShellView: View {
                 } else {
                     ForEach(msgs) { msg in
                         if msg.role == .user {
-                            timelineNode(color: accentColor, title: "用户提问", detail: String(msg.content.prefix(64)), meta: msg.createdAt.formatted(date: .omitted, time: .shortened))
+                            timelineNode(color: accentColor, title: store.t("用户提问"), detail: String(msg.content.prefix(64)), meta: msg.createdAt.formatted(date: .omitted, time: .shortened))
                         } else {
                             if let r = msg.reasoning, !r.isEmpty {
-                                timelineNode(color: .purple, title: "深度思考", detail: "思考过程约 \(r.count) 字", meta: msg.modelLabel ?? "")
+                                timelineNode(color: .purple, title: store.t("深度思考"), detail: String(format: store.t("思考过程约 %@ 字"), "\(r.count)"), meta: msg.modelLabel ?? "")
                             }
                             ForEach(msg.toolCalls) { tool in
-                                timelineNode(color: tool.succeeded ? .green : .red, title: "工具 · \(tool.name)", detail: tool.output, meta: "\(tool.durationMs) ms")
+                                timelineNode(color: tool.succeeded ? .green : .red, title: String(format: store.t("工具 · %@"), "\(tool.name)"), detail: tool.output, meta: "\(tool.durationMs) ms")
                             }
                             if !msg.deliveredFiles.isEmpty {
-                                timelineNode(color: .teal, title: "交付产物", detail: msg.deliveredFiles.map(\.name).joined(separator: "、"), meta: "\(msg.deliveredFiles.count) 个文件")
+                                timelineNode(color: .teal, title: store.t("交付产物"), detail: msg.deliveredFiles.map(\.name).joined(separator: "、"), meta: String(format: store.t("%@ 个文件"), "\(msg.deliveredFiles.count)"))
                             }
                             let replyMeta: String = {
                                 var parts: [String] = []
                                 if let s = msg.durationSeconds { parts.append(String(format: "%.1fs", s)) }
                                 if let t = msg.tokenCount { parts.append("\(t) tok") }
-                                if msg.isInterrupted { parts.append("已中断") }
+                                if msg.isInterrupted { parts.append(store.t("已中断")) }
                                 return parts.joined(separator: " · ")
                             }()
                             timelineNode(
                                 color: msg.isInterrupted ? .orange : .blue,
-                                title: msg.isInterrupted ? "已中断/失败" : "助手回复",
+                                title: msg.isInterrupted ? store.t("已中断/失败") : store.t("助手回复"),
                                 detail: msg.errorBanner ?? String(msg.content.prefix(64)),
                                 meta: replyMeta
                             )
@@ -1840,7 +1840,7 @@ struct MainShellView: View {
                                     .font(.title3.weight(.bold).monospacedDigit())
                                     .foregroundStyle(bal.isLowBalance ? .orange : accentColor)
                                 Spacer()
-                                Text("充值 \(item.toppedUpBalance) · 赠金 \(item.grantedBalance)")
+                                Text(String(format: store.t("充值 %@ · 赠金 %@"), "\(item.toppedUpBalance)", "\(item.grantedBalance)"))
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
@@ -1871,7 +1871,7 @@ struct MainShellView: View {
                     .dshGlassCard(cornerRadius: 14, theme: store.visualTheme, intensity: store.glassIntensity)
                 }
 
-                quietInspectorRow(icon: "puzzlepiece.extension", tint: accentColor, title: "打开插件广场与桌宠", subtitle: "发现、安装与安全模式") {
+                quietInspectorRow(icon: "puzzlepiece.extension", tint: accentColor, title: store.t("打开插件广场与桌宠"), subtitle: store.t("发现、安装与安全模式")) {
                     showRightInspector = false
                     activeDestination = .plugins
                 }

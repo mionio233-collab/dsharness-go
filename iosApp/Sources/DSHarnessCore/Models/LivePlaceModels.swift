@@ -129,6 +129,10 @@ public enum MapNavigationURLBuilder {
         guard latitude >= 18.15 && latitude <= 53.55 && longitude >= 73.50 && longitude <= 135.10 else {
             return false
         }
+        if (22.15...22.56).contains(latitude), (113.82...114.45).contains(longitude) { return false }
+        if (22.10...22.23).contains(latitude), (113.52...113.61).contains(longitude) { return false }
+        if longitude >= 124, latitude < 39 { return false }
+        if longitude >= 122, latitude < 30 { return false }
         // Exclude Taiwan island rough box
         if latitude >= 21.8 && latitude <= 25.4 && longitude >= 119.9 && longitude <= 122.1 {
             return false
@@ -182,8 +186,11 @@ public enum MapNavigationURLBuilder {
 
     /// Builds a direct deep-link URL to open `place` pinned inside the selected map app with accurate coordinates.
     public static func navigationURL(for place: PlaceCardItem, app: MapAppKind) -> URL? {
-        let encName = place.name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        let encAddr = place.address.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        func link(_ base: String, _ items: [(String, String)]) -> URL? {
+            var parts = URLComponents(string: base)
+            parts?.queryItems = items.map { URLQueryItem(name: $0.0, value: $0.1) }
+            return parts?.url
+        }
         let gcj: (lat: Double, lon: Double) = place.isGCJ02
             ? (place.latitude, place.longitude)
             : wgs84ToGCJ02(latitude: place.latitude, longitude: place.longitude)
@@ -191,35 +198,27 @@ public enum MapNavigationURLBuilder {
             ? gcj02ToWGS84(latitude: place.latitude, longitude: place.longitude)
             : (place.latitude, place.longitude)
 
+        let lat = String(format: "%.6f", gcj.lat)
+        let lon = String(format: "%.6f", gcj.lon)
+        let coord = "\(lat),\(lon)"
         switch app {
         case .amap:
-            // `dev=0` indicates GCJ-02 (AutoNavi native in China; outside China WGS-84 equals GCJ-02)
-            let latStr = String(format: "%.6f", gcj.lat)
-            let lonStr = String(format: "%.6f", gcj.lon)
-            return URL(string: "iosamap://viewMap?sourceApplication=DSHarnessGo&poiname=\(encName)&lat=\(latStr)&lon=\(lonStr)&dev=0")
-
+            return link("iosamap://viewMap", [("sourceApplication", "DSHarnessGo"), ("poiname", place.name), ("lat", lat), ("lon", lon), ("dev", "0")])
         case .baidu:
-            let latStr = String(format: "%.6f", gcj.lat)
-            let lonStr = String(format: "%.6f", gcj.lon)
-            let coordType = isLikelyMainlandChina(latitude: gcj.lat, longitude: gcj.lon) ? "gcj02" : "wgs84"
-            return URL(string: "baidumap://map/marker?location=\(latStr),\(lonStr)&title=\(encName)&content=\(encAddr)&coord_type=\(coordType)&src=top.dsharnessgo.ios")
-
+            return link("baidumap://map/marker", [("location", coord), ("title", place.name), ("content", place.address),
+                                                  ("coord_type", place.isGCJ02 ? "gcj02" : "wgs84"), ("src", "top.dsharnessgo.ios")])
         case .tencent:
-            let latStr = String(format: "%.6f", gcj.lat)
-            let lonStr = String(format: "%.6f", gcj.lon)
-            return URL(string: "qqmap://map/marker?marker=coord:\(latStr),\(lonStr);title:\(encName);addr:\(encAddr)&referer=DSHarnessGo")
-
+            let marker = "coord:\(coord);title:\(place.name);addr:\(place.address)"
+            var parts = URLComponents(string: "qqmap://map/marker")
+            parts?.queryItems = [URLQueryItem(name: "marker", value: marker), URLQueryItem(name: "referer", value: "DSHarnessGo")]
+            let encoded = parts?.percentEncodedQuery?.replacingOccurrences(of: ";", with: "%3B")
+            parts?.percentEncodedQuery = encoded
+            return parts?.url
         case .google:
-            let latStr = String(format: "%.6f", wgs.lat)
-            let lonStr = String(format: "%.6f", wgs.lon)
-            let queryText = place.address.isEmpty ? place.name : "\(place.name) \(place.address)"
-            let encQ = queryText.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? encName
-            return URL(string: "comgooglemaps://?q=\(encQ)&center=\(latStr),\(lonStr)&zoom=16")
-
+            let query = place.address.isEmpty ? place.name : "\(place.name) \(place.address)"
+            return link("comgooglemaps://", [("q", query), ("center", String(format: "%.6f,%.6f", wgs.lat, wgs.lon)), ("zoom", "16")])
         case .apple:
-            let latStr = String(format: "%.6f", place.latitude)
-            let lonStr = String(format: "%.6f", place.longitude)
-            return URL(string: "http://maps.apple.com/?q=\(encName)&ll=\(latStr),\(lonStr)")
+            return link("https://maps.apple.com/", [("q", place.name), ("ll", String(format: "%.6f,%.6f", place.latitude, place.longitude))])
         }
     }
 }

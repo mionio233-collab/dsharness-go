@@ -79,8 +79,8 @@ struct DesktopConnectSheet: View {
                             .dshGlassCard(cornerRadius: 18, theme: store.visualTheme, intensity: store.glassIntensity)
                         }
 
-                        DisclosureGroup("配套桌面端插件与连接帮助（0.6.4-desktop.16）", isExpanded: $showHelp) {
-                            Text("1. 在电脑端 DeepSeek Harness 点击「添加插件」，输入框内直接填写包名 `dsh-go-workspace`（或本地插件目录，不要粘贴整条命令行），安装后登录同一账号并开启「同账号远程连接」。\n2. 电脑上线后会直接显示在上方「我的在线电脑」列表中，核对安全码即可一键直连。\n3. 手机端通过端到端 TLS 加密隧道直连电脑，并严格校验私密 CA 指纹，中继服务器无法读取任何对话内容。")
+                        DisclosureGroup(store.t("配套桌面端插件与连接帮助（0.6.4-desktop.16）"), isExpanded: $showHelp) {
+                            Text(store.t("1. 在电脑端 DeepSeek Harness 点击「添加插件」，输入框内直接填写包名 `dsh-go-workspace`（或本地插件目录，不要粘贴整条命令行），安装后登录同一账号并开启「同账号远程连接」。\n2. 电脑上线后会直接显示在上方「我的在线电脑」列表中，核对安全码即可一键直连。\n3. 手机端通过端到端 TLS 加密隧道直连电脑，并严格校验私密 CA 指纹，中继服务器无法读取任何对话内容。"))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .padding(.top, 6)
@@ -118,7 +118,7 @@ struct DesktopConnectSheet: View {
                 }
             }
         }
-        .alert("核对安全码并连接电脑", isPresented: Binding(get: { pendingConnectDevice != nil }, set: { if !$0 { pendingConnectDevice = nil } })) {
+        .alert(store.t("核对安全码并连接电脑"), isPresented: Binding(get: { pendingConnectDevice != nil }, set: { if !$0 { pendingConnectDevice = nil } })) {
             Button(store.t("取消"), role: .cancel) { pendingConnectDevice = nil }
             Button(store.t("确认连接")) {
                 if let dev = pendingConnectDevice {
@@ -128,7 +128,7 @@ struct DesktopConnectSheet: View {
             }
         } message: {
             if let dev = pendingConnectDevice {
-                Text("电脑：\(dev.name)\n安全码：\(dev.remote?.safetyCode ?? "待验证")\n\n若首次连接，请在电脑端「DSHarness Go 互联插件 → 同账号远程连接」点击「安全码一致，允许连接」。")
+                Text(String(format: store.t("电脑：%@\n安全码：%@\n\n若首次连接，请在电脑端「DSHarness Go 互联插件 → 同账号远程连接」点击「安全码一致，允许连接」。"), "\(dev.name)", "\(dev.remote?.safetyCode ?? store.t("待验证"))"))
             }
         }
     }
@@ -338,7 +338,7 @@ struct DesktopConnectSheet: View {
                     .font(.title2)
                     .foregroundStyle(.green)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(cred.computerName ?? "已连接电脑端 Harness")
+                    Text(cred.computerName ?? store.t("已连接电脑端 Harness"))
                         .font(.headline)
                     Text(store.desktopStatusMessage ?? cred.origin)
                         .font(.caption)
@@ -466,12 +466,12 @@ struct DesktopConnectSheet: View {
                 .controlSize(.small)
             }
 
-            TextField("设备名称（显示在电脑端设备列表）", text: $deviceNameInput)
+            TextField(store.t("设备名称（显示在电脑端设备列表）"), text: $deviceNameInput)
                 .font(.callout)
                 .padding(11)
                 .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.05)))
 
-            TextField("https://192.168.x.x:port/mobile-access/pair#... 或 dsh2.xxx", text: $pairingInput, axis: .vertical)
+            TextField(store.t("https://192.168.x.x:port/mobile-access/pair#... 或 dsh2.xxx"), text: $pairingInput, axis: .vertical)
                 .lineLimit(2...4)
                 .font(.callout.monospaced())
                 .textInputAutocapitalization(.never)
@@ -480,7 +480,7 @@ struct DesktopConnectSheet: View {
                 .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.05)))
 
             if DesktopPairingParser.needsOrigin(pairingInput) {
-                TextField("电脑网关地址（如 https://192.168.1.20:8443）", text: $originInput)
+                TextField(store.t("电脑网关地址（如 https://192.168.1.20:8443）"), text: $originInput)
                     .font(.callout.monospaced())
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -499,7 +499,7 @@ struct DesktopConnectSheet: View {
             } label: {
                 HStack {
                     if isPairing { ProgressView().tint(.white) }
-                    Text(isPairing ? "正在验证 CA 指纹并配对…" : "立即配对连接")
+                    Text(isPairing ? store.t("正在验证 CA 指纹并配对…") : store.t("立即配对连接"))
                         .font(.headline)
                 }
                 .foregroundStyle(.white)
@@ -589,7 +589,7 @@ struct PendingQuestionCard: View {
                 Spacer(minLength: 8)
 
                 if question.questions.count > 1 {
-                    Text("\(question.questions.count) 项")
+                    Text(String(format: store.t("%@ 项"), "\(question.questions.count)"))
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 8)
@@ -961,7 +961,7 @@ struct PendingApprovalCard: View {
                 .opacity(dark ? 0.68 : 0.80)
         )
         .dshGlassCard(cornerRadius: 24, spec: DswGlassTokens.floating, theme: store.visualTheme, intensity: .frosted)
-        .alert("确认执行高危操作？", isPresented: $confirmHighRisk) {
+        .alert(store.t("确认执行高危操作？"), isPresented: $confirmHighRisk) {
             Button(store.t("取消"), role: .cancel) {}
             Button(store.t("确认允许"), role: .destructive) {
                 Task { await store.submitApproval(sessionId: sessionId, approvalId: approval.id, allowOnce: true) }

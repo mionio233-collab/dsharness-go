@@ -5,7 +5,8 @@
 # 3. OmniVoice.xcframework (MIT, dynamic OmniVoice.framework with GGML + Apple Metal GPU)
 set -euo pipefail
 
-export PATH="/Users/u35/Library/Android/sdk/cmake/3.31.6/bin:/usr/local/bin:/opt/homebrew/bin:$PATH"
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+command -v cmake >/dev/null || { echo "未找到 cmake，请先安装 CMake" >&2; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 IOS_APP_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -158,10 +159,14 @@ fi
 OMNI_DIR="$WORK_DIR/omnivoice.cpp"
 if [ ! -d "$OMNI_DIR/.git" ]; then
   echo "==> Cloning ServeurpersoCom/omnivoice.cpp (with ggml submodule)..."
-  git clone --recursive --depth 1 https://github.com/ServeurpersoCom/omnivoice.cpp.git "$OMNI_DIR"
+  git clone --no-checkout --depth 1 https://github.com/ServeurpersoCom/omnivoice.cpp.git "$OMNI_DIR"
 fi
 
 if [ ! -d "$OUT_DIR/OmniVoice.xcframework" ]; then
+  OMNIVOICE_COMMIT="c86095415d1b5d7983f8892799e0992a9dbce5e9"
+  git -C "$OMNI_DIR" fetch --depth 1 origin "$OMNIVOICE_COMMIT"
+  git -C "$OMNI_DIR" checkout --detach "$OMNIVOICE_COMMIT"
+  git -C "$OMNI_DIR" submodule update --init --recursive
   echo "==> Building OmniVoice.xcframework (iphoneos arm64 + Metal GPU)..."
   OMNI_BUILD="$WORK_DIR/omni-build-os64"
   EXPORT_FILE="$WORK_DIR/omnivoice.exports"

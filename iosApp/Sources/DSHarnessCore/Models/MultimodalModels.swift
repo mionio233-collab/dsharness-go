@@ -299,6 +299,20 @@ public actor MediaGenerationClient {
         self.noRedirectSession = URLSession(configuration: .ephemeral, delegate: NoRedirectDelegate(), delegateQueue: nil)
     }
 
+    private func downloadMedia(_ url: URL, token: String? = nil) async throws -> Data {
+        var request = URLRequest(url: url)
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw ChatClientError.httpStatus((response as? HTTPURLResponse)?.statusCode ?? 0, String(decoding: data.prefix(512), as: UTF8.self))
+        }
+        guard !data.isEmpty, http.mimeType != "application/json", http.mimeType != "text/html",
+              let first = data.first(where: { $0 > 32 }), ![123, 91, 60].contains(first) else {
+            throw URLError(.cannotDecodeContentData)
+        }
+        return data
+    }
+
     public func generateImage(baseURL: String, apiKey: String, model: String, prompt: String, size: String = "1024x1024") async throws -> Data {
         let root = OpenAIStreamParser.normalizeApiRoot(baseURL)
         guard let url = URL(string: root + "/images/generations") else { throw ChatClientError.invalidEndpoint }
@@ -307,13 +321,14 @@ public actor MediaGenerationClient {
         req.timeoutInterval = 90
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(apiKey.trimmingCharacters(in: .whitespacesAndNewlines))", forHTTPHeaderField: "Authorization")
-        req.httpBody = try JSONSerialization.data(withJSONObject: [
+        var imageBody: [String: Any] = [
             "model": model,
             "prompt": prompt,
             "n": 1,
             "size": size,
-            "response_format": "b64_json",
-        ])
+        ]
+        if !model.hasPrefix("gpt-image-1") { imageBody["response_format"] = "b64_json" }
+        req.httpBody = try JSONSerialization.data(withJSONObject: imageBody)
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -328,7 +343,7 @@ public actor MediaGenerationClient {
             return decoded
         }
         if let imgUrlStr = first["url"] as? String, let imgUrl = URL(string: imgUrlStr) {
-            let (imgData, _) = try await session.data(from: imgUrl)
+            let imgData = try await downloadMedia(imgUrl)
             return imgData
         }
         throw URLError(.cannotDecodeContentData)
@@ -360,11 +375,14 @@ public actor MediaGenerationClient {
             throw ChatClientError.httpStatus((response as? HTTPURLResponse)?.statusCode ?? 0, String(data: data, encoding: .utf8) ?? "")
         }
         if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let base = obj["base_resp"] as? [String: Any], let code = base["status_code"] as? Int, code != 0 {
+                throw ChatClientError.httpStatus(code, base["status_msg"] as? String ?? "MiniMax")
+            }
             let nested = obj["data"] as? [String: Any]
             if let audioUrlStr = (nested?["audio"] as? String) ?? (nested?["audio_url"] as? String) ?? (obj["audio_url"] as? String),
                audioUrlStr.hasPrefix("http"),
                let audioURL = URL(string: audioUrlStr) {
-                let (audioData, _) = try await session.data(from: audioURL)
+                let audioData = try await downloadMedia(audioURL)
                 return (audioData, "mp3")
             }
             if let hexStr = (nested?["audio"] as? String) ?? (obj["audio"] as? String),
@@ -372,7 +390,7 @@ public actor MediaGenerationClient {
                 return (hexData, "mp3")
             }
         }
-        if data.count > 1024 { return (data, "mp3") }
+        if http.mimeType?.hasPrefix("audio/") == true, data.count > 1024, data.first != 123 { return (data, "mp3") }
         throw URLError(.cannotDecodeContentData)
     }
 
@@ -420,31 +438,33 @@ public actor MediaGenerationClient {
                            let fileDict = fObj["file"] as? [String: Any],
                            let dl = fileDict["download_url"] as? String,
                            let dlURL = URL(string: dl) {
-                            let (vidData, _) = try await session.data(from: dlURL)
+                            let vidData = try await downloadMedia(dlURL)
                             return (vidData, "mp4")
                         }
                     }
                     if let dl = qObj["video_url"] as? String, let dlURL = URL(string: dl) {
-                        let (vidData, _) = try await session.data(from: dlURL)
+                        let vidData = try await downloadMedia(dlURL)
                         return (vidData, "mp4")
                     }
+                    throw URLError(.cannotDecodeContentData)
                 } else if status == "fail" || status == "failed" {
                     throw ChatClientError.httpStatus(500, "视频生成任务失败")
                 }
             }
             throw URLError(.timedOut)
         } else {
-            // Seedance / Volcengine Ark / OpenAI compatible async tasks endpoint
-            guard let createURL = URL(string: root + "/contents/generations/tasks") else { throw ChatClientError.invalidEndpoint }
+            let openAI = protocolStyle == .openAI
+            let endpoint = root + (openAI ? "/videos" : "/contents/generations/tasks")
+            guard let createURL = URL(string: endpoint) else { throw ChatClientError.invalidEndpoint }
             var req = URLRequest(url: createURL)
             req.httpMethod = "POST"
             req.timeoutInterval = 60
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            req.httpBody = try JSONSerialization.data(withJSONObject: [
-                "model": model,
-                "content": [["type": "text", "text": prompt]]
-            ])
+            var videoBody: [String: Any] = ["model": model]
+            if openAI { videoBody["prompt"] = prompt }
+            else { videoBody["content"] = [["type": "text", "text": prompt]] }
+            req.httpBody = try JSONSerialization.data(withJSONObject: videoBody)
             let (data, resp) = try await session.data(for: req)
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -454,7 +474,7 @@ public actor MediaGenerationClient {
             for attempt in 1...45 {
                 try await Task.sleep(for: .seconds(4))
                 onProgress?("视频任务处理中（\(attempt * 4)s）…")
-                guard let qURL = URL(string: "\(root)/contents/generations/tasks/\(taskId)") else { continue }
+                let qURL = createURL.appendingPathComponent(taskId)
                 var qReq = URLRequest(url: qURL)
                 qReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
                 let (qData, _) = try await session.data(for: qReq)
@@ -464,9 +484,11 @@ public actor MediaGenerationClient {
                     let content = qObj["content"] as? [String: Any]
                     if let vidUrlStr = (content?["video_url"] as? String) ?? (qObj["video_url"] as? String),
                        let dlURL = URL(string: vidUrlStr) {
-                        let (vidData, _) = try await session.data(from: dlURL)
+                        let vidData = try await downloadMedia(dlURL)
                         return (vidData, "mp4")
                     }
+                    if openAI { return (try await downloadMedia(qURL.appendingPathComponent("content"), token: token), "mp4") }
+                    throw URLError(.cannotDecodeContentData)
                 } else if status == "failed" || status == "cancelled" {
                     throw ChatClientError.httpStatus(500, "视频生成任务失败")
                 }

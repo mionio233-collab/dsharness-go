@@ -109,7 +109,7 @@ struct SettingsView: View {
                                 tint: store.accountAuthState == .expiredReauthRequired ? .orange : accentColor,
                                 title: store.t("我的电脑"),
                                 subtitle: store.hasUsableAccountSession
-                                    ? "\(store.accountDevices.filter(\.isComputer).count) 台已绑定设备"
+                                    ? String(format: store.t("%@ 台已绑定设备"), "\(store.accountDevices.filter(\.isComputer).count)")
                                     : (store.accountAuthState == .expiredReauthRequired ? store.t("登录已过期，请重新登录") : store.t("请先登录账号后再连接电脑端"))
                             )
                         }
@@ -119,7 +119,7 @@ struct SettingsView: View {
                             Divider().padding(.leading, 56)
 
                             Button { showDesktopConnect = true } label: {
-                                settingsRow(icon: "qrcode.viewfinder", tint: store.desktopCredential != nil ? .green : accentColor, title: store.t("局域网配对"), subtitle: store.desktopCredential?.origin ?? "扫码或粘贴配对链接，续聊桌面会话与问答卡片")
+                                settingsRow(icon: "qrcode.viewfinder", tint: store.desktopCredential != nil ? .green : accentColor, title: store.t("局域网配对"), subtitle: store.desktopCredential?.origin ?? store.t("扫码或粘贴配对链接，续聊桌面会话与问答卡片"))
                             }
                             .buttonStyle(.plain)
 
@@ -128,7 +128,7 @@ struct SettingsView: View {
                             NavigationLink {
                                 CurrentConnectionView().environment(store)
                             } label: {
-                                settingsRow(icon: "link.circle.fill", tint: store.desktopCredential != nil ? .green : .secondary, title: store.t("当前连接"), subtitle: store.desktopCredential != nil ? "已连接：\(store.desktopCredential!.computerName ?? store.desktopCredential!.origin)" : store.t("本地 API 模式"))
+                                settingsRow(icon: "link.circle.fill", tint: store.desktopCredential != nil ? .green : .secondary, title: store.t("当前连接"), subtitle: store.desktopCredential != nil ? String(format: store.t("已连接：%@"), "\(store.desktopCredential!.computerName ?? store.desktopCredential!.origin)") : store.t("本地 API 模式"))
                             }
                             .buttonStyle(.plain)
 
@@ -137,7 +137,7 @@ struct SettingsView: View {
                             NavigationLink {
                                 DesktopFeaturesView().environment(store)
                             } label: {
-                                settingsRow(icon: "puzzlepiece.fill", tint: .teal, title: store.t("电脑端插件与任务"), subtitle: store.desktopCredential != nil ? "已同步 \(store.desktopPlugins.count) 插件 · \(store.desktopAutomations.count) 任务" : "连接电脑后可查看与管理桌面插件和自动化")
+                                settingsRow(icon: "puzzlepiece.fill", tint: .teal, title: store.t("电脑端插件与任务"), subtitle: store.desktopCredential != nil ? String(format: store.t("已同步 %@ 插件 · %@ 任务"), "\(store.desktopPlugins.count)", "\(store.desktopAutomations.count)") : store.t("连接电脑后可查看与管理桌面插件和自动化"))
                             }
                             .buttonStyle(.plain)
                         }
@@ -152,7 +152,7 @@ struct SettingsView: View {
                                 NavigationLink {
                                     DesktopProvidersView().environment(store)
                                 } label: {
-                                    settingsRow(icon: "server.rack", tint: .indigo, title: store.t("电脑端模型供应商"), subtitle: "已同步 \(store.desktopProviders.count) 个桌面模型供应商")
+                                    settingsRow(icon: "server.rack", tint: .indigo, title: store.t("电脑端模型供应商"), subtitle: String(format: store.t("已同步 %@ 个桌面模型供应商"), "\(store.desktopProviders.count)"))
                                 }
                                 .buttonStyle(.plain)
 
@@ -162,7 +162,7 @@ struct SettingsView: View {
                             NavigationLink {
                                 LocalModelsView().environment(store)
                             } label: {
-                                settingsRow(icon: "cpu.fill", tint: .blue, title: store.t("本地模型"), subtitle: "语言 · 视觉 · 生图 · 魔搭/HF 镜像断点下载与导入 GGUF")
+                                settingsRow(icon: "cpu.fill", tint: .blue, title: store.t("本地模型"), subtitle: store.t("语言 · 视觉 · 生图 · 魔搭/HF 镜像断点下载与导入 GGUF"))
                             }
                             .buttonStyle(.plain)
 
@@ -179,7 +179,7 @@ struct SettingsView: View {
                                     icon: "waveform.and.mic",
                                     tint: .cyan,
                                     title: store.t("实时语音与音色"),
-                                    subtitle: "\(activeVoice.name) · \(store.liveVoiceSettings.engine.shortLabelZh) · \(routeLabel)"
+                                    subtitle: "\(activeVoice.name) · \(store.t(store.liveVoiceSettings.engine.shortLabelZh)) · \(routeLabel)"
                                 )
                             }
                             .buttonStyle(.plain)
@@ -189,7 +189,7 @@ struct SettingsView: View {
                             NavigationLink {
                                 MultimodalSettingsView().environment(store)
                             } label: {
-                                settingsRow(icon: "photo.stack.fill", tint: .purple, title: store.t("多模态"), subtitle: "图片（\(store.multimodalSettings.image.source.labelZh)）· 音乐 · 视频")
+                                settingsRow(icon: "photo.stack.fill", tint: .purple, title: store.t("多模态"), subtitle: String(format: store.t("图片（%@）· 音乐 · 视频"), "\(store.t(store.multimodalSettings.image.source.labelZh))"))
                             }
                             .buttonStyle(.plain)
                         }
@@ -216,7 +216,7 @@ struct SettingsView: View {
                         NavigationLink {
                             SystemCapabilitiesView().environment(store)
                         } label: {
-                            settingsRow(icon: "iphone.gen3.radiowaves.left.and.right", tint: .indigo, title: store.t("手机能力、权限与 AI 技能"), subtitle: "Siri 快捷指令 · 系统权限 · 沙箱模式（\(store.permissionMode.labelZh)）· \(store.mobileSkills.count) 个 SKILL.md")
+                            settingsRow(icon: "iphone.gen3.radiowaves.left.and.right", tint: .indigo, title: store.t("手机能力、权限与 AI 技能"), subtitle: String(format: store.t("Siri 快捷指令 · 系统权限 · 沙箱模式（%@）· %@ 个 SKILL.md"), "\(store.t(store.permissionMode.labelZh))", "\(store.mobileSkills.count)"))
                         }
                         .buttonStyle(.plain)
 
@@ -225,7 +225,7 @@ struct SettingsView: View {
                         NavigationLink {
                             AutomationTasksView().environment(store)
                         } label: {
-                            settingsRow(icon: "clock.badge.checkmark.fill", tint: .orange, title: store.t("自动化任务"), subtitle: "已配置 \(store.automationTasks.count) 个定时任务 · \(store.automationRuns.count) 条运行记录")
+                            settingsRow(icon: "clock.badge.checkmark.fill", tint: .orange, title: store.t("自动化任务"), subtitle: String(format: store.t("已配置 %@ 个定时任务 · %@ 条运行记录"), "\(store.automationTasks.count)", "\(store.automationRuns.count)"))
                         }
                         .buttonStyle(.plain)
                     }
@@ -237,7 +237,7 @@ struct SettingsView: View {
                         NavigationLink {
                             ThemeSettingsView().environment(store)
                         } label: {
-                            settingsRow(icon: "paintpalette.fill", tint: accentColor, title: store.t("主题与液态玻璃"), subtitle: "\(store.visualTheme.displayName) · \(store.glassIntensity.labelZh) · \(store.resolvedAccent(dark: dark).labelZh)")
+                            settingsRow(icon: "paintpalette.fill", tint: accentColor, title: store.t("主题与液态玻璃"), subtitle: "\(store.visualTheme.displayName) · \(store.t(store.glassIntensity.labelZh)) · \(store.t(store.resolvedAccent(dark: dark).labelZh))")
                         }
                         .buttonStyle(.plain)
 
@@ -246,7 +246,7 @@ struct SettingsView: View {
                         NavigationLink {
                             PluginHubView().environment(store)
                         } label: {
-                            settingsRow(icon: "puzzlepiece.extension.fill", tint: .indigo, title: store.t("插件广场"), subtitle: "已启用 \(store.enabledPluginIds.count) 个 · Deepy / 鲸娘桌宠与材质预设")
+                            settingsRow(icon: "puzzlepiece.extension.fill", tint: .indigo, title: store.t("插件广场"), subtitle: String(format: store.t("已启用 %@ 个 · Deepy / 鲸娘桌宠与材质预设"), "\(store.enabledPluginIds.count)"))
                         }
                         .buttonStyle(.plain)
 
@@ -273,7 +273,7 @@ struct SettingsView: View {
                         Divider().padding(.leading, 56)
 
                         Button { showDeepSeekImporter = true } label: {
-                            settingsRow(icon: "square.and.arrow.down.fill", tint: .teal, title: store.t("导入 DeepSeek 聊天记录"), subtitle: "支持官方导出的 conversations.json")
+                            settingsRow(icon: "square.and.arrow.down.fill", tint: .teal, title: store.t("导入 DeepSeek 聊天记录"), subtitle: store.t("支持官方导出的 conversations.json"))
                         }
                         .buttonStyle(.plain)
                     }
@@ -351,7 +351,7 @@ struct SettingsView: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                    Text(hasKey ? "✓ 已配置 API Key" : "未配置 API Key（点击填写）")
+                    Text(hasKey ? store.t("✓ 已配置 API Key") : store.t("未配置 API Key（点击填写）"))
                         .font(.caption)
                         .foregroundStyle(hasKey ? Color.green : Color.orange)
                 }
@@ -403,9 +403,9 @@ private struct CurrentConnectionView: View {
                             Label(store.t("已连接电脑端 DeepSeek Harness"), systemImage: "checkmark.circle.fill")
                                 .font(.headline)
                                 .foregroundStyle(.green)
-                            LabeledContent("主机地址", value: cred.origin)
-                            LabeledContent("设备 ID", value: String(cred.deviceId.prefix(12)))
-                            LabeledContent("CA 指纹", value: String(cred.instanceId.prefix(16)) + "…")
+                            LabeledContent(store.t("主机地址"), value: cred.origin)
+                            LabeledContent(store.t("设备 ID"), value: String(cred.deviceId.prefix(12)))
+                            LabeledContent(store.t("CA 指纹"), value: String(cred.instanceId.prefix(16)) + "…")
                             Divider()
                             Button(store.t("断开电脑连接并切回本地 API 模式"), role: .destructive) {
                                 confirmDisconnect = true
@@ -434,7 +434,7 @@ private struct CurrentConnectionView: View {
         .navigationTitle(store.t("当前连接"))
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showConnect) { DesktopConnectSheet().environment(store) }
-        .alert("断开电脑端连接？", isPresented: $confirmDisconnect) {
+        .alert(store.t("断开电脑端连接？"), isPresented: $confirmDisconnect) {
             Button(store.t("取消"), role: .cancel) {}
             Button(store.t("确认断开"), role: .destructive) { store.disconnectDesktop() }
         } message: {
@@ -452,7 +452,7 @@ private struct DesktopProvidersView: View {
             ScrollView {
                 LazyVStack(spacing: 10) {
                     if store.desktopProviders.isEmpty {
-                        ContentUnavailableView("暂未读取到电脑端供应商", systemImage: "server.rack", description: Text(store.t("点击右上角刷新同步电脑端模型供应商列表。")))
+                        ContentUnavailableView(store.t("暂未读取到电脑端供应商"), systemImage: "server.rack", description: Text(store.t("点击右上角刷新同步电脑端模型供应商列表。")))
                             .padding(.top, 48)
                     } else {
                         ForEach(store.desktopProviders) { p in
@@ -464,7 +464,7 @@ private struct DesktopProvidersView: View {
                                     Text(p.protocolKind.label).font(.caption2).foregroundStyle(.secondary)
                                 }
                                 Text(p.baseURL).font(.caption2.monospaced()).foregroundStyle(.secondary)
-                                Text("可用模型：\(p.models.joined(separator: ", "))")
+                                Text(String(format: store.t("可用模型：%@"), "\(p.models.joined(separator: ", "))"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(3)
@@ -557,13 +557,13 @@ struct ProviderEditorSheet: View {
                     }
                 }
                 Section(store.t("接口配置")) {
-                    TextField("供应商名称（留空将自动按域名命名）", text: $name)
+                    TextField(store.t("供应商名称（留空将自动按域名命名）"), text: $name)
                         .accessibilityIdentifier("field_provider_name")
-                    TextField("Base URL（如 https://api.deepseek.com/v1）", text: $baseURL)
+                    TextField(store.t("Base URL（如 https://api.deepseek.com/v1）"), text: $baseURL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .accessibilityIdentifier("field_provider_url")
-                    Picker("协议类型", selection: $protocolKind) {
+                    Picker(store.t("协议类型"), selection: $protocolKind) {
                         ForEach(ApiProtocolKind.allCases) { kind in
                             Text(kind.label).tag(kind)
                         }
@@ -601,7 +601,7 @@ struct ProviderEditorSheet: View {
                         .buttonStyle(.plain)
                     }
                     let keyLen = apiKey.trimmingCharacters(in: .whitespacesAndNewlines).count
-                    Text(keyLen > 0 ? "✓ 已填入 \(keyLen) 位 API Key（保存后本地持久化）" : "尚未填入 API Key")
+                    Text(keyLen > 0 ? String(format: store.t("✓ 已填入 %@ 位 API Key（保存后本地持久化）"), "\(keyLen)") : store.t("尚未填入 API Key"))
                         .font(.caption2)
                         .foregroundStyle(keyLen > 0 ? Color.green : Color.orange)
                 }
@@ -649,7 +649,7 @@ struct ProviderEditorSheet: View {
                     if let statusText {
                         Text(statusText)
                             .font(.caption)
-                            .foregroundStyle(statusText.hasPrefix("已发现") ? Color.green : Color.orange)
+                            .foregroundStyle(statusText.hasPrefix(store.t("已发现")) ? Color.green : Color.orange)
                     }
                 }
 
@@ -737,7 +737,7 @@ struct ProviderEditorSheet: View {
                     }
                 }
             }
-            .navigationTitle(existing == nil ? "添加 API 供应商" : "编辑 \(existing!.name)")
+            .navigationTitle(existing == nil ? store.t("添加 API 供应商") : String(format: store.t("编辑 %@"), "\(existing!.name)"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button(store.t("取消")) { dismiss() } }
@@ -748,7 +748,7 @@ struct ProviderEditorSheet: View {
                         .accessibilityIdentifier("btn_save_provider")
                 }
             }
-            .alert("确认删除供应商？", isPresented: $confirmDelete) {
+            .alert(store.t("确认删除供应商？"), isPresented: $confirmDelete) {
                 Button(store.t("取消"), role: .cancel) {}
                 Button(store.t("删除"), role: .destructive) {
                     if let existing {
@@ -1009,10 +1009,10 @@ struct ProviderEditorSheet: View {
                 }
                 selectedVendorFilter = nil
                 discoveredSearch = ""
-                statusText = "已发现 \(catalog.modelIds.count) 个模型（请勾选要加入的模型）"
+                statusText = String(format: store.t("已发现 %@ 个模型（请勾选要加入的模型）"), "\(catalog.modelIds.count)")
                 showDiscoveredPicker = true
             } else {
-                statusText = "接口返回空列表，请手动填写模型 ID"
+                statusText = store.t("接口返回空列表，请手动填写模型 ID")
             }
         } catch {
             statusText = error.localizedDescription
@@ -1029,7 +1029,7 @@ struct ProviderEditorSheet: View {
                 let short = parts.count >= 3 ? parts[parts.count - 2] : (parts.first ?? host)
                 if !short.isEmpty { return short }
             }
-            return "自定义 API"
+            return store.t("自定义 API")
         }()
         // Commit any unsubmitted draft model text before saving
         addManualModels()
@@ -1042,16 +1042,16 @@ struct ProviderEditorSheet: View {
             protocolKind: protocolKind,
             models: models,
             selectedModel: selectedModel,
-            contextWindowLabel: existing?.contextWindowLabel ?? "128K 上下文",
+            contextWindowLabel: existing?.contextWindowLabel ?? store.t("128K 上下文"),
             modelContextWindows: modelContextWindows
         )
         let saved = store.upsertProvider(profile, apiKey: apiKey)
         let hasKey = !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if saved {
             if hasKey && models.isEmpty {
-                store.showToast("已保存 \(derivedName)（请点击「自动拉取模型」或手动添加模型）")
+                store.showToast(String(format: store.t("已保存 %@（请点击「自动拉取模型」或手动添加模型）"), "\(derivedName)"))
             } else {
-                store.showToast(hasKey ? "已保存 \(derivedName)（✓ API Key 已就绪）" : "已保存 \(derivedName)（未填 Key）")
+                store.showToast(hasKey ? String(format: store.t("已保存 %@（✓ API Key 已就绪）"), "\(derivedName)") : String(format: store.t("已保存 %@（未填 Key）"), "\(derivedName)"))
             }
             dismiss()
         }
@@ -1112,7 +1112,7 @@ struct AboutUpdateView: View {
                                 Image(systemName: "arrow.down.circle.fill").font(.title3).foregroundStyle(accentColor)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(store.t("检查版本更新")).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                                    Text(store.updateCheckMessage ?? "点击检测 GitHub Releases 新版本与更新日志").font(.caption).foregroundStyle(.secondary)
+                                    Text(store.updateCheckMessage ?? store.t("点击检测 GitHub Releases 新版本与更新日志")).font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
                                 if store.isCheckingUpdate { ProgressView() }
@@ -1125,7 +1125,7 @@ struct AboutUpdateView: View {
                         if let rel = store.latestRelease, rel.isUpdateAvailable {
                             Divider()
                             Button { store.showUpdateSheet = true } label: {
-                                Label("查看 \(rel.tagName) 更新日志与下载", systemImage: "sparkles")
+                                Label(String(format: store.t("查看 %@ 更新日志与下载"), "\(rel.tagName)"), systemImage: "sparkles")
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.white)
                                     .frame(maxWidth: .infinity)
@@ -1257,8 +1257,8 @@ struct AboutUpdateView: View {
         }
         .navigationTitle(store.t("关于"))
         .navigationBarTitleDisplayMode(.inline)
-        .alert("修改更新源仓库（owner/repo）", isPresented: $showRepoEditor) {
-            TextField("mionio233-collab/dsharness-go-src", text: $repoDraft)
+        .alert(store.t("修改更新源仓库（owner/repo）"), isPresented: $showRepoEditor) {
+            TextField("mionio233-collab/dsharness-go", text: $repoDraft)
             Button(store.t("取消"), role: .cancel) {}
             Button(store.t("保存")) { store.setUpdateRepo(repoDraft) }
         }
@@ -1288,15 +1288,15 @@ struct AppUpdateGlassSheet: View {
                                 .padding(10)
                                 .background(RoundedRectangle(cornerRadius: 14).fill(accent))
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("发现新版本 \(release.tagName)").font(.title3.weight(.bold))
-                                Text("当前版本 v\(store.currentAppVersionString)").font(.caption).foregroundStyle(.secondary)
+                                Text(String(format: store.t("发现新版本 %@"), "\(release.tagName)")).font(.title3.weight(.bold))
+                                Text(String(format: store.t("当前版本 v%@"), "\(store.currentAppVersionString)")).font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
                         }
 
                         VStack(alignment: .leading, spacing: 8) {
                             Text(store.t("更新日志")).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                            Text(LocalizedStringKey(release.notes.isEmpty ? "包含稳定性改进与性能优化。" : release.notes))
+                            Text(LocalizedStringKey(release.notes.isEmpty ? store.t("包含稳定性改进与性能优化。") : release.notes))
                                 .font(.subheadline)
                                 .textSelection(.enabled)
                         }

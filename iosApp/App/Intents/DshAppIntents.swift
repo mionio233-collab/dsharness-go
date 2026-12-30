@@ -3,6 +3,14 @@ import Foundation
 
 /// Persisted shortcut inbox so cold-start Siri / Shortcuts triggers never get dropped before SwiftUI subscribes.
 public enum DshIntentInbox {
+    static let newChatKey = "dsh.ios.pendingNewChat"
+
+    static func drainNewChat() -> Bool {
+        let pending = UserDefaults.standard.bool(forKey: newChatKey)
+        UserDefaults.standard.removeObject(forKey: newChatKey)
+        return pending
+    }
+
     private static let promptKey = "dsh.ios.pendingIntentPrompt"
     private static let automationKey = "dsh.ios.pendingIntentAutomation"
 
@@ -51,6 +59,7 @@ struct NewDSHarnessChatIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        UserDefaults.standard.set(true, forKey: DshIntentInbox.newChatKey)
         NotificationCenter.default.post(name: .dshShortcutNewChat, object: nil)
         return .result()
     }

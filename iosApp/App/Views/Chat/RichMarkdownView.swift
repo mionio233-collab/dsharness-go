@@ -242,6 +242,7 @@ struct RichMarkdownView: View {
 // MARK: - Editorial Markdown Table Card (Aligned SwiftUI Grid, Smart Column Sizing, Zebra Striping, Copy & Fullscreen)
 
 private struct MarkdownTableCard: View {
+    @Environment(AppStore.self) private var store
     let rows: [[String]]
     let accentColor: Color
     let bodyInk: Color
@@ -341,7 +342,7 @@ private struct MarkdownTableCard: View {
                 Image(systemName: "tablecells")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(accentColor)
-                Text(dataRowCount > 0 ? "表格 · \(dataRowCount) 行 × \(columnCount) 列" : "表格 · \(columnCount) 列")
+                Text(dataRowCount > 0 ? String(format: store.t("表格 · %@ 行 × %@ 列"), "\(dataRowCount)", "\(columnCount)") : String(format: store.t("表格 · %@ 列"), "\(columnCount)"))
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
@@ -352,7 +353,7 @@ private struct MarkdownTableCard: View {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     #endif
                     copied = true
-                    onShowToast?("已复制 Markdown 表格")
+                    onShowToast?(store.t("已复制 Markdown 表格"))
                     Task {
                         try? await Task.sleep(for: .seconds(1.5))
                         copied = false
@@ -360,7 +361,7 @@ private struct MarkdownTableCard: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        Text(copied ? "已复制" : "复制")
+                        Text(copied ? store.t("已复制") : store.t("复制"))
                     }
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(copied ? Color.green : Color.secondary)
@@ -381,7 +382,7 @@ private struct MarkdownTableCard: View {
                             .background(Capsule().fill(dark ? Color.white.opacity(0.07) : Color.black.opacity(0.045)))
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("全屏查看表格")
+                    .accessibilityLabel(store.t("全屏查看表格"))
                 }
             }
             .padding(.horizontal, 12)
@@ -429,19 +430,19 @@ private struct MarkdownTableCard: View {
                         )
                         .padding(16)
                 }
-                .navigationTitle("表格详情（\(dataRowCount) 行 × \(columnCount) 列）")
+                .navigationTitle(String(format: store.t("表格详情（%@ 行 × %@ 列）"), "\(dataRowCount)", "\(columnCount)"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button("复制") {
+                        Button(store.t("复制")) {
                             #if canImport(UIKit)
                             UIPasteboard.general.string = markdownClipboardText
                             #endif
-                            onShowToast?("已复制 Markdown 表格")
+                            onShowToast?(store.t("已复制 Markdown 表格"))
                         }
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("完成") { showFullscreen = false }
+                        Button(store.t("完成")) { showFullscreen = false }
                             .bold()
                     }
                 }
@@ -516,6 +517,7 @@ private struct MarkdownTableCard: View {
 }
 
 private struct CodeBlockCard: View {
+    @Environment(AppStore.self) private var store
     let language: String
     let code: String
     let accentColor: Color
@@ -537,7 +539,7 @@ private struct CodeBlockCard: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        Text(copied ? "已复制" : "复制")
+                        Text(copied ? store.t("已复制") : store.t("复制"))
                     }
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(copied ? .green : Color(hex: 0xCBD5E1))
@@ -575,54 +577,38 @@ private final class DshRemoteImageCache: @unchecked Sendable {
         return c
     }()
 
-    private func cacheDirectory() -> URL {
-        let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-        let dir = base.appendingPathComponent("DSHWorkspace/.generated-cache", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
+    private func cache(_ img: UIImage, key: NSString) {
+        guard let cg = img.cgImage else { return }
+        memCache.setObject(img, forKey: key, cost: cg.bytesPerRow * cg.height)
     }
 
+    @MainActor
+    private func cacheDirectory() -> URL {
+        if let store = AppStore.sharedLiveInstance { return store.generatedImageCacheDirectoryURL() }
+        return URL.applicationSupportDirectory.appending(path: "DSHarnessGo/.generated-cache")
+    }
+
+    @MainActor
     func cacheFileURL(for urlString: String) -> URL {
         let fileName = LocalDeliveryExtractor.imageCacheFileName(for: urlString)
         return cacheDirectory().appendingPathComponent(fileName)
     }
 
-    func cachedImageSync(for urlString: String) -> (image: UIImage, fileURL: URL)? {
-        let key = urlString as NSString
-        let diskURL = cacheFileURL(for: urlString)
-        if let hit = memCache.object(forKey: key) {
-            return (hit, diskURL)
-        }
-        if urlString.hasPrefix("file://"), let u = URL(string: urlString) {
-            let resolvedPath = SandboxPathResolver.resolvePath(u.path)
-            if let img = UIImage(contentsOfFile: resolvedPath) {
-                memCache.setObject(img, forKey: key)
-                return (img, URL(fileURLWithPath: resolvedPath))
-            }
-        }
-        if let data = try? Data(contentsOf: diskURL), let img = UIImage(data: data) {
-            memCache.setObject(img, forKey: key)
-            return (img, diskURL)
-        }
-        return nil
-    }
-
     func loadImage(for urlString: String) async throws -> (image: UIImage, data: Data, fileURL: URL) {
         let key = urlString as NSString
-        let diskURL = cacheFileURL(for: urlString)
-
-        if urlString.hasPrefix("file://"), let u = URL(string: urlString) {
-            let resolvedURL = URL(fileURLWithPath: SandboxPathResolver.resolvePath(u.path))
-            let data = try Data(contentsOf: resolvedURL)
-            guard let img = UIImage(data: data) else { throw URLError(.cannotDecodeContentData) }
-            memCache.setObject(img, forKey: key)
-            return (img, data, resolvedURL)
+        let local = URL(string: urlString).flatMap { $0.isFileURL ? URL(fileURLWithPath: SandboxPathResolver.resolvePath($0.path)) : nil }
+        let diskURL = await cacheFileURL(for: urlString)
+        let source = local ?? diskURL
+        let diskData = try await Task.detached(priority: .utility) {
+            guard FileManager.default.fileExists(atPath: source.path) else { return Data?.none }
+            return try Data(contentsOf: source)
+        }.value
+        if let hit = memCache.object(forKey: key), let diskData { return (hit, diskData, source) }
+        if let diskData, let img = UIImage(data: diskData) {
+            cache(img, key: key)
+            return (img, diskData, source)
         }
-
-        if let data = try? Data(contentsOf: diskURL), !data.isEmpty, let img = UIImage(data: data) {
-            memCache.setObject(img, forKey: key)
-            return (img, data, diskURL)
-        }
+        if local != nil { throw URLError(.cannotOpenFile) }
 
         let data: Data
         if urlString.hasPrefix("data:image/"), let comma = urlString.firstIndex(of: ",") {
@@ -637,7 +623,7 @@ private final class DshRemoteImageCache: @unchecked Sendable {
             let (fetched, resp) = try await URLSession.shared.data(for: req)
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode), !fetched.isEmpty else {
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                throw NSError(domain: "DSHImage", code: code, userInfo: [NSLocalizedDescriptionKey: "图片加载失败 (HTTP \(code))"])
+                throw NSError(domain: "DSHImage", code: code, userInfo: [NSLocalizedDescriptionKey: String(format: L10n.t("图片加载失败 (HTTP %@)", lang: AppStore.savedLanguage), "\(code)")])
             }
             data = fetched
         } else {
@@ -648,12 +634,13 @@ private final class DshRemoteImageCache: @unchecked Sendable {
             throw URLError(.cannotDecodeContentData)
         }
         try? data.write(to: diskURL, options: .atomic)
-        memCache.setObject(img, forKey: key)
+        cache(img, key: key)
         return (img, data, diskURL)
     }
 }
 
 struct MarkdownGeneratedImageCard: View {
+    @Environment(AppStore.self) private var store
     let alt: String
     let urlString: String
     let accentColor: Color
@@ -719,7 +706,7 @@ struct MarkdownGeneratedImageCard: View {
                                 HStack(spacing: 4) {
                                     Image(systemName: savedToWorkspace ? "checkmark" : "folder.badge.plus")
                                         .font(.system(size: 11.5, weight: .semibold))
-                                    Text(savedToWorkspace ? "已存入" : (boundWorkspaceName ?? "存工作区"))
+                                    Text(savedToWorkspace ? store.t("已存入") : (boundWorkspaceName ?? store.t("存工作区")))
                                         .font(.system(size: 11, weight: .semibold))
                                         .lineLimit(1)
                                 }
@@ -732,15 +719,16 @@ struct MarkdownGeneratedImageCard: View {
                         }
 
                         Button {
-                            UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
-                            savedToPhotos = true
-                            onShowToast?("已保存到系统相册")
-                            Task { try? await Task.sleep(for: .seconds(2.0)); savedToPhotos = false }
+                            savePhoto(img, report: { onShowToast?($0) }) {
+                                savedToPhotos = true
+                                onShowToast?(store.t("已保存到系统相册"))
+                                Task { try? await Task.sleep(for: .seconds(2.0)); savedToPhotos = false }
+                            }
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: savedToPhotos ? "checkmark" : "square.and.arrow.down")
                                     .font(.system(size: 11.5, weight: .semibold))
-                                Text(savedToPhotos ? "已保存" : "存相册")
+                                Text(savedToPhotos ? store.t("已保存") : store.t("存相册"))
                                     .font(.system(size: 11, weight: .semibold))
                             }
                             .foregroundStyle(.white)
@@ -758,7 +746,7 @@ struct MarkdownGeneratedImageCard: View {
                         .font(.title3)
                         .foregroundStyle(.orange)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(alt.isEmpty ? "生成的图片暂不可用" : alt)
+                        Text(alt.isEmpty ? store.t("生成的图片暂不可用") : alt)
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.primary)
                             .lineLimit(2)
@@ -767,7 +755,7 @@ struct MarkdownGeneratedImageCard: View {
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("重试") {
+                    Button(store.t("重试")) {
                         loadError = nil
                         retryNonce += 1
                     }
@@ -782,7 +770,7 @@ struct MarkdownGeneratedImageCard: View {
             } else {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
-                    Text(alt.isEmpty ? "正在加载生成的图片…" : "正在加载图片：\(String(alt.prefix(24)))…")
+                    Text(alt.isEmpty ? store.t("正在加载生成的图片…") : String(format: store.t("正在加载图片：%@…"), "\(String(alt.prefix(24)))"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -797,12 +785,6 @@ struct MarkdownGeneratedImageCard: View {
             }
         }
         .task(id: "\(urlString)#\(retryNonce)") {
-            if let hit = DshRemoteImageCache.shared.cachedImageSync(for: urlString) {
-                loadedImage = hit.image
-                localFileURL = hit.fileURL
-                loadedData = try? Data(contentsOf: hit.fileURL)
-                return
-            }
             isLoading = true
             defer { isLoading = false }
             do {

@@ -29,10 +29,6 @@ public final class AppleKeychainStore: SecretStorage, @unchecked Sendable {
     }
 
     public func save(secret: String, account: String) throws {
-        lock.lock()
-        memoryCache[account] = secret
-        lock.unlock()
-
         #if targetEnvironment(simulator)
         try saveSandbox(secret: secret, account: account)
         saveSimulatorDefaults(secret: secret, account: account)
@@ -49,7 +45,8 @@ public final class AppleKeychainStore: SecretStorage, @unchecked Sendable {
         addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let status = SecItemAdd(addQuery as CFDictionary, nil)
         if status == errSecSuccess, loadKeychainOnly(account: account) == secret {
-            removeSandbox(account: account)
+            lock.withLock { memoryCache[account] = secret }
+            removeSandbox(account: account, service: service)
             return
         }
         // Any Keychain error (e.g. -34018 unsigned ad-hoc build) or failed readback: persist safely in sandbox file.
@@ -102,18 +99,19 @@ public final class AppleKeychainStore: SecretStorage, @unchecked Sendable {
         memoryCache.removeValue(forKey: account)
         lock.unlock()
 
-        #if !targetEnvironment(simulator)
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        SecItemDelete(query as CFDictionary)
-        #endif
-        removeSandbox(account: account)
-        #if targetEnvironment(simulator)
-        removeSimulatorDefaults(account: account)
-        #endif
+        for name in Set([service, Self.legacyService]) {
+            #if !targetEnvironment(simulator)
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: name,
+                kSecAttrAccount as String: account,
+            ]
+            SecItemDelete(query as CFDictionary)
+            #else
+            removeSimulatorDefaults(account: account, simDefaultsKey: name + ".sim.secrets.v1")
+            #endif
+            removeSandbox(account: account, service: name)
+        }
     }
 
     // MARK: - Keychain Helper (Real Hardware)
@@ -152,24 +150,29 @@ public final class AppleKeychainStore: SecretStorage, @unchecked Sendable {
         return map
     }
 
-    private func writeSandboxMap(_ map: [String: String]) throws {
+    private func writeSandboxMap(_ map: [String: String], service: String) throws {
         let data = try JSONEncoder().encode(map)
-        let url = Self.sandboxURL(service: service)
+        var url = Self.sandboxURL(service: service)
+        var directory = url.deletingLastPathComponent()
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try directory.setResourceValues(values)
         #if targetEnvironment(simulator)
         try data.write(to: url, options: [.atomic])
         #else
         try data.write(to: url, options: [.atomic, .completeFileProtection])
         #endif
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        try url.setResourceValues(values)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
     private func saveSandbox(secret: String, account: String) throws {
         lock.lock()
+        defer { lock.unlock() }
         var map = Self.readSandboxMap(service: service)
         map[account] = secret
+        try writeSandboxMap(map, service: service)
         memoryCache[account] = secret
-        lock.unlock()
-        try writeSandboxMap(map)
     }
 
     private func loadSandbox(account: String) -> String? {
@@ -178,13 +181,14 @@ public final class AppleKeychainStore: SecretStorage, @unchecked Sendable {
         return Self.readSandboxMap(service: service)[account]
     }
 
-    private func removeSandbox(account: String) {
+    private func removeSandbox(account: String, service: String) {
         lock.lock()
+        defer { lock.unlock() }
         var map = Self.readSandboxMap(service: service)
         let removed = map.removeValue(forKey: account) != nil
-        lock.unlock()
         if removed {
-            try? writeSandboxMap(map)
+            do { try writeSandboxMap(map, service: service) }
+            catch { NSLog("删除本地凭据失败 %@", error.localizedDescription) }
         }
     }
 
@@ -202,7 +206,7 @@ public final class AppleKeychainStore: SecretStorage, @unchecked Sendable {
         return map?[account]
     }
 
-    private func removeSimulatorDefaults(account: String) {
+    private func removeSimulatorDefaults(account: String, simDefaultsKey: String) {
         var map = (UserDefaults.standard.dictionary(forKey: simDefaultsKey) as? [String: String]) ?? [:]
         guard map.removeValue(forKey: account) != nil else { return }
         UserDefaults.standard.set(map, forKey: simDefaultsKey)

@@ -76,7 +76,7 @@ struct ModelPickerSheet: View {
                                         store.setReasoningEffort(.medium)
                                         if store.fastBoost { store.toggleFastBoost() }
                                     }
-                                    store.showToast("已重置推理强度与加速开关")
+                                    store.showToast(store.t("已重置推理强度与加速开关"))
                                 }
                             )
                         }
@@ -295,6 +295,7 @@ struct ModelPickerSheet: View {
 /// - Ultra (`xhigh`) OR Lightning Boost (`fastBoost`): luminous blue-to-violet nebula track with 24 soft-glowing meteor particles
 /// - Top-right Reset button + `UISelectionFeedbackGenerator` haptic tick on tier change!
 private struct StarlightReasoningCard: View {
+    @Environment(AppStore.self) private var store
     let modelId: String
     let providerName: String
     @Binding var effort: ReasoningEffort
@@ -349,11 +350,11 @@ private struct StarlightReasoningCard: View {
                         .frame(width: 36, height: 32)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("闪电加速")
+                .accessibilityLabel(store.t("闪电加速"))
 
                 Spacer()
 
-                Text(effort.labelZh)
+                Text(store.t(effort.labelZh))
                     .font(.title3.weight(.bold))
                     .foregroundStyle(showStarfield ? Color(hex: 0x8B5CF6) : (effort == .off ? .secondary : Color(hex: 0x2563EB)))
 
@@ -366,7 +367,7 @@ private struct StarlightReasoningCard: View {
                         .frame(width: 36, height: 32)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("重置推理强度")
+                .accessibilityLabel(store.t("重置推理强度"))
             }
 
             // Selected model subtitle row with pure vendor logo

@@ -26,16 +26,16 @@ struct AutomationTasksView: View {
 
             VStack(spacing: 10) {
                 Picker("", selection: $selectedTab) {
-                    Text("全部 (\(store.automationTasks.count))").tag(0)
-                    Text("已启用 (\(store.automationTasks.filter(\.enabled).count))").tag(1)
-                    Text("运行记录 (\(store.automationRuns.count))").tag(2)
+                    Text(String(format: store.t("全部 (%@)"), "\(store.automationTasks.count)")).tag(0)
+                    Text(String(format: store.t("已启用 (%@)"), "\(store.automationTasks.filter(\.enabled).count)")).tag(1)
+                    Text(String(format: store.t("运行记录 (%@)"), "\(store.automationRuns.count)")).tag(2)
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 16)
 
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").font(.caption).foregroundStyle(.secondary)
-                    TextField("搜索自动化任务或运行结果…", text: $searchQuery)
+                    TextField(store.t("搜索自动化任务或运行结果…"), text: $searchQuery)
                         .font(.subheadline)
                 }
                 .padding(.horizontal, 12)
@@ -50,7 +50,7 @@ struct AutomationTasksView: View {
                                 Image(systemName: "bell.badge.fill").foregroundStyle(.orange)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(store.t("开启定时与结果通知")).font(.subheadline.weight(.semibold))
-                                    Text(store.t("iOS 到点通知点击即可立即运行任务并推送完成报告")).font(.caption2).foregroundStyle(.secondary)
+                                    Text(store.t("系统会发送定时提醒和任务结果通知")).font(.caption2).foregroundStyle(.secondary)
                                 }
                                 Spacer()
                                 Button(store.t("开启")) {
@@ -69,7 +69,7 @@ struct AutomationTasksView: View {
                         if selectedTab == 2 {
                             let runs = filteredRuns
                             if runs.isEmpty {
-                                ContentUnavailableView("暂无运行记录", systemImage: "clock.arrow.circlepath", description: Text(store.t("点击任务卡片上的「立即执行」或等待定时触发即可查看完整对话与报告。")))
+                                ContentUnavailableView(store.t("暂无运行记录"), systemImage: "clock.arrow.circlepath", description: Text(store.t("点击任务卡片上的「立即执行」或等待定时触发即可查看完整对话与报告。")))
                                     .padding(.top, 42)
                             } else {
                                 ForEach(runs) { run in
@@ -113,7 +113,7 @@ struct AutomationTasksView: View {
         .sheet(item: $editingTask) { task in
             AutomationEditorSheet(existing: task).environment(store)
         }
-        .alert("删除自动化任务", isPresented: Binding(get: { pendingDeleteTask != nil }, set: { if !$0 { pendingDeleteTask = nil } })) {
+        .alert(store.t("删除自动化任务"), isPresented: Binding(get: { pendingDeleteTask != nil }, set: { if !$0 { pendingDeleteTask = nil } })) {
             Button(store.t("取消"), role: .cancel) { pendingDeleteTask = nil }
             Button(store.t("删除"), role: .destructive) {
                 if let t = pendingDeleteTask {
@@ -122,7 +122,7 @@ struct AutomationTasksView: View {
                 }
             }
         } message: {
-            if let t = pendingDeleteTask { Text("确定要删除任务「\(t.title)」吗？") }
+            if let t = pendingDeleteTask { Text(String(format: store.t("确定要删除任务「%@」吗？"), "\(t.title)")) }
         }
     }
 
@@ -185,9 +185,9 @@ struct AutomationTasksView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(3)
             HStack(spacing: 6) {
-                if task.allowWrite { permTag("可写文件") }
-                if task.allowNetwork { permTag("可联网") }
-                if task.allowImageGeneration { permTag("可生图") }
+                if task.allowWrite { permTag(store.t("可写文件")) }
+                if task.allowNetwork { permTag(store.t("可联网")) }
+                if task.allowImageGeneration { permTag(store.t("可生图")) }
             }
             HStack(spacing: 10) {
                 Button {
@@ -233,7 +233,7 @@ struct AutomationTasksView: View {
             HStack {
                 Text(run.title).font(.subheadline.weight(.bold))
                 Spacer()
-                Text(run.status.labelZh)
+                Text(store.t(run.status.labelZh))
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(run.status == .succeeded ? .green : (run.status == .failed ? .red : .orange))
                     .padding(.horizontal, 8)
@@ -295,12 +295,12 @@ private struct AutomationEditorSheet: View {
         NavigationStack {
             Form {
                 Section(store.t("任务信息")) {
-                    TextField("任务名称（如：每日 AI 资讯早报）", text: $title)
-                    TextField("执行指令 / Prompt", text: $prompt, axis: .vertical)
+                    TextField(store.t("任务名称（如：每日 AI 资讯早报）"), text: $title)
+                    TextField(store.t("执行指令 / Prompt"), text: $prompt, axis: .vertical)
                         .lineLimit(3...6)
                 }
                 Section(store.t("执行模型与工作区")) {
-                    Picker("供应商", selection: $providerId) {
+                    Picker(store.t("供应商"), selection: $providerId) {
                         ForEach(store.providers) { p in
                             Text(p.name).tag(p.id)
                         }
@@ -310,12 +310,12 @@ private struct AutomationEditorSheet: View {
                             model = p.selectedModel
                         }
                     }
-                    Picker("模型", selection: $model) {
+                    Picker(store.t("模型"), selection: $model) {
                         ForEach(chosenProvider.models, id: \.self) { m in
                             Text(ModelNameFormatter.displayTitle(for: m)).tag(m)
                         }
                     }
-                    Picker("结果归档工作区", selection: $folderId) {
+                    Picker(store.t("结果归档工作区"), selection: $folderId) {
                         Text(store.t("未分组")).tag("")
                         ForEach(store.folders) { f in
                             Text(f.name).tag(f.id)
@@ -323,20 +323,20 @@ private struct AutomationEditorSheet: View {
                     }
                 }
                 Section(store.t("触发计划")) {
-                    Picker("周期", selection: $schedule) {
+                    Picker(store.t("周期"), selection: $schedule) {
                         ForEach(AutomationScheduleKind.allCases) { kind in
-                            Text(kind.labelZh).tag(kind)
+                            Text(store.t(kind.labelZh)).tag(kind)
                         }
                     }
                     if schedule == .interval {
-                        Stepper("每 \(intervalMinutes) 分钟", value: $intervalMinutes, in: 15...1440, step: 15)
+                        Stepper(String(format: store.t("每 %@ 分钟"), "\(intervalMinutes)"), value: $intervalMinutes, in: 15...1440, step: 15)
                     } else if schedule == .once {
-                        DatePicker("触发日期与时间", selection: $onceDate, in: Date()...)
+                        DatePicker(store.t("触发日期与时间"), selection: $onceDate, in: Date()...)
                     } else if schedule == .daily || schedule == .weekly {
-                        TextField("执行时间（HH:mm）", text: $wallTime)
+                        TextField(store.t("执行时间（HH:mm）"), text: $wallTime)
                     }
                     if schedule == .weekly {
-                        let labels = [(1, "一"), (2, "二"), (3, "三"), (4, "四"), (5, "五"), (6, "六"), (7, "日")]
+                        let labels = [(1, store.t("一")), (2, store.t("二")), (3, store.t("三")), (4, store.t("四")), (5, store.t("五")), (6, store.t("六")), (7, store.t("日"))]
                         HStack(spacing: 6) {
                             ForEach(labels, id: \.0) { day, text in
                                 let on = weekdays.contains(day)
@@ -362,7 +362,7 @@ private struct AutomationEditorSheet: View {
                     Section { Text(errorMsg).foregroundStyle(.red).font(.caption) }
                 }
             }
-            .navigationTitle(existing == nil ? "新建自动化任务" : "编辑自动化任务")
+            .navigationTitle(existing == nil ? store.t("新建自动化任务") : store.t("编辑自动化任务"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button(store.t("取消")) { dismiss() } }
@@ -414,7 +414,8 @@ private struct AutomationEditorSheet: View {
             allowImageGeneration: allowImageGeneration,
             workspaceFolderId: folderId.isEmpty ? nil : folderId,
             onceDate: schedule == .once ? onceDate : nil,
-            enabled: existing?.enabled ?? true
+            enabled: existing?.enabled ?? true,
+            createdAt: existing?.createdAt ?? Date()
         )
         do {
             try store.saveAutomationTask(item)

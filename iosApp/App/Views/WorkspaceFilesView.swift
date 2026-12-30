@@ -59,7 +59,7 @@ struct WorkspaceFilesView: View {
 
             VStack(spacing: 10) {
                 if store.hasActiveDesktopConnection {
-                    Picker("文件来源", selection: $sourceMode) {
+                    Picker(store.t("文件来源"), selection: $sourceMode) {
                         Text(store.t("手机沙箱工作区")).tag(0)
                         Text(store.t("电脑端工作区")).tag(1)
                     }
@@ -247,7 +247,7 @@ struct WorkspaceFilesView: View {
                         }
                         Button {
                             draftName = "note.md"
-                            draftFileContent = "# 新笔记\n"
+                            draftFileContent = store.t("# 新笔记\n")
                             pendingCreateFolderId = selectedLocalFolderId
                             pendingCreateSubpath = currentSubpath
                             showNewFile = true
@@ -268,13 +268,14 @@ struct WorkspaceFilesView: View {
                 }
             }
         }
-        .alert("新建文件夹", isPresented: $showNewFolder) {
-            TextField("文件夹名称", text: $draftName)
+        .alert(store.t("新建文件夹"), isPresented: $showNewFolder) {
+            TextField(store.t("文件夹名称"), text: $draftName)
             Button(store.t("创建")) {
                 let targetSubpath = pendingCreateSubpath.isEmpty ? draftName : "\(pendingCreateSubpath)/\(draftName)"
                 let targetFolderId = pendingCreateFolderId
                 Task {
-                    await store.runLocalWorkspaceFileOp(subpath: "", folderId: targetFolderId, command: "mkdir \(targetSubpath)")
+                    let escaped = targetSubpath.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+                    await store.runLocalWorkspaceFileOp(subpath: "", folderId: targetFolderId, command: "mkdir \"\(escaped)\"")
                     if selectedLocalFolderId == targetFolderId {
                         reloadLocal()
                     }
@@ -285,7 +286,7 @@ struct WorkspaceFilesView: View {
         .sheet(isPresented: $showNewFile) {
             NavigationStack {
                 Form {
-                    TextField("文件名（如 demo.html / notes.md）", text: $draftName)
+                    TextField(store.t("文件名（如 demo.html / notes.md）"), text: $draftName)
                         .textInputAutocapitalization(.never)
                     TextEditor(text: $draftFileContent)
                         .frame(height: 220)
@@ -330,10 +331,10 @@ struct WorkspaceFilesView: View {
                                 Task {
                                     do {
                                         try await store.desktopClient.writeRemoteFile(rootId: immutableRoot, path: immutablePath, content: contentToSave)
-                                        store.showToast("已保存到电脑端：\(immutablePath)")
+                                        store.showToast(String(format: store.t("已保存到电脑端：%@"), "\(immutablePath)"))
                                         editingRemoteTarget = nil
                                     } catch {
-                                        store.showToast("保存失败：\(error.localizedDescription)")
+                                        store.showToast(String(format: store.t("保存失败：%@"), "\(error.localizedDescription)"))
                                     }
                                 }
                             }
@@ -362,7 +363,7 @@ struct WorkspaceFilesView: View {
                     currentSubpath = ""
                     reloadLocal()
                 } catch {
-                    inlineError = "绑定外部文件夹失败：\(error.localizedDescription)"
+                    inlineError = String(format: store.t("绑定外部文件夹失败：%@"), "\(error.localizedDescription)")
                 }
             }
         }
@@ -382,7 +383,7 @@ struct WorkspaceFilesView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if entries.isEmpty {
             ContentUnavailableView(
-                "当前目录为空",
+                store.t("当前目录为空"),
                 systemImage: "folder",
                 description: Text(store.t("点击右上角 + 可新建文件夹/文件或导入文档；模型交付的 HTML、代码、SVG、PDF 和图片都会保存在这里。"))
             )
@@ -430,7 +431,7 @@ struct WorkspaceFilesView: View {
                                         .foregroundStyle(.primary)
                                         .lineLimit(1)
                                     HStack(spacing: 6) {
-                                        Text(entry.isDirectory ? "文件夹" : "\(kind.badgeLabel) · \(ByteCountFormatter.string(fromByteCount: entry.sizeBytes, countStyle: .file))")
+                                        Text(entry.isDirectory ? store.t("文件夹") : "\(kind.badgeLabel) · \(ByteCountFormatter.string(fromByteCount: entry.sizeBytes, countStyle: .file))")
                                         if let dt = entry.modifiedAt {
                                             Text("· \(dt.formatted(date: .numeric, time: .shortened))")
                                         }
@@ -446,7 +447,7 @@ struct WorkspaceFilesView: View {
                                             do {
                                                 try store.installPluginJSON(raw)
                                             } catch {
-                                                store.showToast("插件校验失败：\(error.localizedDescription)")
+                                                store.showToast(String(format: store.t("插件校验失败：%@"), "\(error.localizedDescription)"))
                                             }
                                         }
                                     }
@@ -467,9 +468,9 @@ struct WorkspaceFilesView: View {
                         .contextMenu {
                             if isPluginPack {
                                 Button(store.t("安装为 DSH 插件"), systemImage: "puzzlepiece.extension") {
-                                    if let raw = try? String(contentsOf: entry.url, encoding: .utf8) {
-                                        try? store.installPluginJSON(raw)
-                                    }
+                                    do {
+                                        try store.installPluginJSON(String(contentsOf: entry.url, encoding: .utf8))
+                                    } catch { store.showToast(error.localizedDescription) }
                                 }
                             }
                             Button(store.t("删除"), role: .destructive) {
@@ -529,7 +530,7 @@ struct WorkspaceFilesView: View {
                     ProgressView()
                         .padding(.top, 48)
                 } else if remoteEntries.isEmpty {
-                    ContentUnavailableView("电脑工作区暂无可见条目", systemImage: "externaldrive.connected.to.line.below")
+                    ContentUnavailableView(store.t("电脑工作区暂无可见条目"), systemImage: "externaldrive.connected.to.line.below")
                         .padding(.top, 40)
                 } else {
                     ForEach(remoteEntries) { item in
@@ -572,10 +573,10 @@ struct WorkspaceFilesView: View {
                                     let immutableRoot = rowOwnerRootId
                                     let immutablePath = item.path
                                     Task {
-                                        try? await store.desktopClient.deleteRemoteEntry(rootId: immutableRoot, path: immutablePath)
-                                        if selectedRootId == immutableRoot {
-                                            reloadRemote()
-                                        }
+                                        do {
+                                            try await store.desktopClient.deleteRemoteEntry(rootId: immutableRoot, path: immutablePath)
+                                            if selectedRootId == immutableRoot { reloadRemote() }
+                                        } catch { store.showToast(error.localizedDescription) }
                                     }
                                 }
                             }
@@ -622,8 +623,8 @@ struct WorkspaceFilesView: View {
             )
         } catch {
             guard remoteLoadGeneration == loadGen else { return }
-            inlineError = "读取远端文件失败：\(error.localizedDescription)"
-            store.showToast("读取远端文件失败：\(error.localizedDescription)")
+            inlineError = String(format: store.t("读取远端文件失败：%@"), "\(error.localizedDescription)")
+            store.showToast(String(format: store.t("读取远端文件失败：%@"), "\(error.localizedDescription)"))
         }
     }
 
@@ -636,14 +637,14 @@ struct WorkspaceFilesView: View {
             // Discard late response if user already switched away from this root/directory!
             guard remoteLoadGeneration == loadGen, selectedRootId == rootId else { return }
             guard let text = String(data: data, encoding: .utf8) else {
-                store.showToast("仅支持编辑 UTF-8 文本或代码文件")
+                store.showToast(store.t("仅支持编辑 UTF-8 文本或代码文件"))
                 return
             }
             editingRemoteContent = text
             editingRemoteTarget = EditingRemoteTarget(rootId: rootId, path: item.path, displayName: item.name)
         } catch {
             guard remoteLoadGeneration == loadGen else { return }
-            store.showToast("读取远端文件失败：\(error.localizedDescription)")
+            store.showToast(String(format: store.t("读取远端文件失败：%@"), "\(error.localizedDescription)"))
         }
     }
 
@@ -1048,10 +1049,10 @@ struct TaskFolderPickerSheet: View {
                     _ = try store.bindExternalFolder(url: url, bindToActive: true)
                     errorMessage = nil
                 } catch {
-                    errorMessage = "授权外部文件夹失败：\(error.localizedDescription)"
+                    errorMessage = String(format: store.t("授权外部文件夹失败：%@"), "\(error.localizedDescription)")
                 }
             case let .failure(err):
-                errorMessage = "选择文件夹失败：\(err.localizedDescription)"
+                errorMessage = String(format: store.t("选择文件夹失败：%@"), "\(err.localizedDescription)")
             }
         }
     }

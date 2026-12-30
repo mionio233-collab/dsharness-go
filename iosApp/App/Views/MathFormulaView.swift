@@ -41,7 +41,8 @@ final class NativeMathTypesetter {
         fontSize: CGFloat,
         isDisplay: Bool,
         inkColor: UIColor,
-        scale: CGFloat = UITraitCollection.current.displayScale
+        scale: CGFloat = UITraitCollection.current.displayScale,
+        allowUnclosedTrailing: Bool = false
     ) -> RenderedMathFormula {
         let trimmed = latex.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveScale = max(2.0, min(3.0, scale > 0 ? scale : 3.0))
@@ -65,7 +66,7 @@ final class NativeMathTypesetter {
         let size = CGSize(width: totalW, height: totalH)
 
         let format = UIGraphicsImageRendererFormat()
-        format.scale = effectiveScale
+        format.scale = min(effectiveScale, 4096 / totalW, 2048 / totalH)
         format.opaque = false
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
         let img = renderer.image { rendererCtx in
@@ -78,8 +79,10 @@ final class NativeMathTypesetter {
         }
 
         let rendered = RenderedMathFormula(image: img, size: size, ascent: ascent, descent: descent)
-        let pixelCost = max(1024, Int(totalW * totalH * effectiveScale * effectiveScale * 4))
-        cache.setObject(CachedMathFormulaEntry(rendered), forKey: cacheKey, cost: pixelCost)
+        if !allowUnclosedTrailing {
+            let pixelCost = max(1024, Int(totalW * format.scale * totalH * format.scale * 4))
+            cache.setObject(CachedMathFormulaEntry(rendered), forKey: cacheKey, cost: pixelCost)
+        }
         return rendered
     }
 
@@ -124,7 +127,9 @@ final class NativeMathTypesetter {
         static var empty: MathBox { MathBox(width: 0, ascent: 0, descent: 0, visualAscent: 0) { _, _ in } }
     }
 
-    private struct LayoutContext {
+    private final class LayoutContext {
+        private var depth = 0
+        init(inkColor: UIColor) { self.inkColor = inkColor }
         let inkColor: UIColor
 
         func layoutRoot(_ node: MathNode, fontSize: CGFloat, isDisplay: Bool) -> MathBox {
@@ -201,6 +206,11 @@ final class NativeMathTypesetter {
         }
 
         private func layout(_ node: MathNode, fontSize: CGFloat, isDisplay: Bool, color: UIColor) -> MathBox {
+            guard depth < 48 else {
+                return textBox("…", font: mathFont(size: fontSize, style: .roman), color: color)
+            }
+            depth += 1
+            defer { depth -= 1 }
             switch node {
             case let .group(children):
                 return layoutHorizontal(children, fontSize: fontSize, isDisplay: isDisplay, color: color)
@@ -1089,7 +1099,9 @@ final class NativeMathTypesetter {
 
 /// Centered, horizontally scrollable display equation (`$$ ... $$` / `\[ ... \]`) with instant synchronous layout.
 struct MathDisplayBlockView: View {
+    @Environment(AppStore.self) private var store
     let latex: String
+    var allowUnclosedTrailing = false
     var fontSize: CGFloat = 18.5
     var inkColor: Color
     var compact: Bool = false
@@ -1106,7 +1118,8 @@ struct MathDisplayBlockView: View {
             fontSize: fontSize,
             isDisplay: true,
             inkColor: uiColor,
-            scale: displayScale
+            scale: displayScale,
+            allowUnclosedTrailing: allowUnclosedTrailing
         )
         let formulaImage = Image(uiImage: rendered.image)
             .interpolation(.high)
@@ -1129,9 +1142,9 @@ struct MathDisplayBlockView: View {
         .contextMenu {
             Button {
                 UIPasteboard.general.string = latex
-                onCopied?("已复制公式 LaTeX")
+                onCopied?(store.t("已复制公式 LaTeX"))
             } label: {
-                Label("复制 LaTeX 公式", systemImage: "doc.on.doc")
+                Label(store.t("复制 LaTeX 公式"), systemImage: "doc.on.doc")
             }
         }
         .accessibilityLabel(latex)
@@ -1183,6 +1196,7 @@ struct MathRichTextView: View {
                         case let .display(latex):
                             MathDisplayBlockView(
                                 latex: latex,
+                                allowUnclosedTrailing: allowUnclosedTrailing,
                                 fontSize: max(15.5, basePointSize + 1.5),
                                 inkColor: inkColor,
                                 compact: compactDisplayMath || basePointSize <= 15,
@@ -1273,7 +1287,8 @@ struct MathRichTextView: View {
                     fontSize: basePointSize,
                     isDisplay: false,
                     inkColor: uiColor,
-                    scale: displayScale
+                    scale: displayScale,
+                    allowUnclosedTrailing: allowUnclosedTrailing
                 )
                 piece = Text(Image(uiImage: rendered.image))
                     .baselineOffset(-rendered.descent)
@@ -1287,7 +1302,8 @@ struct MathRichTextView: View {
                     fontSize: basePointSize,
                     isDisplay: true,
                     inkColor: uiColor,
-                    scale: displayScale
+                    scale: displayScale,
+                    allowUnclosedTrailing: allowUnclosedTrailing
                 )
                 piece = Text(Image(uiImage: rendered.image))
                     .baselineOffset(-rendered.descent)
@@ -1326,6 +1342,7 @@ struct MathRichTextView: View {
 /// whenever the user pastes or types LaTeX math. Tapping "确认公式" converts the pasted formula
 /// into a photo-style attachment chip and clears the input box so the user can ask questions freely.
 struct ComposerMathPreviewStrip: View {
+    @Environment(AppStore.self) private var store
     let text: String
     let accentColor: Color
     let dark: Bool
@@ -1341,7 +1358,7 @@ struct ComposerMathPreviewStrip: View {
                 Image(systemName: "function")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(accentColor)
-                Text("公式实时预览")
+                Text(store.t("公式实时预览"))
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -1355,7 +1372,7 @@ struct ComposerMathPreviewStrip: View {
                         HStack(spacing: 4) {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.system(size: 11.5, weight: .semibold))
-                            Text("确认公式")
+                            Text(store.t("确认公式"))
                                 .font(.system(size: 11.5, weight: .semibold))
                         }
                         .foregroundStyle(.white)
@@ -1378,7 +1395,7 @@ struct ComposerMathPreviewStrip: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(isCollapsed ? "展开公式预览" : "收起公式预览")
+                .accessibilityLabel(isCollapsed ? store.t("展开公式预览") : store.t("收起公式预览"))
             }
 
             if !isCollapsed {
@@ -1431,6 +1448,7 @@ struct ComposerMathPreviewStrip: View {
 /// Photo-attachment style formula chip displayed in the composer attachment strip after the user
 /// confirms a pasted LaTeX formula. Keeps the input field completely empty so they can ask questions about it.
 struct ComposerFormulaAttachmentChip: View {
+    @Environment(AppStore.self) private var store
     let formula: AttachedFormula
     let accentColor: Color
     let dark: Bool
@@ -1504,7 +1522,7 @@ struct ComposerFormulaAttachmentChip: View {
             .buttonStyle(.plain)
             .padding(.top, 12)
             .padding(.trailing, 7)
-            .accessibilityLabel("移除已附加公式")
+            .accessibilityLabel(store.t("移除已附加公式"))
         }
         .accessibilityIdentifier("composer_formula_chip")
     }
@@ -1513,6 +1531,7 @@ struct ComposerFormulaAttachmentChip: View {
 /// Right-aligned horizontal scrollable formula attachment card rendered above a user's message bubble
 /// (exact photo-attachment parity for confirmed formulas).
 struct UserMessageFormulaCardView: View {
+    @Environment(AppStore.self) private var store
     let formula: AttachedFormula
     let dark: Bool
     var onShowToast: ((String) -> Void)? = nil
@@ -1524,7 +1543,7 @@ struct UserMessageFormulaCardView: View {
                 Image(systemName: "function")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
-                Text("数学公式")
+                Text(store.t("数学公式"))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
             }
@@ -1571,7 +1590,7 @@ struct ComposerMathQuickBar: View {
         ("≤", "\\le "),
         ("≥", "\\ge "),
         ("→", "\\to "),
-        ("分段", "\\begin{cases}  &  \\\\  &  \\end{cases}"),
+        (L10n.t("分段", lang: AppStore.savedLanguage), "\\begin{cases}  &  \\\\  &  \\end{cases}"),
     ]
 
     var body: some View {

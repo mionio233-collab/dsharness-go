@@ -318,10 +318,13 @@ public enum AccountClientError: Error, LocalizedError, Equatable {
         case let .httpError(status, code):
             switch code {
             case "authentication_failed", "invalid_credentials": return "账号或密码不正确，请核对后重试。"
-            case "user_exists", "email_taken", "username_taken": return "该用户名或邮箱已被注册。"
-            case "invalid_code", "code_expired", "verification_required": return "验证码无效、未验证或已过期，请重新获取。"
+            case "username_invalid": return "用户名须为 4–20 位英文字母、数字或下划线。"
+            case "password_invalid": return "密码须为 8–256 位，且包含英文字母和数字。"
+            case "email_invalid": return "请输入有效的邮箱地址。"
+            case "account_exists", "user_exists", "email_taken", "username_taken": return "该用户名或邮箱已被注册。"
+            case "code_invalid", "invalid_code", "code_expired", "verification_required": return "验证码无效、未验证或已过期，请重新获取。"
             case "field_invalid": return "输入格式不符合要求，请检查用户名、邮箱或密码。"
-            case "rate_limited", "too_many_requests": return "操作过于频繁，请稍后再试。"
+            case "code_rate_limited", "rate_limited", "too_many_requests": return "操作过于频繁，请稍后再试。"
             case "email_unverified": return "该账号尚未完成邮箱验证。"
             case "qr_expired": return "登录二维码已过期，请在电脑端刷新后重试。"
             case "qr_invalid": return "无法识别该登录二维码。"
@@ -335,11 +338,16 @@ public enum AccountClientError: Error, LocalizedError, Equatable {
 
 /// Native iOS client matching Android `AccountClient.kt` & `AccountRepository.kt` (with serialized 401 refresh & QR approval).
 public actor AccountClient {
+    public static func isValidUsername(_ value: String) -> Bool {
+        let name = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.range(of: #"^[A-Za-z0-9_]{4,20}$"#, options: .regularExpression) != nil
+    }
+
     public static let defaultServer = "https://api.azusan.art/dsh-go-account"
     private let session: URLSession
     /// Serializes single-use refresh token rotation per `(serverUrl, userId)` so concurrent calls never double-spend a refresh token.
     private var latestCredentials: [String: AccountCredential] = [:]
-    private var inFlightRefresh: [String: Task<AccountCredential, Error>] = [:]
+    private var inFlightRefresh: [String: (id: UUID, task: Task<AccountCredential, Error>)] = [:]
     /// Monotonic invalidation epoch per session key so late in-flight responses from before logout/switch can never write back stale tokens.
     private var sessionEpochs: [String: UInt64] = [:]
     /// Monotonic token rotation revision per session key so a slow concurrent request started with token V1
@@ -365,7 +373,7 @@ public actor AccountClient {
             sessionEpochs[key, default: 0] &+= 1
             tokenRevisions[key, default: 0] &+= 1
             latestCredentials.removeValue(forKey: key)
-            inFlightRefresh.removeValue(forKey: key)?.cancel()
+            inFlightRefresh.removeValue(forKey: key)?.task.cancel()
         } else {
             let suffix = "|\(userId)"
             let matchingKeys = Set(latestCredentials.keys)
@@ -376,7 +384,7 @@ public actor AccountClient {
                 sessionEpochs[key, default: 0] &+= 1
                 tokenRevisions[key, default: 0] &+= 1
                 latestCredentials.removeValue(forKey: key)
-                inFlightRefresh.removeValue(forKey: key)?.cancel()
+                inFlightRefresh.removeValue(forKey: key)?.task.cancel()
             }
         }
     }
@@ -388,7 +396,7 @@ public actor AccountClient {
             tokenRevisions[key, default: 0] &+= 1
         }
         latestCredentials.removeAll()
-        for task in inFlightRefresh.values { task.cancel() }
+        for task in inFlightRefresh.values { task.task.cancel() }
         inFlightRefresh.removeAll()
     }
 
@@ -731,7 +739,7 @@ public actor AccountClient {
     }
 
     public func removeDevice(credential: AccountCredential, deviceId: String) async throws -> AccountCredential {
-        let encoded = deviceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? deviceId
+        let encoded = deviceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? deviceId
         let (_, updated) = try await authedSend(credential: credential, path: "/api/v1/devices/\(encoded)", method: "DELETE", body: nil)
         return updated
     }
@@ -766,7 +774,8 @@ public actor AccountClient {
     }
 
     public func issueRelayPairingToken(credential: AccountCredential, targetDeviceId: String) async throws -> (token: String, relayOrigin: String?, updatedCredential: AccountCredential) {
-        let (data, updated) = try await authedSend(credential: credential, path: "/api/v1/devices/\(targetDeviceId)/relay-pair", method: "POST", body: [
+        let encoded = targetDeviceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? targetDeviceId
+        let (data, updated) = try await authedSend(credential: credential, path: "/api/v1/devices/\(encoded)/relay-pair", method: "POST", body: [
             "deviceId": credential.deviceId,
             "platform": "ios"
         ])
@@ -789,14 +798,14 @@ public actor AccountClient {
     /// App Store Guideline 5.1.1(v) in-app account deletion.
     /// Attempts `DELETE /api/v1/me` (with password confirmation) and falls back to `POST /api/v1/me/delete`.
     /// Returns `true` if server confirmed immediate deletion, or `false` if backend does not yet expose self-delete (caller clears local session & guides support confirmation).
-    public func deleteAccount(credential: AccountCredential, password: String) async throws -> Bool {
+    public func deleteAccount(credential: AccountCredential, password: String, onRefresh: @Sendable (AccountCredential) async -> Void = { _ in }) async throws -> Bool {
         let body: [String: Any] = ["password": password]
         do {
-            _ = try await authedSend(credential: credential, path: "/api/v1/me", method: "DELETE", body: body)
+            _ = try await authedSend(credential: credential, path: "/api/v1/me", method: "DELETE", body: body, onRefresh: onRefresh)
             return true
         } catch let AccountClientError.httpError(status, _) where status == 404 || status == 405 {
             do {
-                _ = try await authedSend(credential: credential, path: "/api/v1/me/delete", method: "POST", body: body)
+                _ = try await authedSend(credential: credential, path: "/api/v1/me/delete", method: "POST", body: body, onRefresh: onRefresh)
                 return true
             } catch let AccountClientError.httpError(s2, _) where s2 == 404 || s2 == 405 {
                 await logout(credential: credential)
@@ -823,7 +832,7 @@ public actor AccountClient {
             return cached
         }
         if let existingTask = inFlightRefresh[key] {
-            return try await existingTask.value
+            return try await existingTask.task.value
         }
         let task = Task<AccountCredential, Error> {
             do {
@@ -832,9 +841,10 @@ public actor AccountClient {
                 throw AccountClientError.sessionExpired
             }
         }
-        inFlightRefresh[key] = task
+        let id = UUID()
+        inFlightRefresh[key] = (id, task)
         defer {
-            inFlightRefresh.removeValue(forKey: key)
+            if inFlightRefresh[key]?.id == id { inFlightRefresh.removeValue(forKey: key) }
         }
         do {
             let refreshed = try await task.value
@@ -854,7 +864,7 @@ public actor AccountClient {
         }
     }
 
-    private func authedSend(credential: AccountCredential, path: String, method: String, body: [String: Any]?) async throws -> (Data, AccountCredential) {
+    private func authedSend(credential: AccountCredential, path: String, method: String, body: [String: Any]?, onRefresh: @Sendable (AccountCredential) async -> Void = { _ in }) async throws -> (Data, AccountCredential) {
         let key = sessionKey(for: credential)
         let startEpoch = sessionEpochs[key, default: 0]
         let startGlobal = globalEpoch
@@ -881,6 +891,7 @@ public actor AccountClient {
                 startTokenRevision: startTokenRev
             )
             let postRefreshRev = tokenRevisions[key, default: 0]
+            await onRefresh(refreshed)
             do {
                 let data = try await send(base: refreshed.serverUrl, path: path, method: method, token: refreshed.accessToken, body: body)
                 let authoritative = resolveNonRegressingCredential(

@@ -307,7 +307,7 @@ final class LivePlaceSearchService {
         fallbackCategory: String = "",
         maxCount: Int = 5
     ) async -> [PlaceCardItem] {
-        // 1. Determine search center (explicit district/city vs live GPS vs IP fallback)
+        // 1. Determine search center (explicit district/city vs live GPS)
         var userGPS: CLLocation?
         var userComparisonLocation: CLLocation?
         var targetRegion: MKCoordinateRegion?
@@ -355,12 +355,8 @@ final class LivePlaceSearchService {
                     center: CLLocationCoordinate2D(latitude: aligned.lat, longitude: aligned.lon),
                     span: MKCoordinateSpan(latitudeDelta: 0.045, longitudeDelta: 0.045)
                 )
-            } else if let ipCoord = await resolveIPCoordinate() {
-                let aligned = MapNavigationURLBuilder.wgs84ToGCJ02(latitude: ipCoord.latitude, longitude: ipCoord.longitude)
-                targetRegion = MKCoordinateRegion(
-                    center: CLLocationCoordinate2D(latitude: aligned.lat, longitude: aligned.lon),
-                    span: MKCoordinateSpan(latitudeDelta: 0.08, longitudeDelta: 0.08)
-                )
+            } else {
+                return []
             }
         }
 
@@ -425,19 +421,20 @@ final class LivePlaceSearchService {
         let refLocation = userComparisonLocation ?? userGPS
         var mapped: [PlaceCardItem] = collected.map { item in
             let coord = item.placemark.coordinate
-            let name = item.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "推荐地点"
+            let name = item.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? L10n.t("推荐地点", lang: AppStore.savedLanguage)
             let address = formatAddress(item.placemark)
             let cat = localizedCategory(item.pointOfInterestCategory, fallback: fallbackCategory)
             let distance: Double? = refLocation.map { ref in
                 ref.distance(from: CLLocation(latitude: coord.latitude, longitude: coord.longitude))
             }
-            let isChina = MapNavigationURLBuilder.isLikelyMainlandChina(latitude: coord.latitude, longitude: coord.longitude)
+            let isChina = item.placemark.isoCountryCode.map { $0 == "CN" }
+                ?? MapNavigationURLBuilder.isLikelyMainlandChina(latitude: coord.latitude, longitude: coord.longitude)
             let domain = item.url?.host.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
 
             var hintParts: [String] = []
             if !cat.isEmpty { hintParts.append(cat) }
             if let dist = distance {
-                hintParts.append(dist < 1000 ? "距你 \(max(10, Int(round(dist / 10.0) * 10)))m" : String(format: "距你 %.1fkm", dist / 1000.0))
+                hintParts.append(dist < 1000 ? String(format: L10n.t("距你 %@m", lang: AppStore.savedLanguage), "\(max(10, Int(round(dist / 10.0) * 10)))") : String(format: L10n.t("距你 %.1fkm", lang: AppStore.savedLanguage), dist / 1000.0))
             } else if let sub = item.placemark.subLocality ?? item.placemark.locality, !sub.isEmpty {
                 hintParts.append(sub)
             }
@@ -489,22 +486,6 @@ final class LivePlaceSearchService {
         return (try? await search.start())?.mapItems ?? []
     }
 
-    private func resolveIPCoordinate() async -> CLLocationCoordinate2D? {
-        struct IPResp: Decodable { let latitude: Double?; let longitude: Double? }
-        for endpoint in ["https://ipwho.is/", "https://ipapi.co/json/"] {
-            guard let url = URL(string: endpoint) else { continue }
-            var req = URLRequest(url: url)
-            req.timeoutInterval = 3.0
-            if let (data, resp) = try? await URLSession.shared.data(for: req),
-               let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-               let decoded = try? JSONDecoder().decode(IPResp.self, from: data),
-               let lat = decoded.latitude, let lon = decoded.longitude {
-                return CLLocationCoordinate2D(latitude: lat, longitude: lon)
-            }
-        }
-        return nil
-    }
-
     private func formatAddress(_ placemark: MKPlacemark) -> String {
         var parts: [String] = []
         let candidates = [
@@ -530,22 +511,22 @@ final class LivePlaceSearchService {
     }
 
     private func localizedCategory(_ category: MKPointOfInterestCategory?, fallback: String) -> String {
-        guard let category else { return fallback.isEmpty ? "地点" : fallback }
+        guard let category else { return fallback.isEmpty ? L10n.t("地点", lang: AppStore.savedLanguage) : fallback }
         switch category {
-        case .restaurant: return "餐厅美食"
-        case .cafe: return "咖啡馆"
-        case .bakery: return "烘焙甜品"
-        case .nightlife: return "夜生活"
-        case .brewery, .winery: return "酒馆"
-        case .amusementPark: return "游乐场"
-        case .museum: return "博物馆"
-        case .park, .nationalPark: return "公园景点"
-        case .beach: return "海滨沙滩"
-        case .theater, .movieTheater: return "剧场影院"
-        case .hotel: return "酒店住宿"
-        case .store: return "逛街购物"
-        case .zoo, .aquarium: return "动植物园"
-        default: return fallback.isEmpty ? "热门地点" : fallback
+        case .restaurant: return L10n.t("餐厅美食", lang: AppStore.savedLanguage)
+        case .cafe: return L10n.t("咖啡馆", lang: AppStore.savedLanguage)
+        case .bakery: return L10n.t("烘焙甜品", lang: AppStore.savedLanguage)
+        case .nightlife: return L10n.t("夜生活", lang: AppStore.savedLanguage)
+        case .brewery, .winery: return L10n.t("酒馆", lang: AppStore.savedLanguage)
+        case .amusementPark: return L10n.t("游乐场", lang: AppStore.savedLanguage)
+        case .museum: return L10n.t("博物馆", lang: AppStore.savedLanguage)
+        case .park, .nationalPark: return L10n.t("公园景点", lang: AppStore.savedLanguage)
+        case .beach: return L10n.t("海滨沙滩", lang: AppStore.savedLanguage)
+        case .theater, .movieTheater: return L10n.t("剧场影院", lang: AppStore.savedLanguage)
+        case .hotel: return L10n.t("酒店住宿", lang: AppStore.savedLanguage)
+        case .store: return L10n.t("逛街购物", lang: AppStore.savedLanguage)
+        case .zoo, .aquarium: return L10n.t("动植物园", lang: AppStore.savedLanguage)
+        default: return fallback.isEmpty ? L10n.t("热门地点", lang: AppStore.savedLanguage) : fallback
         }
     }
 
@@ -555,11 +536,7 @@ final class LivePlaceSearchService {
         await withTaskGroup(of: (String, String?).self) { group in
             for place in places {
                 group.addTask {
-                    if let urlStr = place.sourceURLString,
-                       let og = await Self.fetchOpenGraphImageURL(pageURLString: urlStr) {
-                        return (place.id, og)
-                    }
-                    if let wiki = await Self.fetchWikipediaThumbnailURL(title: place.name) {
+                    if !place.isGCJ02, let wiki = await Self.fetchWikipediaThumbnailURL(title: place.name) {
                         return (place.id, wiki)
                     }
                     return (place.id, nil)
@@ -571,40 +548,6 @@ final class LivePlaceSearchService {
             }
             return map
         }
-    }
-
-    private nonisolated static func fetchOpenGraphImageURL(pageURLString: String) async -> String? {
-        guard let url = URL(string: pageURLString) else { return nil }
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 1.8
-        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              let html = String(data: data.prefix(48_000), encoding: .utf8) else {
-            return nil
-        }
-        let patterns = [
-            #"<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']"#,
-            #"<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']"#,
-        ]
-        let ns = html as NSString
-        for pat in patterns {
-            if let regex = try? NSRegularExpression(pattern: pat, options: [.caseInsensitive]),
-               let match = regex.firstMatch(in: html, range: NSRange(location: 0, length: ns.length)),
-               match.numberOfRanges >= 2 {
-                let raw = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
-                if raw.hasPrefix("https://") {
-                    return raw
-                }
-                if raw.hasPrefix("//") {
-                    return "https:\(raw)"
-                }
-                if let resolved = URL(string: raw, relativeTo: url)?.absoluteString, resolved.hasPrefix("https://") {
-                    return resolved
-                }
-            }
-        }
-        return nil
     }
 
     private nonisolated static func fetchWikipediaThumbnailURL(title: String) async -> String? {
@@ -626,6 +569,7 @@ final class LivePlaceSearchService {
         for host in hosts {
             guard let url = URL(string: "https://\(host)/api/rest_v1/page/summary/\(enc)") else { continue }
             var req = URLRequest(url: url)
+            req.setValue("DSHarnessGo/1.3.2 (https://dsharnessgo.top)", forHTTPHeaderField: "User-Agent")
             req.timeoutInterval = 1.6
             if let (data, resp) = try? await URLSession.shared.data(for: req),
                let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
@@ -896,7 +840,7 @@ final class PlaceThumbnailStore {
             return await withCheckedContinuation { cont in
                 var resumed = false
                 let timer = Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(2.8))
+                    try? await Task.sleep(for: .seconds(5.0))
                     guard !resumed else { return }
                     resumed = true
                     snapshotter.cancel()
@@ -921,90 +865,10 @@ final class PlaceThumbnailStore {
             return (mapKitImg, false)
         }
 
-        // Tier 4: Direct Retina Street Map Tile (AutoNavi GCJ-02 in China / OSM globally) — immune to Apple Maps VPN blocks!
-        if let tileImg = await Self.fetchDirectMapTileThumbnail(
-            latitude: place.latitude,
-            longitude: place.longitude,
-            isChinaGCJ02: place.isGCJ02,
-            dark: dark
-        ) {
-            cache.setObject(tileImg, forKey: cacheKey as NSString)
-            return (tileImg, false)
-        }
-
         // Tier 5: Guaranteed Polished Styled Mini-Map Vector Card (even in Airplane Mode — NEVER an empty gray box!)
         let styled = Self.renderStyledFallbackMapCard(category: place.category, dark: dark)
         cache.setObject(styled, forKey: cacheKey as NSString)
         return (styled, false)
-    }
-
-    private nonisolated static func fetchDirectMapTileThumbnail(
-        latitude: Double,
-        longitude: Double,
-        isChinaGCJ02: Bool,
-        dark: Bool
-    ) async -> UIImage? {
-        let zoom = 16.0
-        let n = pow(2.0, zoom)
-        let latRad = latitude * .pi / 180.0
-        let xFloat = (longitude + 180.0) / 360.0 * n
-        let yFloat = (1.0 - log(tan(latRad) + 1.0 / cos(latRad)) / .pi) / 2.0 * n
-        let tx = Int(floor(xFloat))
-        let ty = Int(floor(yFloat))
-        let fracX = xFloat - floor(xFloat)
-        let fracY = yFloat - floor(yFloat)
-
-        let tileURLs: [String] = isChinaGCJ02
-            ? [
-                "https://webrd01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=8&x=\(tx)&y=\(ty)&z=16",
-                "https://webrd02.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=8&x=\(tx)&y=\(ty)&z=16",
-                "https://tile.openstreetmap.org/16/\(tx)/\(ty).png",
-            ]
-            : [
-                "https://tile.openstreetmap.org/16/\(tx)/\(ty).png",
-                "https://webrd01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=8&x=\(tx)&y=\(ty)&z=16",
-            ]
-
-        for raw in tileURLs {
-            guard let url = URL(string: raw) else { continue }
-            var req = URLRequest(url: url)
-            req.timeoutInterval = 3.0
-            req.setValue("DSHarnessGo-iOS/1.2 (https://dsharnessgo.top)", forHTTPHeaderField: "User-Agent")
-            if let (data, resp) = try? await URLSession.shared.data(for: req),
-               let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-               let tile = UIImage(data: data), tile.size.width >= 128 {
-                let targetSize = CGSize(width: 212, height: 176)
-                let renderer = UIGraphicsImageRenderer(size: targetSize)
-                return renderer.image { ctx in
-                    // Position tile so exact POI coordinate sits near center while keeping tile within bounds
-                    let drawW = max(tile.size.width, 320)
-                    let drawH = max(tile.size.height, 320)
-                    let rawOriginX = targetSize.width * 0.5 - CGFloat(fracX) * drawW
-                    let rawOriginY = targetSize.height * 0.5 - CGFloat(fracY) * drawH
-                    let originX = min(0, max(targetSize.width - drawW, rawOriginX))
-                    let originY = min(0, max(targetSize.height - drawH, rawOriginY))
-                    tile.draw(in: CGRect(x: originX, y: originY, width: drawW, height: drawH))
-
-                    if dark {
-                        ctx.cgContext.setFillColor(UIColor(red: 0.04, green: 0.07, blue: 0.14, alpha: 0.28).cgColor)
-                        ctx.cgContext.fill(CGRect(origin: .zero, size: targetSize))
-                    }
-
-                    let pinX = originX + CGFloat(fracX) * drawW
-                    let pinY = originY + CGFloat(fracY) * drawH
-                    let clampedX = min(max(pinX, 24), targetSize.width - 24)
-                    let clampedY = min(max(pinY, 24), targetSize.height - 24)
-                    let cg = ctx.cgContext
-                    cg.setFillColor(UIColor(red: 0.15, green: 0.39, blue: 0.92, alpha: 0.26).cgColor)
-                    cg.fillEllipse(in: CGRect(x: clampedX - 24, y: clampedY - 24, width: 48, height: 48))
-                    cg.setFillColor(UIColor.white.cgColor)
-                    cg.fillEllipse(in: CGRect(x: clampedX - 13, y: clampedY - 13, width: 26, height: 26))
-                    cg.setFillColor(UIColor(red: 0.92, green: 0.24, blue: 0.20, alpha: 1.0).cgColor)
-                    cg.fillEllipse(in: CGRect(x: clampedX - 9, y: clampedY - 9, width: 18, height: 18))
-                }
-            }
-        }
-        return nil
     }
 
     private nonisolated static func renderStyledFallbackMapCard(category: String, dark: Bool) -> UIImage {
@@ -1091,12 +955,11 @@ enum MapAppLauncher {
         #endif
     }
 
-    static func primaryMapBadgeLabel() -> String {
-        let apps = installedApps()
-        if apps.contains(.amap) { return "高德地图" }
-        if apps.contains(.baidu) { return "百度地图" }
-        if apps.contains(.google) { return "Google 地图" }
-        return "地图导航"
+    static func primaryMapBadgeLabel(_ apps: [MapAppKind]) -> String {
+        if apps.contains(.amap) { return L10n.t("高德地图", lang: AppStore.savedLanguage) }
+        if apps.contains(.baidu) { return L10n.t("百度地图", lang: AppStore.savedLanguage) }
+        if apps.contains(.google) { return L10n.t("Google 地图", lang: AppStore.savedLanguage) }
+        return L10n.t("地图导航", lang: AppStore.savedLanguage)
     }
 
     static func open(place: PlaceCardItem, in app: MapAppKind) {
@@ -1121,6 +984,7 @@ enum MapAppLauncher {
 // MARK: - ChatGPT-Parity Editorial Place Cards Section UI
 
 struct LivePlaceCardsSection: View {
+    @Environment(AppStore.self) private var store
     let places: [PlaceCardItem]
     let dark: Bool
     var onOpenWebsite: ((URL) -> Void)? = nil
@@ -1145,7 +1009,7 @@ struct LivePlaceCardsSection: View {
             installedMapApps = MapAppLauncher.installedApps()
         }
         .confirmationDialog(
-            selectedPlaceForMap?.name ?? "选择地图应用导航",
+            selectedPlaceForMap?.name ?? store.t("选择地图应用导航"),
             isPresented: Binding(
                 get: { selectedPlaceForMap != nil },
                 set: { if !$0 { selectedPlaceForMap = nil } }
@@ -1154,13 +1018,13 @@ struct LivePlaceCardsSection: View {
         ) {
             if let place = selectedPlaceForMap {
                 ForEach(installedMapApps) { app in
-                    Button(app == .amap ? "使用高德地图打开" : "使用\(app.displayNameZh)打开") {
+                    Button(app == .amap ? store.t("使用高德地图打开") : String(format: store.t("使用%@打开"), "\(app.displayNameZh)")) {
                         MapAppLauncher.open(place: place, in: app)
                         selectedPlaceForMap = nil
                     }
                 }
                 if let urlStr = place.sourceURLString, let url = URL(string: urlStr) {
-                    Button("打开地点主页") {
+                    Button(store.t("打开地点主页")) {
                         if let onOpenWebsite {
                             onOpenWebsite(url)
                         } else {
@@ -1171,16 +1035,16 @@ struct LivePlaceCardsSection: View {
                         selectedPlaceForMap = nil
                     }
                 }
-                Button("复制地址") {
+                Button(store.t("复制地址")) {
                     #if canImport(UIKit)
                     let full = place.address.isEmpty ? place.name : "\(place.name) \(place.address)"
                     UIPasteboard.general.string = full
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                     #endif
-                    onCopyToast?("已复制地址：\(place.name)")
+                    onCopyToast?(String(format: store.t("已复制地址：%@"), "\(place.name)"))
                     selectedPlaceForMap = nil
                 }
-                Button("取消", role: .cancel) {
+                Button(store.t("取消"), role: .cancel) {
                     selectedPlaceForMap = nil
                 }
             }
@@ -1252,7 +1116,7 @@ struct LivePlaceCardsSection: View {
                             Image(systemName: "location.north.fill")
                                 .font(.system(size: 9.5, weight: .bold))
                                 .foregroundStyle(Color(hex: 0x2563EB))
-                            Text(MapAppLauncher.primaryMapBadgeLabel())
+                            Text(MapAppLauncher.primaryMapBadgeLabel(installedMapApps))
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(dark ? Color.white.opacity(0.82) : Color(hex: 0x334155))
                         }

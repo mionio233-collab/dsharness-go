@@ -94,7 +94,7 @@ public struct LocalSandboxToolEngine: Sendable {
         // Resolve symlinks through the deepest existing ancestor so creating nested new subdirectories inside
         // iOS external FileProvider / iCloud Drive folders never trips `/var` vs `/private/var` mismatches.
         let rawTarget = base.appendingPathComponent(clean).standardizedFileURL
-        let candidate = Self.resolveCanonicalURL(rawTarget)
+        let candidate = try Self.resolveCanonicalURL(rawTarget)
         let basePath = base.path.hasSuffix("/") ? base.path : base.path + "/"
         guard candidate.path == base.path || candidate.path.hasPrefix(basePath) else {
             throw NSError(domain: "DSHSandbox", code: 403, userInfo: [NSLocalizedDescriptionKey: "path escapes sandbox: \(relative)"])
@@ -196,11 +196,17 @@ public struct LocalSandboxToolEngine: Sendable {
         return String(format: "%.1f MB", Double(bytes) / (1024.0 * 1024.0))
     }
 
-    private static func resolveCanonicalURL(_ url: URL) -> URL {
+    private static func resolveCanonicalURL(_ url: URL) throws -> URL {
         let fm = FileManager.default
         var existing = url
         var tail: [String] = []
+        var visited = Set<String>()
         while !fm.fileExists(atPath: existing.path) {
+            if let link = try? fm.destinationOfSymbolicLink(atPath: existing.path) {
+                guard visited.insert(existing.path).inserted, visited.count <= 40 else { throw CocoaError(.fileReadInvalidFileName) }
+                existing = URL(fileURLWithPath: link, relativeTo: existing.deletingLastPathComponent()).standardizedFileURL
+                continue
+            }
             let parent = existing.deletingLastPathComponent()
             if parent.path == existing.path { break }
             tail.append(existing.lastPathComponent)
@@ -313,10 +319,11 @@ public struct LocalSandboxToolEngine: Sendable {
                 var hits: [String] = []
                 if let enumerator = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
                     while let next = enumerator.nextObject() as? URL {
+                        guard let resolved = try? Self.resolveCanonicalURL(next),
+                              resolved.path.hasPrefix(basePath + "/") else { continue }
                         let isDir = (try? next.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
                         if isDir { continue }
-                        let relPath = next.resolvingSymlinksInPath().standardizedFileURL.path
-                            .replacingOccurrences(of: basePath + "/", with: "")
+                        let relPath = String(resolved.path.dropFirst(basePath.count + 1))
                         if relPath.localizedCaseInsensitiveContains(query) {
                             hits.append("[name] \(relPath)")
                         } else if let text = try? String(contentsOf: next, encoding: .utf8) {
@@ -390,10 +397,10 @@ public struct LocalSandboxToolEngine: Sendable {
                 }
                 var req = URLRequest(url: url)
                 req.timeoutInterval = 15
-                let (data, resp) = try await URLSession.shared.data(for: req)
-                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                let (data, resp) = try await BoundedHTTP.read(req, limit: 512 * 1024)
+                let code = resp.statusCode
                 let body = String(data: data.prefix(12_000), encoding: .utf8) ?? "(binary \(data.count) B)"
-                return ("HTTP \(code)\n\(body)", nil, (200..<400).contains(code))
+                return ("HTTP \(code)\n\(body)", nil, (200..<300).contains(code))
             } catch {
                 return ("error: \(error.localizedDescription)", nil, false)
             }
@@ -500,89 +507,6 @@ public struct LocalSandboxToolEngine: Sendable {
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func extractOpenXMLText(from zipData: Data, ext: String) -> String? {
-        #if canImport(Compression)
-        let bytes = [UInt8](zipData)
-        guard bytes.count >= 22 else { return nil }
-
-        func u16(_ o: Int) -> Int { Int(bytes[o]) | (Int(bytes[o + 1]) << 8) }
-        func u32(_ o: Int) -> Int {
-            Int(bytes[o]) | (Int(bytes[o + 1]) << 8) | (Int(bytes[o + 2]) << 16) | (Int(bytes[o + 3]) << 24)
-        }
-
-        // Locate End of Central Directory (PK\x05\x06)
-        var eocd = -1
-        let minPos = max(0, bytes.count - 65_557)
-        for i in stride(from: bytes.count - 22, through: minPos, by: -1) {
-            if bytes[i] == 0x50 && bytes[i + 1] == 0x4B && bytes[i + 2] == 0x05 && bytes[i + 3] == 0x06 {
-                eocd = i
-                break
-            }
-        }
-        guard eocd >= 0 else { return nil }
-        let entryCount = u16(eocd + 10)
-        var cursor = u32(eocd + 16)
-        var extractedChunks: [(name: String, text: String)] = []
-
-        for _ in 0..<entryCount {
-            guard cursor + 46 <= bytes.count,
-                  bytes[cursor] == 0x50, bytes[cursor + 1] == 0x4B, bytes[cursor + 2] == 0x01, bytes[cursor + 3] == 0x02 else { break }
-            let method = u16(cursor + 10)
-            let compSize = u32(cursor + 20)
-            let uncompSize = u32(cursor + 24)
-            let nameLen = u16(cursor + 28)
-            let extraLen = u16(cursor + 30)
-            let commentLen = u16(cursor + 32)
-            let localOffset = u32(cursor + 42)
-            let nameStart = cursor + 46
-            guard nameStart + nameLen <= bytes.count else { break }
-            let name = String(bytes: bytes[nameStart..<(nameStart + nameLen)], encoding: .utf8) ?? ""
-            cursor = nameStart + nameLen + extraLen + commentLen
-
-            let wanted: Bool = {
-                switch ext {
-                case "docx": return name == "word/document.xml"
-                case "xlsx": return name == "xl/sharedStrings.xml" || (name.hasPrefix("xl/worksheets/sheet") && name.hasSuffix(".xml"))
-                case "pptx": return name.hasPrefix("ppt/slides/slide") && name.hasSuffix(".xml")
-                default: return false
-                }
-            }()
-            guard wanted, localOffset + 30 <= bytes.count else { continue }
-            let lNameLen = u16(localOffset + 26)
-            let lExtraLen = u16(localOffset + 28)
-            let dataStart = localOffset + 30 + lNameLen + lExtraLen
-            guard dataStart + compSize <= bytes.count, uncompSize > 0, uncompSize < 12_000_000 else { continue }
-
-            let payload: Data?
-            if method == 0 {
-                payload = Data(bytes[dataStart..<(dataStart + compSize)])
-            } else if method == 8 {
-                var dst = [UInt8](repeating: 0, count: uncompSize + 64)
-                let decodedCount = bytes.withUnsafeBufferPointer { srcBuf -> Int in
-                    guard let srcPtr = srcBuf.baseAddress?.advanced(by: dataStart) else { return 0 }
-                    return dst.withUnsafeMutableBufferPointer { dstBuf -> Int in
-                        guard let dstPtr = dstBuf.baseAddress else { return 0 }
-                        return compression_decode_buffer(dstPtr, dstBuf.count, srcPtr, compSize, nil, COMPRESSION_ZLIB)
-                    }
-                }
-                payload = decodedCount > 0 ? Data(dst.prefix(decodedCount)) : nil
-            } else {
-                payload = nil
-            }
-            if let payload, let xml = String(data: payload, encoding: .utf8) {
-                let text = stripMarkupTags(xml)
-                if !text.isEmpty {
-                    extractedChunks.append((name, text))
-                }
-            }
-        }
-        guard !extractedChunks.isEmpty else { return nil }
-        return extractedChunks.sorted { $0.name < $1.name }.map(\.text).joined(separator: "\n\n")
-        #else
-        return nil
-        #endif
-    }
-
     /// Executes interactive commands inside the iOS Workbench Built-in Terminal, respecting working directory and permission mode.
     public func runTerminalCommand(
         _ rawCommand: String,
@@ -591,7 +515,35 @@ public struct LocalSandboxToolEngine: Sendable {
     ) async -> (output: String, isError: Bool, newSubpath: String) {
         let trimmed = rawCommand.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return ("", false, currentSubpath) }
-        let parts = trimmed.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true).map(String.init)
+        var parts: [String] = []
+        var token = ""
+        var quote: Character?
+        var escaped = false
+        for char in trimmed {
+            if escaped {
+                token.append(char)
+                escaped = false
+            } else if char == "\\", quote != "'" {
+                escaped = true
+            } else if let delimiter = quote {
+                if char == delimiter { quote = nil } else { token.append(char) }
+            } else if char == "\"" || char == "'" {
+                quote = char
+            } else if char.isWhitespace && parts.count < 2 {
+                if !token.isEmpty { parts.append(token); token = "" }
+            } else {
+                token.append(char)
+            }
+        }
+        guard quote == nil, !escaped else { return ("error: 引号或转义未闭合", true, currentSubpath) }
+        if !token.isEmpty { parts.append(token) }
+        guard !parts.isEmpty else { return ("", false, currentSubpath) }
+
+        func pathArguments(_ path: String) -> String {
+            // 字符串字典始终可编码为 JSON。
+            let data = try! JSONSerialization.data(withJSONObject: ["path": path])
+            return String(decoding: data, as: UTF8.self)
+        }
         let cmd = parts[0].lowercased()
 
         func joinedPath(_ arg: String) -> String {
@@ -641,12 +593,12 @@ public struct LocalSandboxToolEngine: Sendable {
             }
         case "ls":
             let target = parts.count > 1 ? joinedPath(parts[1]) : currentSubpath
-            let res = await executeTool(name: "list_files", argumentsJSON: #"{"path":"\#(target)"}"#, permission: permission)
+            let res = await executeTool(name: "list_files", argumentsJSON: pathArguments(target), permission: permission)
             return (res.output, !res.succeeded, currentSubpath)
         case "cat":
             guard parts.count > 1 else { return ("用法: cat <file>", true, currentSubpath) }
             let target = joinedPath(parts[1])
-            let res = await executeTool(name: "read_file", argumentsJSON: #"{"path":"\#(target)"}"#, permission: permission)
+            let res = await executeTool(name: "read_file", argumentsJSON: pathArguments(target), permission: permission)
             return (res.output, !res.succeeded, currentSubpath)
         case "grep":
             guard parts.count > 1 else { return ("用法: grep <keyword> [dir]", true, currentSubpath) }
@@ -663,8 +615,9 @@ public struct LocalSandboxToolEngine: Sendable {
                 var rows: [String] = []
                 if let enumerator = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
                     while let u = enumerator.nextObject() as? URL {
-                        let rel = u.resolvingSymlinksInPath().standardizedFileURL.path
-                            .replacingOccurrences(of: basePath + "/", with: "")
+                        guard let resolved = try? Self.resolveCanonicalURL(u),
+                              resolved.path.hasPrefix(basePath + "/") else { continue }
+                        let rel = String(resolved.path.dropFirst(basePath.count + 1))
                         if filter.isEmpty || rel.localizedCaseInsensitiveContains(filter) {
                             rows.append(rel)
                             if rows.count >= 80 { break }
@@ -691,7 +644,7 @@ public struct LocalSandboxToolEngine: Sendable {
             do {
                 let file = try resolveSafePath(joinedPath(parts[1]))
                 if !FileManager.default.fileExists(atPath: file.path) {
-                    try Data().write(to: file)
+                    try Data().write(to: file, options: .atomic)
                 }
                 return ("touched \(parts[1])", false, currentSubpath)
             } catch {
@@ -710,7 +663,7 @@ public struct LocalSandboxToolEngine: Sendable {
         case "rm":
             guard parts.count > 1 else { return ("用法: rm <path>", true, currentSubpath) }
             let target = joinedPath(parts[1])
-            let res = await executeTool(name: "delete_file", argumentsJSON: #"{"path":"\#(target)"}"#, permission: permission)
+            let res = await executeTool(name: "delete_file", argumentsJSON: pathArguments(target), permission: permission)
             return (res.output, !res.succeeded, currentSubpath)
         default:
             return ("未知命令 '\(cmd)'，输入 help 查看内置沙箱命令（连接电脑端后可向桌面发送 / 命令）。", true, currentSubpath)
@@ -1316,5 +1269,53 @@ public enum LocalDeliveryExtractor {
             if !sanitized.isEmpty { return String(sanitized.prefix(32)) }
         }
         return fallback
+    }
+}
+
+public final class BoundedHTTP: NSObject, URLSessionTaskDelegate {
+    static func allowed(_ url: URL) -> Bool {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              let raw = url.host(percentEncoded: false) else { return false }
+        let host = raw.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
+        guard !host.isEmpty, host != "localhost", !host.hasSuffix(".localhost") else { return false }
+        var v4 = in_addr()
+        if inet_aton(host, &v4) == 1 {
+            let ip = UInt32(bigEndian: v4.s_addr)
+            return ip != 0 && ip >> 24 != 127 && ip >> 16 != 0xa9fe
+        }
+        if host.contains(":") {
+            var v6 = in6_addr()
+            guard inet_pton(AF_INET6, host, &v6) == 1 else { return false }
+            let bytes = withUnsafeBytes(of: v6) { Array($0) }
+            if bytes[0] == 0xfe && bytes[1] & 0xc0 == 0x80 { return false }
+            if bytes.prefix(10).allSatisfy({ $0 == 0 }),
+               (bytes[10...11].elementsEqual([255, 255]) || bytes[10...11].elementsEqual([0, 0])) {
+                return bytes[12] != 0 && bytes[12] != 127 && !bytes[12...13].elementsEqual([169, 254])
+            }
+        }
+        return true
+    }
+
+    public func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                           newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(request.url.map(Self.allowed) == true ? request : nil)
+    }
+
+    public static func read(_ request: URLRequest, limit: Int, image: Bool = false) async throws -> (Data, HTTPURLResponse) {
+        guard let url = request.url, allowed(url) else { throw URLError(.unsupportedURL) }
+        let (bytes, response) = try await URLSession.shared.bytes(for: request, delegate: BoundedHTTP())
+        defer { bytes.task.cancel() }
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if image {
+            guard (200..<300).contains(http.statusCode), http.mimeType?.hasPrefix("image/") == true,
+                  http.expectedContentLength <= limit else { throw URLError(.badServerResponse) }
+        }
+        var data = Data()
+        for try await byte in bytes {
+            if data.count == limit { throw URLError(.dataLengthExceedsMaximum) }
+            data.append(byte)
+            if !image && data.count == limit { break }
+        }
+        return (data, http)
     }
 }

@@ -31,10 +31,10 @@ enum AudioReferenceProcessor {
             channels: 1,
             interleaved: false
         ) else {
-            throw ExpressiveTTSError.uploadFailed("无法初始化 24kHz PCM 转换格式")
+            throw ExpressiveTTSError.uploadFailed(L10n.t("无法初始化 24kHz PCM 转换格式", lang: AppStore.savedLanguage))
         }
         guard let converter = AVAudioConverter(from: srcFormat, to: dstFormat) else {
-            throw ExpressiveTTSError.uploadFailed("不支持的音频格式转换")
+            throw ExpressiveTTSError.uploadFailed(L10n.t("不支持的音频格式转换", lang: AppStore.savedLanguage))
         }
 
         let maxOutputFrames = Int(targetSampleRate * maxDurationSeconds)
@@ -87,7 +87,7 @@ enum AudioReferenceProcessor {
         }
 
         guard collected.count >= Int(targetSampleRate * 0.5) else {
-            throw ExpressiveTTSError.uploadFailed("音频时长过短（至少需要 1 秒清晰人声）")
+            throw ExpressiveTTSError.uploadFailed(L10n.t("音频时长过短（至少需要 1 秒清晰人声）", lang: AppStore.savedLanguage))
         }
         if collected.count > maxOutputFrames {
             collected.removeLast(collected.count - maxOutputFrames)
@@ -394,7 +394,9 @@ enum AudioReferenceProcessor {
             if res.text.isEmpty && recognizer.supportsOnDeviceRecognition {
                 res = await runURLTranscription(recognizer: recognizer, url: sliceURL, onDevice: true)
             }
+            #if DEBUG
             print("[DSH-Voice] autoTranscribe pass \(pass) @\(String(format: "%.2f", cursorSec))s -> covered \(String(format: "%.2f", res.coveredSec))s (\(res.text.count) chars): \(res.text)")
+            #endif
 
             if !res.text.isEmpty {
                 parts.append(res.text)
@@ -406,7 +408,9 @@ enum AudioReferenceProcessor {
         }
 
         let combined = parts.joined(separator: "，")
+        #if DEBUG
         print("[DSH-Voice] autoTranscribe FULL (\(combined.count) chars for \(String(format: "%.2f", totalDuration))s): \(combined)")
+        #endif
         return combined
     }
 
@@ -551,11 +555,11 @@ enum OnDeviceVoiceError: LocalizedError, Sendable {
 
     var errorDescription: String? {
         switch self {
-        case let .runtimeUnavailable(name): return "原生语音引擎 \(name) 在当前构建中不可用"
-        case let .modelNotInstalled(name): return "请先在「设置 → 实时语音与音色」下载本机模型：\(name)"
-        case .missingReferenceAudio: return "克隆引擎需要上传或录制一段参考音频，请先选择一个自定义音色"
-        case let .synthesisFailed(detail): return "本机离线语音合成失败：\(detail)"
-        case .cancelled: return "已取消合成"
+        case let .runtimeUnavailable(name): return String(format: L10n.t("原生语音引擎 %@ 在当前构建中不可用", lang: AppStore.savedLanguage), "\(name)")
+        case let .modelNotInstalled(name): return String(format: L10n.t("请先在「设置 → 实时语音与音色」下载本机模型：%@", lang: AppStore.savedLanguage), "\(name)")
+        case .missingReferenceAudio: return L10n.t("克隆引擎需要上传或录制一段参考音频，请先选择一个自定义音色", lang: AppStore.savedLanguage)
+        case let .synthesisFailed(detail): return String(format: L10n.t("本机离线语音合成失败：%@", lang: AppStore.savedLanguage), "\(detail)")
+        case .cancelled: return L10n.t("已取消合成", lang: AppStore.savedLanguage)
         }
     }
 }
@@ -568,9 +572,27 @@ enum OnDeviceVoiceError: LocalizedError, Sendable {
 final class OnDeviceVoiceEngine: @unchecked Sendable {
     static let shared = OnDeviceVoiceEngine()
 
+    static var isSherpaOnnxRuntimeAvailable: Bool {
+        #if canImport(SherpaOnnxC)
+        true
+        #else
+        false
+        #endif
+    }
+
+    static var isOmniVoiceRuntimeAvailable: Bool {
+        #if canImport(OmniVoice)
+        true
+        #else
+        false
+        #endif
+    }
+
+
     private let workerQueue = DispatchQueue(label: "top.dsharnessgo.ondevice.voice", qos: .userInitiated)
     private let cancelLock = NSLock()
-    private var activeCancelToken: OnDeviceCancelToken?
+    // 原生句柄由串行 workerQueue 使用，每个请求独立取消。
+    private var activeCancelTokens: [UUID: OnDeviceCancelToken] = [:]
     private var idleUnloadWorkItem: DispatchWorkItem?
 
     #if canImport(SherpaOnnxC)
@@ -650,10 +672,8 @@ final class OnDeviceVoiceEngine: @unchecked Sendable {
 
     /// Immediately signals any in-flight native inference (Sherpa-ONNX or OmniVoice Metal) to abort cleanly.
     func cancelCurrentSynthesis() {
-        cancelLock.lock()
-        let token = activeCancelToken
-        cancelLock.unlock()
-        token?.cancel()
+        let tokens = cancelLock.withLock { Array(activeCancelTokens.values) }
+        for token in tokens { token.cancel() }
     }
 
     /// Invalidates cached OmniVoice RVQ tokens for an edited or deleted custom voice.
@@ -779,9 +799,9 @@ final class OnDeviceVoiceEngine: @unchecked Sendable {
         interactiveFastMode: Bool = false
     ) async throws -> Data {
         let token = OnDeviceCancelToken()
-        cancelLock.withLock {
-            activeCancelToken = token
-        }
+        let id = UUID()
+        cancelLock.withLock { activeCancelTokens[id] = token }
+        defer { cancelLock.withLock { activeCancelTokens[id] = nil } }
 
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -823,7 +843,7 @@ final class OnDeviceVoiceEngine: @unchecked Sendable {
                                 cancel: token
                             )
                         default:
-                            throw OnDeviceVoiceError.runtimeUnavailable(engine.shortLabelZh)
+                            throw OnDeviceVoiceError.runtimeUnavailable(L10n.t(engine.shortLabelZh, lang: AppStore.savedLanguage))
                         }
                         continuation.resume(returning: wavData)
                     } catch {
@@ -859,7 +879,7 @@ final class OnDeviceVoiceEngine: @unchecked Sendable {
         guard FileManager.default.fileExists(atPath: modelPath),
               FileManager.default.fileExists(atPath: voicesPath),
               FileManager.default.fileExists(atPath: tokensPath) else {
-            throw OnDeviceVoiceError.modelNotInstalled("Kokoro 中英 103 音色")
+            throw OnDeviceVoiceError.modelNotInstalled(L10n.t("Kokoro 中英 103 音色", lang: AppStore.savedLanguage))
         }
 
         let cacheKey = "kokoro::\(modelDir.path)"
@@ -885,13 +905,13 @@ final class OnDeviceVoiceEngine: @unchecked Sendable {
                 return SherpaOnnxCreateOfflineTts(&cfg)
             }
             guard let handle else {
-                throw OnDeviceVoiceError.synthesisFailed("Kokoro 模型初始化失败，请确认模型文件完整")
+                throw OnDeviceVoiceError.synthesisFailed(L10n.t("Kokoro 模型初始化失败，请确认模型文件完整", lang: AppStore.savedLanguage))
             }
             sherpaHandle = handle
             sherpaLoadedKey = cacheKey
         }
 
-        guard let tts = sherpaHandle else { throw OnDeviceVoiceError.synthesisFailed("Kokoro 引擎未就绪") }
+        guard let tts = sherpaHandle else { throw OnDeviceVoiceError.synthesisFailed(L10n.t("Kokoro 引擎未就绪", lang: AppStore.savedLanguage)) }
         let clampedSpeed = min(max(speed, 0.75), 1.35)
         let cancelPtr = Unmanaged.passUnretained(cancel).toOpaque()
         let audioPtr: UnsafePointer<SherpaOnnxGeneratedAudio>? = text.withCString { cText in
@@ -906,13 +926,13 @@ final class OnDeviceVoiceEngine: @unchecked Sendable {
             throw OnDeviceVoiceError.cancelled
         }
         guard let audioPtr else {
-            throw OnDeviceVoiceError.synthesisFailed("Kokoro 未返回音频")
+            throw OnDeviceVoiceError.synthesisFailed(L10n.t("Kokoro 未返回音频", lang: AppStore.savedLanguage))
         }
         defer { SherpaOnnxDestroyOfflineTtsGeneratedAudio(audioPtr) }
         let n = Int(audioPtr.pointee.n)
         let sr = Int(audioPtr.pointee.sample_rate)
         guard n > 0, sr > 0, let rawSamples = audioPtr.pointee.samples else {
-            throw OnDeviceVoiceError.synthesisFailed("Kokoro 输出音频为空")
+            throw OnDeviceVoiceError.synthesisFailed(L10n.t("Kokoro 输出音频为空", lang: AppStore.savedLanguage))
         }
         let samples = Array(UnsafeBufferPointer(start: rawSamples, count: n))
         return AudioReferenceProcessor.encodeWAV(samples: samples, sampleRate: sr)
@@ -944,7 +964,7 @@ final class OnDeviceVoiceEngine: @unchecked Sendable {
               FileManager.default.fileExists(atPath: vocoderPath),
               FileManager.default.fileExists(atPath: tokensPath),
               FileManager.default.fileExists(atPath: lexiconPath) else {
-            throw OnDeviceVoiceError.modelNotInstalled("ZipVoice 中英零样本克隆")
+            throw OnDeviceVoiceError.modelNotInstalled(L10n.t("ZipVoice 中英零样本克隆", lang: AppStore.savedLanguage))
         }
         guard let referenceURL, FileManager.default.fileExists(atPath: referenceURL.path) else {
             throw OnDeviceVoiceError.missingReferenceAudio
@@ -974,7 +994,7 @@ final class OnDeviceVoiceEngine: @unchecked Sendable {
                 return SherpaOnnxCreateOfflineTts(&cfg)
             }
             guard let handle else {
-                throw OnDeviceVoiceError.synthesisFailed("ZipVoice 模型初始化失败")
+                throw OnDeviceVoiceError.synthesisFailed(L10n.t("ZipVoice 模型初始化失败", lang: AppStore.savedLanguage))
             }
             sherpaHandle = handle
             sherpaLoadedKey = cacheKey
@@ -985,7 +1005,7 @@ final class OnDeviceVoiceEngine: @unchecked Sendable {
             ? "你好，这是一段自然清晰的参考语音。"
             : referenceText.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        guard let tts = sherpaHandle else { throw OnDeviceVoiceError.synthesisFailed("ZipVoice 引擎未就绪") }
+        guard let tts = sherpaHandle else { throw OnDeviceVoiceError.synthesisFailed(L10n.t("ZipVoice 引擎未就绪", lang: AppStore.savedLanguage)) }
         let cancelPtr = Unmanaged.passUnretained(cancel).toOpaque()
         let audioPtr: UnsafePointer<SherpaOnnxGeneratedAudio>? = text.withCString { cText in
             refTranscript.withCString { cRefText in
@@ -1008,13 +1028,13 @@ final class OnDeviceVoiceEngine: @unchecked Sendable {
             throw OnDeviceVoiceError.cancelled
         }
         guard let audioPtr else {
-            throw OnDeviceVoiceError.synthesisFailed("ZipVoice 克隆合成失败")
+            throw OnDeviceVoiceError.synthesisFailed(L10n.t("ZipVoice 克隆合成失败", lang: AppStore.savedLanguage))
         }
         defer { SherpaOnnxDestroyOfflineTtsGeneratedAudio(audioPtr) }
         let n = Int(audioPtr.pointee.n)
         let sr = Int(audioPtr.pointee.sample_rate)
         guard n > 0, sr > 0, let rawSamples = audioPtr.pointee.samples else {
-            throw OnDeviceVoiceError.synthesisFailed("ZipVoice 输出音频为空")
+            throw OnDeviceVoiceError.synthesisFailed(L10n.t("ZipVoice 输出音频为空", lang: AppStore.savedLanguage))
         }
         let samples = Array(UnsafeBufferPointer(start: rawSamples, count: n))
         return AudioReferenceProcessor.encodeWAV(samples: samples, sampleRate: sr)
@@ -1056,14 +1076,14 @@ final class OnDeviceVoiceEngine: @unchecked Sendable {
                 }
             }
             guard let handle else {
-                let err = ov_last_error().map { String(cString: $0) } ?? "初始化失败"
-                throw OnDeviceVoiceError.synthesisFailed("OmniVoice 加载失败：\(err)")
+                let err = ov_last_error().map { String(cString: $0) } ?? L10n.t("初始化失败", lang: AppStore.savedLanguage)
+                throw OnDeviceVoiceError.synthesisFailed(String(format: L10n.t("OmniVoice 加载失败：%@", lang: AppStore.savedLanguage), "\(err)"))
             }
             omniHandle = handle
             omniLoadedKey = cacheKey
         }
 
-        guard let ov = omniHandle else { throw OnDeviceVoiceError.synthesisFailed("OmniVoice 引擎未就绪") }
+        guard let ov = omniHandle else { throw OnDeviceVoiceError.synthesisFailed(L10n.t("OmniVoice 引擎未就绪", lang: AppStore.savedLanguage)) }
 
         // Prepare cached RVQ voice clone tokens if user selected a custom uploaded/recorded voice
         var refTokens: (codes: [Int32], refT: Int32, durationSec: Double)?
@@ -1090,7 +1110,7 @@ final class OnDeviceVoiceEngine: @unchecked Sendable {
                 } else {
                     let err = ov_last_error().map { String(cString: $0) } ?? "status \(extractStatus.rawValue)"
                     ov_voice_ref_free(&extracted)
-                    throw OnDeviceVoiceError.synthesisFailed("参考音频声纹提取失败：\(err)")
+                    throw OnDeviceVoiceError.synthesisFailed(String(format: L10n.t("参考音频声纹提取失败：%@", lang: AppStore.savedLanguage), "\(err)"))
                 }
                 ov_voice_ref_free(&extracted)
             }
@@ -1176,7 +1196,7 @@ final class OnDeviceVoiceEngine: @unchecked Sendable {
         }
         guard status == OV_STATUS_OK, let ptr = outAudio.samples, outAudio.n_samples > 0 else {
             let err = ov_last_error().map { String(cString: $0) } ?? "status \(status.rawValue)"
-            throw OnDeviceVoiceError.synthesisFailed("OmniVoice 合成失败：\(err)")
+            throw OnDeviceVoiceError.synthesisFailed(String(format: L10n.t("OmniVoice 合成失败：%@", lang: AppStore.savedLanguage), "\(err)"))
         }
         let samples = Array(UnsafeBufferPointer(start: ptr, count: Int(outAudio.n_samples)))
         let sr = outAudio.sample_rate > 0 ? Int(outAudio.sample_rate) : 24_000
@@ -1329,7 +1349,7 @@ final class VoicePackNativeDownloader: NSObject, URLSessionDownloadDelegate, @un
         didFinishDownloadingTo location: URL
     ) {
         if let http = downloadTask.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            finish(with: .failure(ChatClientError.httpStatus(http.statusCode, "下载失败：\(destURL.lastPathComponent)")))
+            finish(with: .failure(ChatClientError.httpStatus(http.statusCode, String(format: L10n.t("下载失败：%@", lang: AppStore.savedLanguage), "\(destURL.lastPathComponent)"))))
             return
         }
         do {

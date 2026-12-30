@@ -65,7 +65,7 @@ struct PluginHubView: View {
             VStack(spacing: 10) {
                 Picker("", selection: $selectedTab) {
                     Text(store.t("发现")).tag(0)
-                    Text("已安装 (\(store.installedPlugins.count))").tag(1)
+                    Text(String(format: store.t("已安装 (%@)"), "\(store.installedPlugins.count)")).tag(1)
                     Text(store.t("导入 / 创作")).tag(2)
                 }
                 .pickerStyle(.segmented)
@@ -77,7 +77,7 @@ struct PluginHubView: View {
                             Image(systemName: "magnifyingglass")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
-                            TextField("搜索插件、功能或作者", text: $searchQuery)
+                            TextField(store.t("搜索插件、功能或作者"), text: $searchQuery)
                                 .font(.subheadline)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
@@ -102,7 +102,7 @@ struct PluginHubView: View {
                                     Button {
                                         withAnimation(.snappy) { selectedCategory = cat }
                                     } label: {
-                                        Text(cat)
+                                        Text(store.t(cat))
                                             .font(.caption.weight(active ? .semibold : .medium))
                                             .foregroundStyle(active ? .white : .primary)
                                             .padding(.horizontal, 13)
@@ -322,7 +322,7 @@ struct PluginHubView: View {
                     || card.name.lowercased().contains(q)
                     || card.author.lowercased().contains(q)
                     || card.description.lowercased().contains(q)
-                    || card.categoriesZh.contains(where: { $0.lowercased().contains(q) })
+                    || card.categoriesZh.contains(where: { store.t($0).lowercased().contains(q) })
                 return catMatch && qMatch
             }
             .sorted { priority($0) < priority($1) }
@@ -337,7 +337,7 @@ struct PluginHubView: View {
         let cards = cachedDiscoveryCards
         if cards.isEmpty {
             ContentUnavailableView(
-                "没有找到匹配的插件",
+                store.t("没有找到匹配的插件"),
                 systemImage: "puzzlepiece.extension",
                 description: Text(store.t("试试切换其他分类或清空搜索词。"))
             )
@@ -430,7 +430,7 @@ struct PluginHubView: View {
             }
 
             HStack(spacing: 6) {
-                let parts = [card.isBuiltIn ? "内置 · 离线可用" : "社区插件"] + card.categoriesZh
+                let parts = [card.isBuiltIn ? store.t("内置 · 离线可用") : store.t("社区插件")] + card.categoriesZh.map { store.t($0) }
                 Text(parts.joined(separator: " · "))
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
@@ -453,11 +453,11 @@ struct PluginHubView: View {
     }
 
     private func primaryButtonTitle(card: UnifiedMarketCard, installed: Bool, enabled: Bool) -> String {
-        if enabled { return "已启用" }
+        if enabled { return store.t("已启用") }
         if installed {
-            return card.categoriesZh.contains("宠物") ? "启用桌宠" : "启用"
+            return card.categoriesZh.contains("宠物") ? store.t("启用桌宠") : store.t("启用")
         }
-        return "安装"
+        return store.t("安装")
     }
 
     private func handlePrimaryAction(for card: UnifiedMarketCard) {
@@ -472,7 +472,7 @@ struct PluginHubView: View {
                 try store.installPluginJSON(text)
                 return
             } catch {
-                store.showToast("安装失败：\(error.localizedDescription)")
+                store.showToast(String(format: store.t("安装失败：%@"), "\(error.localizedDescription)"))
                 return
             }
         }
@@ -489,7 +489,7 @@ struct PluginHubView: View {
                     try store.installPluginJSON(text)
                 }
             } catch {
-                store.showToast("安装失败：\(error.localizedDescription)")
+                store.showToast(String(format: store.t("安装失败：%@"), "\(error.localizedDescription)"))
             }
         }
     }
@@ -701,7 +701,7 @@ struct PluginHubView: View {
                 Button(store.t("复制插件 JSON"), systemImage: "doc.on.doc") {
                     if let d = try? JSONEncoder().encode(plugin), let s = String(data: d, encoding: .utf8) {
                         UIPasteboard.general.string = s
-                        store.showToast("已复制「\(plugin.name)」JSON")
+                        store.showToast(String(format: store.t("已复制「%@」JSON"), "\(plugin.name)"))
                     }
                 }
                 Button(store.t("卸载插件"), role: .destructive) {
@@ -785,6 +785,7 @@ private struct UnifiedMarketCard: Identifiable, Equatable {
 /// Renders an authentic visual showcase banner for EVERY plugin card with a strictly fixed 124pt height
 /// so list scroll positions NEVER jump when remote previews arrive.
 private struct UnifiedPluginPreviewBanner: View {
+    @Environment(AppStore.self) private var store
     let card: UnifiedMarketCard
     let plugin: GoPlugin?
     let accentColor: Color
@@ -839,7 +840,6 @@ private struct UnifiedPluginPreviewBanner: View {
                         startPoint: .top,
                         endPoint: .bottom
                     )
-                    .drawingGroup()
                 }
             } else if plugin.thinking != nil {
                 Color(hex: dark ? 0x161F31 : 0xEFF4FB)
@@ -868,13 +868,13 @@ private struct UnifiedPluginPreviewBanner: View {
                 VStack(alignment: .leading, spacing: 2) {
                     DshSeekingStatusView(
                         startedAt: Date(),
-                        language: .zhHans,
+                        language: store.languagePreference,
                         accentColor: accentColor,
                         thinkingPlugin: thinking,
-                        fixedDuration: "6 分 13 秒",
+                        fixedDuration: store.t("6 分 13 秒"),
                         spriteAssetKey: "thinking|\(plugin.id)|v\(plugin.effectiveVersion)|\(card.contentTag)|\(Int(spriteSize))",
                         spriteSizeOverride: spriteSize,
-                        captionText: "思考动效 · \(thinking.frameDurations.count) 帧循环"
+                        captionText: String(format: store.t("思考动效 · %@ 帧循环"), "\(thinking.frameDurations.count)")
                     )
                 }
                 .padding(.horizontal, 14)
@@ -910,14 +910,14 @@ private struct UnifiedPluginPreviewBanner: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
                             .background(Capsule().fill(Color.white.opacity(0.16)))
-                            Text("余额观测 + 互动桌宠挂件")
+                            Text(store.t("余额观测 + 互动桌宠挂件"))
                                 .font(.caption2)
                                 .foregroundStyle(.white.opacity(0.78))
                         } else {
-                            Text("互动精灵桌宠")
+                            Text(store.t("互动精灵桌宠"))
                                 .font(.subheadline.weight(.bold))
                                 .foregroundStyle(.white)
-                            Text("支持待机 · 工作 · 互动 · 陪伴成长")
+                            Text(store.t("支持待机 · 工作 · 互动 · 陪伴成长"))
                                 .font(.caption2)
                                 .foregroundStyle(.white.opacity(0.76))
                         }
@@ -930,7 +930,7 @@ private struct UnifiedPluginPreviewBanner: View {
                     Text("Liquid Glass v2")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(.primary)
-                    Text("IOR \(String(format: "%.2f", preset.ior ?? 1.45)) · 磨砂 \(Int(preset.blurDp ?? 24))pt · \(preset.variant)")
+                    Text(String(format: store.t("IOR %@ · 磨砂 %@pt · %@"), "\(String(format: "%.2f", preset.ior ?? 1.45))", "\(Int(preset.blurDp ?? 24))", "\(preset.variant)"))
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(.secondary)
                 }
@@ -952,11 +952,11 @@ private struct UnifiedPluginPreviewBanner: View {
                                 .overlay(Circle().stroke(.white, lineWidth: 1.5))
                         }
                         if let motion = plugin.background?.motion, motion != "none" {
-                            Text("动态层 · \(motion)")
+                            Text(String(format: store.t("动态层 · %@"), "\(motion)"))
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.white)
                         } else {
-                            Text(card.categoriesZh.joined(separator: " · "))
+                            Text(card.categoriesZh.map { store.t($0) }.joined(separator: " · "))
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.white)
                         }
@@ -998,7 +998,7 @@ private struct UnifiedPluginPreviewBanner: View {
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
-                    Text(card.categoriesZh.isEmpty ? "社区插件 · 正在加载预览" : card.categoriesZh.joined(separator: " · "))
+                    Text(card.categoriesZh.isEmpty ? store.t("社区插件 · 正在加载预览") : card.categoriesZh.map { store.t($0) }.joined(separator: " · "))
                         .font(.caption2)
                         .foregroundStyle(.white.opacity(0.76))
                 }
@@ -1052,13 +1052,13 @@ private struct PluginDetailSheet: View {
                                     .padding(.vertical, 3)
                                     .background(Capsule().fill(accentColor.opacity(0.15)))
                             }
-                            Text("作者：\(card.author)")
+                            Text(String(format: store.t("作者：%@"), "\(card.author)"))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             if !card.categoriesZh.isEmpty {
                                 HStack(spacing: 6) {
                                     ForEach(card.categoriesZh, id: \.self) { tag in
-                                        Text(tag)
+                                        Text(store.t(tag))
                                             .font(.caption2.weight(.medium))
                                             .padding(.horizontal, 8)
                                             .padding(.vertical, 3)
@@ -1067,7 +1067,7 @@ private struct PluginDetailSheet: View {
                                 }
                             }
                             Divider()
-                            Text(card.description.isEmpty ? "暂无详细说明。" : card.description)
+                            Text(card.description.isEmpty ? store.t("暂无详细说明。") : card.description)
                                 .font(.subheadline)
                                 .foregroundStyle(.primary.opacity(0.88))
 
@@ -1091,7 +1091,7 @@ private struct PluginDetailSheet: View {
                                     store.activeBrowserURL = srcURL
                                     dismiss()
                                 } label: {
-                                    Label("查看开源主页：\(src)", systemImage: "safari")
+                                    Label(String(format: store.t("查看开源主页：%@"), "\(src)"), systemImage: "safari")
                                         .font(.caption)
                                         .foregroundStyle(accentColor)
                                         .lineLimit(1)
@@ -1100,12 +1100,12 @@ private struct PluginDetailSheet: View {
                                 .padding(.top, 4)
                             }
 
-                            Text("插件 ID：\(card.id)")
+                            Text(String(format: store.t("插件 ID：%@"), "\(card.id)"))
                                 .font(.caption2.monospaced())
                                 .foregroundStyle(.tertiary)
 
                             if let license = previewPlugin?.licenseNotice, !license.isEmpty {
-                                Text("授权声明：\(license)")
+                                Text(String(format: store.t("授权声明：%@"), "\(license)"))
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .padding(.top, 2)
@@ -1119,7 +1119,7 @@ private struct PluginDetailSheet: View {
                         } label: {
                             HStack {
                                 if isInstalling { ProgressView().tint(.white) }
-                                Text(isEnabled ? "停用插件" : (isInstalled ? "立即启用" : "下载并安装"))
+                                Text(isEnabled ? store.t("停用插件") : (isInstalled ? store.t("立即启用") : store.t("下载并安装")))
                                     .font(.headline)
                             }
                             .foregroundStyle(.white)
@@ -1179,7 +1179,7 @@ final class Base64ImageCache {
         // Strict pixel-byte caps so continuous browsing never climbs in memory.
         imageCache.totalCostLimit = 24 * 1024 * 1024 // 24 MiB
         imageCache.countLimit = 48
-        spriteCache.totalCostLimit = 24 * 1024 * 1024 // 24 MiB
+        spriteCache.totalCostLimit = 48 * 1024 * 1024
         spriteCache.countLimit = 24
 
         #if canImport(UIKit)
@@ -1190,6 +1190,7 @@ final class Base64ImageCache {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.evictAll()
+                PetPackCache.shared.prebakedAnims.removeAllObjects()
             }
         }
         #endif
@@ -1480,7 +1481,7 @@ final class Base64ImageCache {
 }
 
 /// Asynchronous concrete-bitmap image view for Base64 plugin backgrounds & static pets (zero main-thread decoding).
-private struct AsyncBase64BannerImageView: View {
+struct AsyncBase64BannerImageView: View {
     let assetKey: String
     let base64: String
     var maxPixelEdge: Int = 960
@@ -1666,6 +1667,7 @@ struct Base64SpriteFrameView: View {
 
 /// Renders the 4 animated signature states (敲代码 / 完成 / 等你确认 / 睡觉) from bundled pixel sprite sheets.
 struct PetFourStatePreviewStrip: View {
+    @Environment(AppStore.self) private var store
     let packAsset: String
 
     private let states: [(file: String, label: String)] = [
@@ -1680,7 +1682,7 @@ struct PetFourStatePreviewStrip: View {
             ForEach(states, id: \.file) { item in
                 VStack(spacing: 6) {
                     PixelSpriteAnimatorView(packAsset: packAsset, spriteName: item.file, size: 58)
-                    Text(item.label)
+                    Text(store.t(item.label))
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(.white.opacity(0.82))
                 }
@@ -1710,24 +1712,29 @@ private struct PetPackSpec: Decodable {
 @MainActor
 private final class PetPackCache {
     static let shared = PetPackCache()
-    struct PrebakedAnimation: Sendable {
+    final class PrebakedAnimation: Sendable {
+        nonisolated init(frames: [UIImage], durations: [Int], totalMs: Int) {
+            self.frames = frames
+            self.durations = durations
+            self.totalMs = totalMs
+        }
         let frames: [UIImage]
         let durations: [Int]
         let totalMs: Int
     }
 
-    private var prebakedAnims: [String: PrebakedAnimation] = [:]
+    let prebakedAnims = NSCache<NSString, PrebakedAnimation>()
     private var inFlight: [String: Task<PrebakedAnimation?, Never>] = [:]
 
     /// O(1) main-thread RAM hit (never touches disk or decodes PNGs on `@MainActor`).
     func cachedAnimation(packAsset: String, spriteName: String) -> PrebakedAnimation? {
-        prebakedAnims["\(packAsset)/\(spriteName)"]
+        prebakedAnims.object(forKey: "\(packAsset)/\(spriteName)" as NSString)
     }
 
     /// Loads `pack.json` and bakes concrete BGRA pixel frames off `@MainActor` with in-flight coalescing.
     func loadAnimationAsync(packAsset: String, spriteName: String) async -> PrebakedAnimation? {
         let key = "\(packAsset)/\(spriteName)"
-        if let hit = prebakedAnims[key] { return hit }
+        if let hit = prebakedAnims.object(forKey: key as NSString) { return hit }
         if let existing = inFlight[key] { return await existing.value }
 
         let task = Task.detached(priority: .userInitiated) { () -> PrebakedAnimation? in
@@ -1737,7 +1744,7 @@ private final class PetPackCache {
         let result = await task.value
         inFlight.removeValue(forKey: key)
         if let result {
-            prebakedAnims[key] = result
+            prebakedAnims.setObject(result, forKey: key as NSString)
         }
         return result
     }

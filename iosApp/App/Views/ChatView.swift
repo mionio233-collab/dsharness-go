@@ -343,10 +343,10 @@ struct ChatView: View {
                                             onSaveImageToWorkspace: { data, name in
                                                 if let saved = store.saveImageDataToBoundWorkspace(data, suggestedName: name) {
                                                     let targetLabel = store.activeBoundWorkspace?.name ?? store.t("默认沙箱工作区")
-                                                    store.showToast("已保存到「\(targetLabel)」：\(saved)")
+                                                    store.showToast(String(format: store.t("已保存到「%@」：%@"), "\(targetLabel)", "\(saved)"))
                                                     return saved
                                                 }
-                                                store.showToast("保存到工作区失败，请检查目录权限")
+                                                store.showToast(store.t("保存到工作区失败，请检查目录权限"))
                                                 return nil
                                             },
                                             onShowToast: { store.showToast($0) },
@@ -354,7 +354,7 @@ struct ChatView: View {
                                                 if let u = file.resolvedLocalURL,
                                                    let raw = try? String(contentsOf: u, encoding: .utf8) {
                                                     do { try store.installPluginJSON(raw) }
-                                                    catch { store.showToast("安装失败：\(error.localizedDescription)") }
+                                                    catch { store.showToast(String(format: store.t("安装失败：%@"), "\(error.localizedDescription)")) }
                                                 }
                                             },
                                             onShare: { store.activeShareConversation = conversation },
@@ -652,7 +652,7 @@ struct ChatView: View {
                 if composerText.hasPrefix("@") {
                     let mentionQuery = String(composerText.dropFirst()).lowercased()
                     let quickTools: [(icon: String, name: String, desc: String, action: () -> Void)] = [
-                        ("photo.badge.plus", "生成图片", store.t("做图与修图"), {
+                        ("photo.badge.plus", store.t("生成图片"), store.t("做图与修图"), {
                             DshKeyboardDismiss.suppressBriefly()
                             store.setComposerText("\(store.t("帮我生成一张图片"))：")
                             composerFocused = true
@@ -1012,7 +1012,7 @@ struct ChatView: View {
         .sheet(item: $inspectedAttachedFormula) { formula in
             NavigationStack {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("公式预览（可左右滑动查看完整公式）")
+                    Text(store.t("公式预览（可左右滑动查看完整公式）"))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                     ScrollView(.horizontal, showsIndicators: true) {
@@ -1032,7 +1032,7 @@ struct ChatView: View {
                             .fill(colorScheme == .dark ? Color.white.opacity(0.08) : Color(hex: 0xF1F5F9))
                     )
 
-                    Text("LaTeX 原文")
+                    Text(store.t("LaTeX 原文"))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                     ScrollView {
@@ -1053,9 +1053,9 @@ struct ChatView: View {
                             #if canImport(UIKit)
                             UIPasteboard.general.string = formula.latex
                             #endif
-                            store.showToast("已复制 LaTeX 公式")
+                            store.showToast(store.t("已复制 LaTeX 公式"))
                         } label: {
-                            Label("复制 LaTeX", systemImage: "doc.on.doc")
+                            Label(store.t("复制 LaTeX"), systemImage: "doc.on.doc")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)
@@ -1064,7 +1064,7 @@ struct ChatView: View {
                             store.removePendingFormula(formula.id)
                             inspectedAttachedFormula = nil
                         } label: {
-                            Label("移除公式", systemImage: "trash")
+                            Label(store.t("移除公式"), systemImage: "trash")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)
@@ -1072,7 +1072,7 @@ struct ChatView: View {
                     Spacer(minLength: 0)
                 }
                 .padding(20)
-                .navigationTitle("已附加公式")
+                .navigationTitle(store.t("已附加公式"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {

@@ -213,8 +213,18 @@ public enum MiniZipWriter {
 // MARK: - Pure Swift ZIP Reader (STORE + DEFLATE via Apple Compression framework)
 
 public enum MiniZipReader {
+    public static func entryNames(from data: Data) -> [(name: String, size: Int64)] {
+        var names: [(String, Int64)] = []
+        let entries = readEntries(from: data, metadata: { names.append(($0, Int64($1))) })
+        return entries.count == names.count ? names : []
+    }
+
     public static func readEntries(from data: Data) -> [String: Data] {
-        let bytes = [UInt8](data)
+        readEntries(from: data, metadata: nil)
+    }
+
+    private static func readEntries(from data: Data, metadata: ((String, Int) -> Void)?) -> [String: Data] {
+        let bytes = data
         guard bytes.count >= 22 else { return [:] }
 
         var eocdOffset = -1
@@ -236,7 +246,8 @@ public enum MiniZipReader {
 
         let cdOffset = u32(eocdOffset + 16)
         let cdCount = u16(eocdOffset + 10)
-        guard cdOffset >= 0, cdOffset < bytes.count else { return [:] }
+        guard cdCount <= 2048, cdOffset + u32(eocdOffset + 12) <= eocdOffset else { return [:] }
+        var remaining = 64 * 1024 * 1024
 
         var result: [String: Data] = [:]
         var pos = cdOffset
@@ -251,11 +262,20 @@ public enum MiniZipReader {
             let commentLen = u16(pos + 32)
             let localOffset = u32(pos + 42)
             let nameStart = pos + 46
-            let nameEnd = min(bytes.count, nameStart + nameLen)
+            let nameEnd = nameStart + nameLen
+            guard nameEnd + extraLen + commentLen <= eocdOffset else { return [:] }
             let entryName = String(decoding: bytes[nameStart..<nameEnd], as: UTF8.self)
             pos = nameStart + nameLen + extraLen + commentLen
             read += 1
 
+            guard !entryName.hasPrefix("/"), !entryName.contains("..") else { return [:] }
+            if let metadata {
+                metadata(entryName, uncompSize)
+                result[entryName] = Data()
+                continue
+            }
+            guard uncompSize <= remaining else { return [:] }
+            remaining -= uncompSize
             guard !entryName.hasSuffix("/"), localOffset + 30 <= bytes.count,
                   bytes[localOffset] == 0x50, bytes[localOffset + 1] == 0x4B,
                   bytes[localOffset + 2] == 0x03, bytes[localOffset + 3] == 0x04 else { continue }
@@ -265,11 +285,12 @@ public enum MiniZipReader {
             let dataEnd = dataStart + compSize
             guard dataStart >= 0, dataEnd <= bytes.count, compSize >= 0 else { continue }
 
+            guard compSize <= 64 * 1024 * 1024, method != 0 || compSize == uncompSize else { return [:] }
             let payload = Data(bytes[dataStart..<dataEnd])
             if method == 0 {
                 result[entryName] = payload
             } else if method == 8 {
-                if let inflated = inflateRawDeflate(payload, expectedSize: max(uncompSize, 1024)) {
+                if let inflated = inflateRawDeflate(payload, expectedSize: uncompSize), inflated.count == uncompSize {
                     result[entryName] = inflated
                 }
             }
@@ -645,9 +666,9 @@ public enum OfficeDocumentGenerator {
                     i += 1
                 }
                 i += 1
-                let codeText = codeLines.joined(separator: "\n")
+                let codeText = codeLines.map { xmlEscape($0) }.joined(separator: "</w:t><w:br/><w:t xml:space=\"preserve\">")
                 xml += """
-                <w:p><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/><w:ind w:left="200" w:right="200"/><w:spacing w:before="80" w:after="120"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Menlo" w:hAnsi="Menlo"/><w:sz w:val="18"/><w:color w:val="0F172A"/></w:rPr><w:t xml:space="preserve">\(xmlEscape(codeText))</w:t></w:r></w:p>\n
+                <w:p><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/><w:ind w:left="200" w:right="200"/><w:spacing w:before="80" w:after="120"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Menlo" w:hAnsi="Menlo"/><w:sz w:val="18"/><w:color w:val="0F172A"/></w:rPr><w:t xml:space="preserve">\(codeText)</w:t></w:r></w:p>\n
                 """
                 continue
             }
@@ -750,6 +771,23 @@ public enum OfficeDocumentGenerator {
         """
         var sldIdList = ""
 
+        let hasNotes = slides.contains { $0.notes?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
+        if hasNotes {
+            contentTypeOverrides += #"<Override PartName="/ppt/notesMasters/notesMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml"/>"#
+            presRels += #"<Relationship Id="rIdNotes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster" Target="notesMasters/notesMaster1.xml"/>"#
+            entries.append(MiniZipEntry(path: "ppt/notesMasters/notesMaster1.xml", utf8: """
+            <p:notesMaster xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+              <p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld>
+              <p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>
+            </p:notesMaster>
+            """))
+            entries.append(MiniZipEntry(path: "ppt/notesMasters/_rels/notesMaster1.xml.rels", utf8: """
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme1.xml"/>
+            </Relationships>
+            """))
+        }
+        let notesList = hasNotes ? #"<p:notesMasterIdLst><p:notesMasterId r:id="rIdNotes"/></p:notesMasterIdLst>"# : ""
         for (idx, slide) in slides.enumerated() {
             let slideNum = idx + 1
             let rId = "rId\(slideNum + 1)"
@@ -775,6 +813,7 @@ public enum OfficeDocumentGenerator {
                 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
                 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
                   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="../slides/slide\(slideNum).xml"/>
+                  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster" Target="../notesMasters/notesMaster1.xml"/>
                 </Relationships>
                 """
                 entries.append(MiniZipEntry(path: "ppt/notesSlides/_rels/notesSlide\(slideNum).xml.rels", utf8: notesRels))
@@ -802,7 +841,7 @@ public enum OfficeDocumentGenerator {
         let presentationXML = """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
-          <p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>
+          <p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>\(notesList)
           <p:sldIdLst>\(sldIdList)
           </p:sldIdLst>
           <p:sldSz cx="12192000" cy="6858000"/>
@@ -989,9 +1028,11 @@ public enum OfficeDocumentGenerator {
             let sz = p.fontSizePt * 100
             let bAttr = p.bold ? " b=\"1\"" : ""
             let spc = p.spaceAfterPt > 0 ? "<a:pPr><a:spcAft><a:spcPts val=\"\(p.spaceAfterPt * 100)\"/></a:spcAft></a:pPr>" : ""
-            parasXML += """
-            <a:p>\(spc)<a:r><a:rPr lang="zh-CN" sz="\(sz)"\(bAttr)><a:solidFill><a:srgbClr val="\(p.colorHex)"/></a:solidFill><a:latin typeface="Calibri"/><a:ea typeface="PingFang SC"/></a:rPr><a:t>\(xmlEscape(p.text))</a:t></a:r></a:p>
-            """
+            for line in p.text.components(separatedBy: "\n") {
+                parasXML += """
+                <a:p>\(spc)<a:r><a:rPr lang="zh-CN" sz="\(sz)"\(bAttr)><a:solidFill><a:srgbClr val="\(p.colorHex)"/></a:solidFill><a:latin typeface="Calibri"/><a:ea typeface="PingFang SC"/></a:rPr><a:t>\(xmlEscape(line))</a:t></a:r></a:p>
+                """
+            }
         }
         return """
         <p:sp>
@@ -1002,7 +1043,7 @@ public enum OfficeDocumentGenerator {
             <a:noFill/>
           </p:spPr>
           <p:txBody>
-            <a:bodyPr wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720"/>
+            <a:bodyPr wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720"><a:normAutofit/></a:bodyPr>
             <a:lstStyle/>
             \(parasXML)
           </p:txBody>
@@ -1087,10 +1128,18 @@ public enum OfficeDocumentGenerator {
         var sheetOverrides = ""
         var workbookSheets = ""
         var workbookRels = ""
+        var usedNames = Set<String>()
 
         for (idx, sheet) in sheets.enumerated() {
             let num = idx + 1
-            let safeName = sanitizeExcelSheetName(sheet.name, fallbackIndex: num)
+            let baseName = sanitizeExcelSheetName(sheet.name, fallbackIndex: num)
+            var safeName = baseName
+            var counter = 1
+            while !usedNames.insert(safeName.lowercased()).inserted {
+                counter += 1
+                let suffix = " (\(counter))"
+                safeName = String(baseName.prefix(31 - suffix.count)) + suffix
+            }
             sheetOverrides += "\n  <Override PartName=\"/xl/worksheets/sheet\(num).xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"
             workbookSheets += "\n    <sheet name=\"\(xmlEscape(safeName))\" sheetId=\"\(num)\" r:id=\"rId\(num + 1)\"/>"
             workbookRels += "\n  <Relationship Id=\"rId\(num + 1)\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet\(num).xml\"/>"
@@ -1154,9 +1203,9 @@ public enum OfficeDocumentGenerator {
           </borders>
           <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
           <cellXfs count="3">
-            <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"><alignment vertical="center" wrapText="1"/></xf>
+            <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
             <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
-            <xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyBorder="1"><alignment vertical="center" wrapText="1"/></xf>
+            <xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
           </cellXfs>
         </styleSheet>
         """
@@ -1174,8 +1223,9 @@ public enum OfficeDocumentGenerator {
     private static func sanitizeExcelSheetName(_ raw: String, fallbackIndex: Int) -> String {
         let forbidden = CharacterSet(charactersIn: "[]:*?/\\")
         let cleaned = raw.components(separatedBy: forbidden).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-        if cleaned.isEmpty { return "Sheet\(fallbackIndex)" }
-        return String(cleaned.prefix(31))
+        let trimmed = String(cleaned.prefix(31)).trimmingCharacters(in: CharacterSet(charactersIn: "' "))
+        if trimmed.isEmpty { return "Sheet\(fallbackIndex)" }
+        return trimmed
     }
 
     private static func buildWorksheetXML(sheet: SheetSpec) -> String {
@@ -1234,9 +1284,7 @@ public enum OfficeDocumentGenerator {
     }
 
     private static func isStrictNumber(_ s: String) -> Bool {
-        guard !s.isEmpty, s.count <= 15 else { return false }
-        if s.hasPrefix("0") && s.count > 1 && !s.hasPrefix("0.") { return false }
-        return Double(s) != nil && !s.lowercased().contains("inf") && !s.lowercased().contains("nan")
+        s.wholeMatch(of: /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/) != nil
     }
 
     private static func sheetsFromMarkdownOrCSV(_ text: String) -> [SheetSpec] {
@@ -1587,7 +1635,7 @@ public enum OfficeDocumentParser {
                 if let rid = firstAttribute(in: tag, pattern: #"Id="([^"]+)""#),
                    let target = firstAttribute(in: tag, pattern: #"Target="([^"]+)""#) {
                     let norm = target.hasPrefix("/") ? String(target.dropFirst()) : (target.hasPrefix("xl/") ? target : "xl/\(target)")
-                    relTargetById[rid] = norm
+                    relTargetById[rid] = String(URL(fileURLWithPath: "/" + norm).standardizedFileURL.path.dropFirst())
                 }
             }
         }
@@ -1866,12 +1914,19 @@ public enum OfficeDocumentParser {
     }
 
     public static func xmlUnescape(_ s: String) -> String {
-        s.replacingOccurrences(of: "&amp;", with: "&")
-            .replacingOccurrences(of: "&lt;", with: "<")
+        let decoded = s.replacing(/&#(x[0-9a-fA-F]+|[0-9]+);/) { match in
+            let digits = match.1
+            let hex = digits.first == "x"
+            guard let value = UInt32(digits.dropFirst(hex ? 1 : 0), radix: hex ? 16 : 10),
+                  let scalar = Unicode.Scalar(value) else { return String(match.0) }
+            return String(scalar)
+        }
+        return decoded.replacingOccurrences(of: "&lt;", with: "<")
             .replacingOccurrences(of: "&gt;", with: ">")
             .replacingOccurrences(of: "&quot;", with: "\"")
             .replacingOccurrences(of: "&apos;", with: "'")
             .replacingOccurrences(of: "&nbsp;", with: " ")
+            .replacingOccurrences(of: "&amp;", with: "&")
     }
 
     private static func stripHTMLToPlainText(_ html: String) -> String {

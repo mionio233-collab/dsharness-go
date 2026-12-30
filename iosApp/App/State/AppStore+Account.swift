@@ -49,7 +49,7 @@ extension AppStore {
             let incomingLooksUnrotated = sourceTokens.map {
                 cred.accessToken == $0.access && cred.refreshToken == $0.refresh
             } ?? true
-            if incomingLooksUnrotated || cred.accessToken != current.accessToken {
+            if incomingLooksUnrotated {
                 if let freshUser = cred.user {
                     current.user = freshUser
                     accountCredential = current
@@ -120,15 +120,6 @@ extension AppStore {
         // Bump generation and cancel any prior session's tasks before authenticating.
         accountAuthGeneration &+= 1
         let targetGen = accountAuthGeneration
-        activeDevicesRefreshTask?.cancel()
-        activeDevicesRefreshTask = nil
-        activeRelayCredentialTask?.cancel()
-        activeRelayCredentialTask = nil
-        if let previous = accountCredential {
-            disconnectDesktop()
-            await accountClient.clearCachedSession(for: previous.userId, serverUrl: previous.serverUrl)
-        }
-
         let deviceName = currentDeviceName()
         let cred = try await accountClient.login(
             serverUrl: serverUrl,
@@ -137,6 +128,15 @@ extension AppStore {
             deviceName: deviceName,
             stableId: installationStableId
         )
+        guard targetGen == accountAuthGeneration else { return }
+        activeDevicesRefreshTask?.cancel()
+        activeDevicesRefreshTask = nil
+        activeRelayCredentialTask?.cancel()
+        activeRelayCredentialTask = nil
+        if let previous = accountCredential {
+            disconnectDesktop()
+            await accountClient.clearCachedSession(for: previous.userId, serverUrl: previous.serverUrl)
+        }
         guard applyVerifiedAccountCredential(cred, expectedGeneration: targetGen) else { return }
         accountAvatarData = loadCachedAvatar(userId: cred.userId)
         await refreshAccountDevices()
@@ -146,15 +146,6 @@ extension AppStore {
     func registerAccount(serverUrl: String, username: String, email: String, password: String, nickname: String?, proof: String) async throws {
         accountAuthGeneration &+= 1
         let targetGen = accountAuthGeneration
-        activeDevicesRefreshTask?.cancel()
-        activeDevicesRefreshTask = nil
-        activeRelayCredentialTask?.cancel()
-        activeRelayCredentialTask = nil
-        if let previous = accountCredential {
-            disconnectDesktop()
-            await accountClient.clearCachedSession(for: previous.userId, serverUrl: previous.serverUrl)
-        }
-
         let cred = try await accountClient.register(
             serverUrl: serverUrl,
             username: username,
@@ -165,6 +156,15 @@ extension AppStore {
             deviceName: currentDeviceName(),
             stableId: installationStableId
         )
+        guard targetGen == accountAuthGeneration else { return }
+        activeDevicesRefreshTask?.cancel()
+        activeDevicesRefreshTask = nil
+        activeRelayCredentialTask?.cancel()
+        activeRelayCredentialTask = nil
+        if let previous = accountCredential {
+            disconnectDesktop()
+            await accountClient.clearCachedSession(for: previous.userId, serverUrl: previous.serverUrl)
+        }
         guard applyVerifiedAccountCredential(cred, expectedGeneration: targetGen) else { return }
         await refreshAccountDevices()
     }
@@ -594,7 +594,11 @@ extension AppStore {
                     try? await connectAccountRelayComputer(freshDev)
                     return
                 }
-            } else if case let DesktopGatewayError.httpError(code, _) = error, code == 401 || code == 403 {
+            } else {
+                switch error {
+                case DesktopGatewayError.unauthorized, DesktopGatewayError.httpError(401, _), DesktopGatewayError.httpError(403, _): break
+                default: return
+                }
                 // Direct LAN desktop authorization revoked: disconnect desktop pairing only, keep phone account signed in!
                 desktopSyncError = t("电脑端配对授权已失效，请重新扫码配对")
                 disconnectDesktop()
@@ -654,7 +658,21 @@ extension AppStore {
     /// Guideline 5.1.1(v): Permanently deletes account (or wipes local credentials & disconnects desktop when server deletion completes).
     func deleteAccount(password: String) async throws -> Bool {
         guard let cred = accountCredential else { return true }
-        let serverDeleted = try await accountClient.deleteAccount(credential: cred, password: password)
+        let gen = accountAuthGeneration
+        let version = accountTokenVersion
+        let serverDeleted: Bool
+        do {
+            serverDeleted = try await accountClient.deleteAccount(credential: cred, password: password) { [weak self] updated in
+                _ = await self?.applyVerifiedAccountCredential(updated, expectedGeneration: gen,
+                    expectedTokenVersion: version, sourceTokens: (cred.accessToken, cred.refreshToken))
+            }
+        } catch {
+            if isExplicitAccountAuthRejection(error) {
+                await expireAccountSession(expectedGeneration: gen)
+            }
+            throw error
+        }
+        guard gen == accountAuthGeneration else { return serverDeleted }
         accountAuthGeneration &+= 1
         activeDevicesRefreshTask?.cancel()
         activeDevicesRefreshTask = nil

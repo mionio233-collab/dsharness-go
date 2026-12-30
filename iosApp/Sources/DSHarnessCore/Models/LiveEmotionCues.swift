@@ -24,14 +24,14 @@ public enum LiveEmotionCue {
         "giddy", "flustered", "startled", "panicked", "exhausted", "tired", "sleepy", "annoyed", "furious",
         "pleading", "begging", "mysterious", "urgent", "narrator",
         // Tones
-        "in", "shouting", "screaming", "whispering", "whisper", "whispers", "soft", "emphasis", "quietly", "loudly",
+        "shouting", "screaming", "whispering", "whisper", "whispers", "emphasis", "quietly", "loudly",
         // Human sounds
         "laughing", "laugh", "laughs", "chuckling", "chuckle", "chuckles", "giggling", "giggle", "giggles",
         "sobbing", "sob", "sobs", "crying", "cry", "cries", "sighing", "sigh", "sighs", "groaning", "groan",
-        "panting", "gasping", "gasp", "gasps", "yawning", "yawn", "snoring", "clear", "sniffling", "sniffle",
-        "sniffles", "voice", "holding", "choking", "trembling", "shaky", "breathless", "exhale", "inhale",
+        "panting", "gasping", "gasp", "gasps", "yawning", "yawn", "snoring", "sniffling", "sniffle",
+        "sniffles", "choking", "trembling", "shaky", "breathless", "exhale", "inhale",
         // Atmosphere & pauses
-        "audience", "background", "crowd", "break", "long-break", "pause", "short", "long",
+        "break", "long-break", "pause",
     ]
 
     private static let modifiers: Set<String> = [

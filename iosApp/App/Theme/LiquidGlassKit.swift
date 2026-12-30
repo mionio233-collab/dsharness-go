@@ -132,7 +132,8 @@ enum DshBackdropMood: Equatable {
 struct DshAuroraBackdrop: View {
     let theme: AppVisualTheme
     let accent: DshAccent
-    var pluginBackground: GoBackground? = nil
+    var pluginBackground: GoPlugin? = nil
+    @State private var loadedWallpaper: UIImage?
     var mood: DshBackdropMood = .chat
     var showBottomAura: Bool = true
     var taskWaveTrigger: Int = 0
@@ -271,7 +272,7 @@ struct DshAuroraBackdrop: View {
             }
 
             // Active Plugin Background Layer (GoBackground)
-            if let bg = pluginBackground {
+            if let bg = pluginBackground?.background {
                 pluginBackgroundOverlay(bg, dark: dark)
             }
         }
@@ -332,8 +333,14 @@ struct DshAuroraBackdrop: View {
                 Color(dsh: rgb).opacity(min(0.85, max(0.12, opacity)))
             }
             #if canImport(UIKit)
-            let b64 = (dark ? bg.imageBase64Dark : bg.imageBase64) ?? bg.imageBase64 ?? bg.imageBase64Dark
-            if let uiImg = DshWallpaperImageCache.shared.image(for: b64) {
+            let pluginKey = pluginBackground.map { "wallpaper|\($0.id)|v\($0.effectiveVersion)|\(dark)" }
+            Color.clear.task(id: pluginKey) {
+                loadedWallpaper = nil
+                guard let b64 = (dark ? bg.imageBase64Dark : bg.imageBase64) ?? bg.imageBase64 ?? bg.imageBase64Dark else { return }
+                let image = await Base64ImageCache.shared.loadImageAsync(assetKey: pluginKey, base64: b64, maxPixelEdge: 1440)
+                if !Task.isCancelled { loadedWallpaper = image }
+            }
+            if let uiImg = loadedWallpaper {
                 Color.clear
                     .overlay(
                         Image(uiImage: uiImg)
@@ -506,19 +513,6 @@ private struct DshTaskDotMatrixWaveOverlay: View {
         )
     }
 }
-
-#if canImport(UIKit)
-@MainActor
-private final class DshWallpaperImageCache {
-    static let shared = DshWallpaperImageCache()
-    private init() {}
-
-    func image(for base64: String?) -> UIImage? {
-        guard let raw = base64, !raw.isEmpty else { return nil }
-        return Base64ImageCache.shared.image(for: raw, maxPixelEdge: 1440)
-    }
-}
-#endif
 
 private struct RainAmbientLayer: View {
     let dark: Bool

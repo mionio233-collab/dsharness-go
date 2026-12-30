@@ -36,6 +36,13 @@ enum PinnedEventWebSocket {
         cookie: String?,
         key: String
     ) -> Data {
+        func clean(_ value: String) -> String {
+            value.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
+        }
+        let path = clean(path)
+        let hostHeader = clean(hostHeader)
+        let origin = clean(origin)
+        let cookie = cookie.map(clean)
         var lines = [
             "GET \(path) HTTP/1.1",
             "Host: \(hostHeader)",
@@ -93,32 +100,9 @@ enum PinnedEventWebSocket {
             let tls = NWProtocolTLS.Options()
             let secOpts = tls.securityProtocolOptions
             sec_protocol_options_set_tls_server_name(secOpts, sniHost)
-            let expectedLower = expectedInstanceHex?.lowercased()
-            let pinnedCADER: Data? = {
-                guard let caBase64, let der = Data(base64Encoded: caBase64), der.count <= 16_384 else { return nil }
-                let digest = SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
-                if expectedLower == nil || digest == expectedLower { return der }
-                return nil
-            }()
+            let verifier = DesktopGatewayTLSDelegate(expectedInstanceHex: expectedInstanceHex, caBase64: caBase64)
             sec_protocol_options_set_verify_block(secOpts, { _, secTrustRef, complete in
-                let trust = sec_trust_copy_ref(secTrustRef).takeRetainedValue()
-                if let der = pinnedCADER, let caCert = SecCertificateCreateWithData(nil, der as CFData) {
-                    SecTrustSetAnchorCertificates(trust, [caCert] as CFArray)
-                    SecTrustSetAnchorCertificatesOnly(trust, true)
-                    var err: CFError?
-                    complete(SecTrustEvaluateWithError(trust, &err))
-                    return
-                }
-                if let expectedLower, let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate] {
-                    let matched = chain.contains { cert in
-                        let der = SecCertificateCopyData(cert) as Data
-                        return SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined() == expectedLower
-                    }
-                    complete(matched)
-                    return
-                }
-                var err: CFError?
-                complete(SecTrustEvaluateWithError(trust, &err))
+                complete(verifier.accepts(sec_trust_copy_ref(secTrustRef).takeRetainedValue()))
             }, queue)
             params = NWParameters(tls: tls)
         } else {
