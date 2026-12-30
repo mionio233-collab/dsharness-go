@@ -33,13 +33,13 @@ class LocalPermissionExecutionTest {
     }
 
     @Test fun fullAndAutoReviewAuthorizeOrdinaryToolsWithoutApproval() {
-        val names = LocalTaskScope.workspaceTools + LocalTaskScope.phoneTools + "http_get" + LocalTaskScope.imageTool
+        val names = LocalTaskScope.workspaceTools + LocalTaskScope.phoneTools + "http_get" + LocalTaskScope.webSearchTool + LocalTaskScope.imageTool
         for (mode in listOf(LocalPermission.Full, LocalPermission.AutoReview)) {
             for (name in names) {
                 assertTrue("$mode $name", mode.allows(name))
                 assertFalse("$mode $name", mode.needsConfirmation(name))
             }
-            assertEquals(LocalTaskScope.workspaceTools + "http_get" + LocalTaskScope.systemActionTool + LocalTaskScope.imageTool,
+            assertEquals(LocalTaskScope.workspaceTools + "http_get" + LocalTaskScope.webSearchTool + LocalTaskScope.systemActionTool + LocalTaskScope.imageTool,
                 LocalTaskScope.offered(LocalTaskMode.Smart, mode, true, false, true))
             assertFalse(LocalTaskScope.canExecute("phone_action", names, LocalTaskMode.Smart, mode, true, false, true))
             assertFalse(LocalTaskScope.canExecute("http_get", names, LocalTaskMode.Workspace, mode, true, false, true))

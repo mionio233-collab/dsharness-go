@@ -572,4 +572,8 @@
     <string name="plugins_no_matching_installed">一致する導入済みプラグインがありません</string>
     <string name="plugins_go_discover">プラグインを探す</string>
     <string name="plugins_load_failed">読み込みに失敗しました。再試行するか見つけるタブの内蔵プラグインをお試しください</string>
+    <string name="places_compact_more">ほか全 %1$d 件</string>
+    <string name="places_compact_navigate">ナビ</string>
+    <string name="stream_reconnecting">通信が不安定です。自動再接続中（%1$d 回目）…</string>
+    <string name="stream_continuing">接続が復帰しました。続きを生成中…</string>
 </resources>

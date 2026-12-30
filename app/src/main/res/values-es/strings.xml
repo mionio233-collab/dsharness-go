@@ -572,4 +572,8 @@
     <string name="plugins_no_matching_installed">No hay plugins instalados que coincidan</string>
     <string name="plugins_go_discover">Explorar plugins</string>
     <string name="plugins_load_failed">Error al cargar. Reintenta o usa los plugins integrados en Explorar.</string>
+    <string name="places_compact_more">(%1$d lugares)</string>
+    <string name="places_compact_navigate">Navegar</string>
+    <string name="stream_reconnecting">Caída de red, reconectando (intento %1$d)…</string>
+    <string name="stream_continuing">Conexión restaurada, reanudando…</string>
 </resources>

@@ -542,4 +542,8 @@
     <string name="plugins_no_matching_installed">No matching installed plugins</string>
     <string name="plugins_go_discover">Discover plugins</string>
     <string name="plugins_load_failed">Failed to load. Retry or use built-in plugins in Discover.</string>
+    <string name="places_compact_more">(%1$d places)</string>
+    <string name="places_compact_navigate">Navigate</string>
+    <string name="stream_reconnecting">Network drop, reconnecting (attempt %1$d)…</string>
+    <string name="stream_continuing">Connection restored, resuming output…</string>
 </resources>

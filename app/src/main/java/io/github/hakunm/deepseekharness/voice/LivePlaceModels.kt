@@ -351,8 +351,44 @@ object LivePlaceQueryDetector {
     private val nonPlaceBlockers = listOf(
         "代码", "写一个", "写段", "算法", "函数", "报错", "bug", "swift", "python", "java", "json", "sql",
         "天气", "气温", "下雨", "翻译", "英语怎么说", "什么意思", "原理", "历史背景", "食谱", "怎么做", "做法", "教程",
-        "游戏推荐", "手游", "switch", "ps5", "steam", "电影", "动漫", "小说", "电视剧",
+        "游戏推荐", "手游", "switch", "ps5", "steam", "nsr", "黑帝斯", "丝之歌", "电影", "动漫", "小说", "电视剧",
+        "调查", "调研", "这家公司", "什么公司", "公司背景", "企查查", "天眼查", "工商", "融资", "创始人", "官网",
+        "财报", "股价", "新闻", "百科", "论文", "简历", "简介", "联网搜索", "网页搜索",
     )
+
+    private val mapNegationCues = listOf(
+        "不要调用地图", "别调用地图", "不要用地图", "不用地图", "别用地图", "不要地图", "别开地图",
+        "别跳地图", "不要跳地图", "不要显示地图", "别显示地图", "不要地图卡片", "别出地图",
+        "禁止地图", "禁用地图", "关闭地图", "不要搜地图", "不用高德", "别用高德", "只联网搜索", "仅联网搜索",
+        "只搜网页", "只用网页搜索", "don't use map", "do not use map", "no map", "without map", "web search only",
+    )
+
+    /** Returns true when the user explicitly asks NOT to invoke map / place tools or requests web-search-only mode. */
+    fun isMapToolExplicitlyDisallowed(rawPrompt: String): Boolean {
+        val lower = rawPrompt.trim().lowercase(Locale.ROOT)
+        if (lower.isEmpty()) return false
+        return mapNegationCues.any { lower.contains(it) }
+    }
+
+    /**
+     * Strict gate for exposing `search_places` in text chat mode so the model NEVER calls maps
+     * during company research, general web queries, or whenever the user forbids map tools.
+     */
+    fun shouldEnablePlaceSearchTool(rawPrompt: String): Boolean {
+        val trimmed = rawPrompt.trim()
+        if (trimmed.isEmpty() || isMapToolExplicitlyDisallowed(trimmed)) return false
+        if (detect(trimmed) != null) return true
+
+        val lower = trimmed.lowercase(Locale.ROOT)
+        val explicitMapNavCues = listOf(
+            "地图", "导航", "怎么走", "路线", "高德", "百度地图", "腾讯地图", "苹果地图",
+            "附近", "周边", "离我最近", "在哪儿", "在哪里", "具体地址", "门店地址",
+            "directions", "navigate", "nearby", "nearest", "google maps", "apple maps",
+        )
+        if (explicitMapNavCues.none { lower.contains(it) }) return false
+        val hardNonPlace = listOf("代码", "报错", "bug", "swift", "python", "json", "sql", "论文", "财报", "股价")
+        return hardNonPlace.none { lower.contains(it) }
+    }
 
     private val knownAreas = listOf(
         "新宿歌舞伎町", "歌舞伎町", "秋叶原", "秋葉原", "涩谷", "渋谷", "原宿", "银座", "銀座", "浅草", "淺草", "新宿", "池袋", "上野", "六本木", "道顿堀", "心斋桥", "心斎橋", "梅田", "难波", "難波",
@@ -385,6 +421,7 @@ object LivePlaceQueryDetector {
     }
 
     fun detect(rawPrompt: String): Detection? {
+        if (isMapToolExplicitlyDisallowed(rawPrompt)) return null
         val trimmed = LiveUtteranceSanitizer.stripInterruptPreamble(rawPrompt)
         if (trimmed.isEmpty() || trimmed.length > 80) return null
         val lower = trimmed.lowercase(Locale.ROOT)
@@ -784,7 +821,7 @@ object AndroidLivePlaceService {
         }
     }
 
-    private suspend fun searchRealPlaces(
+    suspend fun searchRealPlaces(
         context: Context,
         query: String,
         locationQuery: String?,

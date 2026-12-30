@@ -11,6 +11,7 @@ object LocalTaskScope {
     val workspaceTools = setOf("read_file", "list_files", "search_files", "write_file", "delete_file")
     val phoneTools = setOf("phone_observe", "phone_action", "phone_capture")
     const val officeTool = "create_office_document"
+    const val webSearchTool = "web_search"
     const val placesTool = "search_places"
     const val systemActionTool = "phone_system_action"
     const val imageTool = "generate_image"
@@ -23,7 +24,7 @@ object LocalTaskScope {
                 officeReady: Boolean = false, placesReady: Boolean = false): Set<String> {
         if (!toolProvider) return emptySet()
         val candidates = when (mode) {
-            LocalTaskMode.Smart -> workspaceTools + "http_get" + systemActionTool + if (phoneReady) phoneTools else emptySet()
+            LocalTaskMode.Smart -> workspaceTools + "http_get" + webSearchTool + systemActionTool + if (phoneReady) phoneTools else emptySet()
             LocalTaskMode.Phone -> setOf(systemActionTool) + if (phoneReady) phoneTools else emptySet()
             LocalTaskMode.Workspace -> workspaceTools
             LocalTaskMode.ChatOnly -> emptySet()

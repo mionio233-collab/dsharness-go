@@ -15,7 +15,7 @@ class LocalTaskModeTest {
         assertEquals(LocalTaskScope.workspaceTools, LocalTaskScope.offered(LocalTaskMode.Workspace, LocalPermission.Full, true, true))
         assertEquals(LocalTaskScope.phoneTools + LocalTaskScope.systemActionTool, LocalTaskScope.offered(LocalTaskMode.Phone, LocalPermission.Full, true, true))
         assertTrue(LocalTaskScope.offered(LocalTaskMode.ChatOnly, LocalPermission.AutoReview, true, true).isEmpty())
-        assertEquals(LocalTaskScope.workspaceTools + "http_get" + LocalTaskScope.systemActionTool + LocalTaskScope.phoneTools,
+        assertEquals(LocalTaskScope.workspaceTools + "http_get" + LocalTaskScope.webSearchTool + LocalTaskScope.systemActionTool + LocalTaskScope.phoneTools,
             LocalTaskScope.offered(LocalTaskMode.Smart, LocalPermission.Full, true, true))
     }
     @Test fun smartDoesNotBypassPhoneOrProviderGates() {

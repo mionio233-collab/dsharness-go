@@ -572,4 +572,8 @@
     <string name="plugins_no_matching_installed">Aucun plugin installé correspondant</string>
     <string name="plugins_go_discover">Découvrir des plugins</string>
     <string name="plugins_load_failed">Échec du chargement. Réessayez ou utilisez les plugins intégrés dans Découvrir.</string>
+    <string name="places_compact_more">(%1$d lieux)</string>
+    <string name="places_compact_navigate">Itinéraire</string>
+    <string name="stream_reconnecting">Coupure réseau, reconnexion (tentative %1$d)…</string>
+    <string name="stream_continuing">Connexion rétablie, reprise en cours…</string>
 </resources>

@@ -16,6 +16,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -60,6 +61,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -1170,6 +1172,161 @@ private fun LiveWeatherNativeCard(snapshot: LiveWeatherCardSnapshot, dark: Boole
             }
 
             Text(providerFooter, color = secondaryText.copy(alpha = 0.85f), fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+internal fun ChatCompactPlacesBar(
+    places: List<PlaceCardItem>,
+    dark: Boolean,
+    onSelectPlace: (PlaceCardItem) -> Unit,
+) {
+    if (places.isEmpty()) return
+    var isExpanded by remember(places) { mutableStateOf(false) }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (isExpanded) 90f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "compactPlacesChevron",
+    )
+    val previewNames = places.take(2).joinToString("、") { it.name }
+    val suffix = if (places.size > 2) {
+        " " + androidx.compose.ui.res.stringResource(
+            io.github.hakunm.deepseekharness.R.string.places_compact_more,
+            places.size,
+        )
+    } else ""
+    val headerBg = if (dark) Color.White.copy(alpha = 0.07f) else Color(0xFFF1F5F9)
+    val headerBorder = if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
+    val primaryText = if (dark) Color.White.copy(alpha = 0.92f) else Color(0xFF0F172A)
+    val headerText = if (dark) Color.White.copy(alpha = 0.86f) else Color(0xFF334155)
+    val secondaryText = if (dark) Color.White.copy(alpha = 0.65f) else Color(0xFF64748B)
+    val rowBg = if (dark) Color.White.copy(alpha = 0.05f) else Color(0xFFF8FAFC)
+    val rowBorder = if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
+    val navChipBg = if (dark) Color(0xFF2563EB).copy(alpha = 0.22f) else Color(0xFFDBEAFE)
+    val navChipFg = if (dark) Color(0xFF93C5FD) else Color(0xFF1D4ED8)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(headerBg)
+                .border(0.6.dp, headerBorder, RoundedCornerShape(12.dp))
+                .clickable { isExpanded = !isExpanded }
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.LocationOn,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                tint = Color(0xFF2563EB),
+            )
+            Text(
+                text = previewNames + suffix,
+                color = headerText,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                imageVector = Icons.Outlined.ChevronRight,
+                contentDescription = null,
+                modifier = Modifier
+                    .size(16.dp)
+                    .graphicsLayer { rotationZ = chevronRotation },
+                tint = secondaryText,
+            )
+        }
+
+        AnimatedVisibility(visible = isExpanded) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                places.forEach { place ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(rowBg)
+                            .border(0.6.dp, rowBorder, RoundedCornerShape(10.dp))
+                            .clickable { onSelectPlace(place) }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = place.name,
+                                    color = primaryText,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                place.formattedDistance?.let { dist ->
+                                    Text(
+                                        text = dist,
+                                        color = secondaryText,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                            if (place.address.isNotBlank()) {
+                                Text(
+                                    text = place.address,
+                                    color = secondaryText,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(navChipBg)
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.NearMe,
+                                contentDescription = null,
+                                modifier = Modifier.size(11.dp),
+                                tint = navChipFg,
+                            )
+                            Text(
+                                text = androidx.compose.ui.res.stringResource(
+                                    io.github.hakunm.deepseekharness.R.string.places_compact_navigate,
+                                ),
+                                color = navChipFg,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

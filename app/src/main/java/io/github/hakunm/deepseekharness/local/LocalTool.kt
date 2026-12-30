@@ -38,6 +38,8 @@ interface LocalTool {
 class LocalToolRegistry @JvmOverloads constructor(
     root: File,
     private val allowLoopbackHttp: Boolean = false,
+    private val webSearchBingEndpoints: List<String>? = null,
+    private val webSearchDdgEndpoint: String? = null,
 ) {
 
     /**
@@ -65,6 +67,11 @@ class LocalToolRegistry @JvmOverloads constructor(
         SearchFilesTool(::resolve),
         DeleteFileTool(::resolve, ::currentRoot),
         HttpGetTool(allowLoopbackHttp = allowLoopbackHttp),
+        WebSearchTool(
+            allowLoopbackHttp = allowLoopbackHttp,
+            customBingEndpoints = webSearchBingEndpoints,
+            customDdgEndpoint = webSearchDdgEndpoint,
+        ),
     )
 
     fun find(name: String): LocalTool? = tools.find { it.name == name }
@@ -523,6 +530,16 @@ class LocalToolRegistry @JvmOverloads constructor(
             .followSslRedirects(false)
             .build()
 
+        private fun formatHttpResponseBody(bytes: ByteArray): String {
+            val rawBody = String(bytes, Charsets.UTF_8)
+            val prefixLower = rawBody.take(512).lowercase(Locale.ROOT)
+            return if (prefixLower.contains("<html") || prefixLower.contains("<!doctype")) {
+                WebSearchParser.stripMarkupTags(rawBody.take(48_000)).take(12_000)
+            } else {
+                rawBody.take(20_000)
+            }
+        }
+
         override suspend fun execute(argumentsJson: String): String = withContext(Dispatchers.IO) {
             val url = json.parseToJsonElement(argumentsJson).jsonObject["url"]?.jsonPrimitive?.content.orEmpty()
             val trimmed = url.trim()
@@ -534,8 +551,7 @@ class LocalToolRegistry @JvmOverloads constructor(
                 return@withContext runCatching {
                     http.newCall(request).execute().use { response ->
                         val bytes = NetworkSafety.readBoundedBytes(response, maxBytes = 512 * 1024, failOnExceed = false)
-                        val body = String(bytes, Charsets.UTF_8)
-                        "HTTP ${response.code}\n" + body.take(20_000)
+                        "HTTP ${response.code}\n" + formatHttpResponseBody(bytes)
                     }
                 }.getOrElse { error -> "error: ${error.message}" }
             }
@@ -544,18 +560,221 @@ class LocalToolRegistry @JvmOverloads constructor(
             runCatching {
                 NetworkSafety.executeWithSafeRedirects(http, request, requireHttps = false).use { response ->
                     val bytes = NetworkSafety.readBoundedBytes(response, maxBytes = 512 * 1024, failOnExceed = false)
-                    val body = String(bytes, Charsets.UTF_8)
-                    "HTTP ${response.code}\n" + body.take(20_000)
+                    "HTTP ${response.code}\n" + formatHttpResponseBody(bytes)
                 }
             }.getOrElse { error -> "error: ${error.message}" }
         }
     }
+
+    private class WebSearchTool(
+        private val allowLoopbackHttp: Boolean = false,
+        private val customBingEndpoints: List<String>? = null,
+        private val customDdgEndpoint: String? = null,
+    ) : LocalTool {
+        override val name = "web_search"
+        override val description =
+            "Search the public internet for companies, organizations, news, documentation, facts, people, and general knowledge. Prefer web_search for any research or information lookup (NEVER substitute search_places for web research)."
+        override val parametersJson =
+            """{"type":"object","properties":{"query":{"type":"string","description":"Search query keywords (e.g. '厦门 纸猴子 公司 工商 官网', 'Kotlin coroutines guide')"},"count":{"type":"integer","description":"Optional number of results to return (1-10, default 6)."}},"required":["query"]}"""
+
+        private val http = OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+
+        override suspend fun execute(argumentsJson: String): String = withContext(Dispatchers.IO) {
+            val obj = runCatching { json.parseToJsonElement(argumentsJson).jsonObject }.getOrNull()
+            val query = obj?.get("query")?.jsonPrimitive?.content?.trim().orEmpty()
+            if (query.isEmpty()) return@withContext "error: query is required"
+            val requested = obj?.get("count")?.jsonPrimitive?.intOrNull
+                ?: obj?.get("max_results")?.jsonPrimitive?.intOrNull
+                ?: 6
+            val limit = requested.coerceIn(1, 10)
+            val encoded = WebSearchParser.percentEncodeQuery(query)
+
+            val bingUrls = customBingEndpoints?.map { template ->
+                if (template.contains("{query}")) template.replace("{query}", encoded)
+                else "$template${if ('?' in template) "&" else "?"}q=$encoded&format=rss"
+            } ?: listOf(
+                "https://cn.bing.com/search?q=$encoded&format=rss",
+                "https://www.bing.com/search?q=$encoded&format=rss",
+            )
+            for (endpoint in bingUrls) {
+                val body = fetchBoundedText(endpoint) ?: continue
+                val items = WebSearchParser.parseRssItems(body, limit = limit)
+                if (items.isNotEmpty()) {
+                    return@withContext formatResults(query, items)
+                }
+            }
+
+            val ddgUrl = customDdgEndpoint?.let { template ->
+                if (template.contains("{query}")) template.replace("{query}", encoded)
+                else "$template${if ('?' in template) "&" else "?"}q=$encoded"
+            } ?: "https://html.duckduckgo.com/html/?q=$encoded"
+            val ddgHtml = fetchBoundedText(ddgUrl)
+            if (ddgHtml != null) {
+                val items = WebSearchParser.parseDuckDuckGoHtml(ddgHtml, limit = limit)
+                if (items.isNotEmpty()) {
+                    return@withContext formatResults(query, items)
+                }
+            }
+
+            "No web search results returned for \"$query\". Try refining keywords or answering from existing knowledge."
+        }
+
+        private fun fetchBoundedText(url: String): String? = runCatching {
+            val request = Request.Builder()
+                .url(if (allowLoopbackHttp) url else NetworkSafety.validateSafeHttpUrl(url, requireHttps = true).toString())
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36")
+                .get()
+                .build()
+            val callResp = if (allowLoopbackHttp) {
+                http.newCall(request).execute()
+            } else {
+                NetworkSafety.executeWithSafeRedirects(http, request, requireHttps = true)
+            }
+            callResp.use { resp ->
+                if (resp.code !in 200..299) return@use null
+                val bytes = NetworkSafety.readBoundedBytes(resp, maxBytes = 384 * 1024, failOnExceed = false)
+                String(bytes, Charsets.UTF_8)
+            }
+        }.getOrNull()
+
+        private fun formatResults(query: String, items: List<WebSearchResultItem>): String {
+            val formatted = items.mapIndexed { idx, item ->
+                buildString {
+                    append("${idx + 1}. ${item.title}\n   URL: ${item.link}")
+                    if (item.snippet.isNotBlank()) {
+                        append("\n   摘要: ${item.snippet}")
+                    }
+                }
+            }.joinToString("\n\n")
+            return "Web search results for \"$query\":\n\n$formatted"
+        }
+    }
+}
+
+data class WebSearchResultItem(
+    val title: String,
+    val link: String,
+    val snippet: String,
+)
+
+object WebSearchParser {
+    private val scriptStyleRegex = Regex("""(?is)<(script|style)[^>]*>.*?</\1>""")
+    private val blockBreakRegex = Regex("""(?i)<(br|/p|/div|/tr|/li|/h[1-6])[^>]*>""")
+    private val anyTagRegex = Regex("""<[^>]+>""")
+    private val numericEntityRegex = Regex("""&#(x?[0-9a-fA-F]+);""")
+    private val rssItemRegex = Regex("""(?is)<item\b[^>]*>(.*?)</item>""")
+    private val ddgLinkRegex = Regex("""(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""")
+
+    fun percentEncodeQuery(value: String): String {
+        val bytes = value.toByteArray(Charsets.UTF_8)
+        val out = StringBuilder(bytes.size * 2)
+        for (b in bytes) {
+            val c = b.toInt() and 0xFF
+            val unreserved = (c in 'A'.code..'Z'.code) || (c in 'a'.code..'z'.code) ||
+                (c in '0'.code..'9'.code) || c == '-'.code || c == '_'.code || c == '.'.code || c == '~'.code
+            if (unreserved) out.append(c.toChar())
+            else out.append(String.format(Locale.US, "%%%02X", c))
+        }
+        return out.toString()
+    }
+
+    fun stripMarkupTags(raw: String): String {
+        var text = scriptStyleRegex.replace(raw, " ")
+        text = blockBreakRegex.replace(text, "\n")
+        text = anyTagRegex.replace(text, " ")
+        text = unescapeEntities(text)
+        return text.lines()
+            .map { it.replace(Regex("""[ \t\r]+"""), " ").trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString("\n")
+    }
+
+    private fun unescapeEntities(raw: String): String {
+        val withNumeric = numericEntityRegex.replace(raw) { m ->
+            val token = m.groupValues[1]
+            val cp = if (token.startsWith("x", ignoreCase = true)) {
+                token.substring(1).toIntOrNull(16)
+            } else {
+                token.toIntOrNull(10)
+            }
+            if (cp != null && cp in 0x09..0x10FFFF && Character.isValidCodePoint(cp)) {
+                String(Character.toChars(cp))
+            } else {
+                m.value
+            }
+        }
+        return withNumeric
+            .replace("&nbsp;", " ")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&apos;", "'")
+            .replace("&amp;", "&")
+    }
+
+    private fun extractRssTag(block: String, tag: String): String {
+        val regex = Regex("""(?is)<$tag\b[^>]*>(.*?)</$tag>""")
+        val raw = regex.find(block)?.groupValues?.getOrNull(1).orEmpty().trim()
+        val unwrapped = if (raw.startsWith("<![CDATA[") && raw.endsWith("]]>")) {
+            raw.removePrefix("<![CDATA[").removeSuffix("]]>")
+        } else {
+            raw
+        }
+        return unwrapped
+    }
+
+    fun parseRssItems(xml: String, limit: Int = 8): List<WebSearchResultItem> {
+        val items = mutableListOf<WebSearchResultItem>()
+        for (match in rssItemRegex.findAll(xml)) {
+            if (items.size >= limit) break
+            val block = match.groupValues[1]
+            val title = stripMarkupTags(extractRssTag(block, "title")).replace('\n', ' ').trim()
+            val link = unescapeEntities(extractRssTag(block, "link")).trim()
+            val desc = stripMarkupTags(extractRssTag(block, "description")).replace('\n', ' ').trim().take(260)
+            if (title.isNotEmpty() && link.isNotEmpty()) {
+                items += WebSearchResultItem(title = title, link = link, snippet = desc)
+            }
+        }
+        return items
+    }
+
+    fun parseDuckDuckGoHtml(html: String, limit: Int = 8): List<WebSearchResultItem> {
+        val out = mutableListOf<WebSearchResultItem>()
+        for (match in ddgLinkRegex.findAll(html)) {
+            if (out.size >= limit) break
+            val rawHref = unescapeEntities(match.groupValues[1]).trim()
+            val title = stripMarkupTags(match.groupValues[2]).replace('\n', ' ').trim()
+            if (title.isEmpty() || rawHref.isEmpty()) continue
+            var cleanUrl = rawHref
+            val queryIdx = rawHref.indexOf('?')
+            if (queryIdx >= 0) {
+                val queryPart = rawHref.substring(queryIdx + 1)
+                val uddg = queryPart.split('&')
+                    .mapNotNull { kv ->
+                        val eq = kv.indexOf('=')
+                        if (eq > 0 && kv.substring(0, eq) == "uddg") kv.substring(eq + 1) else null
+                    }
+                    .firstOrNull()
+                if (!uddg.isNullOrBlank()) {
+                    cleanUrl = runCatching { java.net.URLDecoder.decode(uddg, "UTF-8") }.getOrDefault(uddg)
+                }
+            }
+            out += WebSearchResultItem(title = title, link = cleanUrl, snippet = "")
+        }
+        return out
+    }
 }
 
 /**
- * Read-only local tool wrapping [io.github.hakunm.deepseekharness.voice.AndroidLivePlaceService]
- * so normal chat turns (just like iOS `search_places`) can discover real nearby places
- * and deliver interactive map cards inline on the assistant message.
+ * Local tool wrapping [io.github.hakunm.deepseekharness.voice.AndroidLivePlaceService]
+ * so chat turns (gated strictly like iOS v1.3.2 build 10304 `search_places`) can discover real
+ * physical nearby places quickly and attach a compact collapsed bar beneath the assistant reply.
  */
 class SearchPlacesTool(
     private val context: android.content.Context,
@@ -564,7 +783,8 @@ class SearchPlacesTool(
     private val json = Json { ignoreUnknownKeys = true }
 
     override val name = "search_places"
-    override val description = "搜索附近的真实地点、餐厅、咖啡馆、景点或服务场所，返回带距离与导航信息的地点列表"
+    override val description =
+        "Search physical nearby stores, restaurants, cafes, or attractions using real map POI data. ONLY call this tool (at most once per turn) when the user explicitly asks for physical addresses, nearby shops/food, or map navigation. NEVER call this for company background research, general knowledge, or when the user asks not to use maps."
     override val parametersJson =
         """{"type":"object","properties":{"query":{"type":"string","description":"要搜索的地点名称、类型或关键词，例如 咖啡馆、川菜、药店、公园"},"location":{"type":"string","description":"可选的城市、商圈或区域；省略则使用设备当前位置"},"category":{"type":"string","description":"可选类别标签，例如 美食、咖啡、景点"}},"required":["query"]}"""
 
@@ -574,35 +794,27 @@ class SearchPlacesTool(
         if (query.isEmpty()) return@withContext "error: query cannot be empty"
         val location = obj?.get("location")?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotEmpty() }
         val category = obj?.get("category")?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotEmpty() } ?: "地点"
-        val lang = io.github.hakunm.deepseekharness.voice.LiveDetectedLanguage.detectFromTranscript(
-            listOfNotNull(query, location).joinToString(" "),
-        )
-        val result = runCatching {
-            io.github.hakunm.deepseekharness.voice.AndroidLivePlaceService.searchAndEnrichPlaces(
+        val places = runCatching {
+            io.github.hakunm.deepseekharness.voice.AndroidLivePlaceService.searchRealPlaces(
                 context = context.applicationContext,
-                userPrompt = query,
                 query = query,
                 locationQuery = location,
-                categoryLabel = category,
-                replyLanguage = lang,
-                flashRoute = null,
-                chatClient = LocalChatClient(),
+                fallbackCategory = category,
+                maxCount = 3,
             )
-        }.getOrNull()
-        if (result == null || result.places.isEmpty()) {
-            return@withContext "未找到匹配「$query」的附近地点，请补充城市或更具体的关键词。"
+        }.getOrDefault(emptyList())
+        if (places.isEmpty()) {
+            return@withContext "No places matched '$query'; answer concisely or use web_search instead."
         }
-        onPlacesFound(result.places)
+        onPlacesFound(places)
         buildString {
-            appendLine(result.introText)
-            result.places.forEachIndexed { idx, p ->
-                append("${idx + 1}. ${p.name}")
-                p.rating?.let { append(" (评分 ${String.format(Locale.US, "%.1f", it)})") }
-                p.formattedDistance?.let { append(" · 约 $it") }
-                if (p.address.isNotBlank()) append(" · ${p.address}")
-                if (p.summary.isNotBlank()) append(" — ${p.summary}")
+            appendLine("Found ${places.size} places (attached as a collapsed compact bar beneath your reply):")
+            places.forEachIndexed { idx, p ->
+                append("${idx + 1}. ${p.name} (${p.category}) — ${p.address}")
+                p.formattedDistance?.let { append(" [$it]") }
                 appendLine()
             }
+            append("Answer concisely using these results without calling search_places again.")
         }.trimEnd()
     }
 }

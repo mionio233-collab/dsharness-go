@@ -572,4 +572,8 @@
     <string name="plugins_no_matching_installed">일치하는 설치된 플러그인이 없습니다</string>
     <string name="plugins_go_discover">플러그인 탐색</string>
     <string name="plugins_load_failed">불러오기에 실패했습니다. 다시 시도하거나 탐색 탭의 기본 플러그인을 사용하세요</string>
+    <string name="places_compact_more">외 총 %1$d곳</string>
+    <string name="places_compact_navigate">길찾기</string>
+    <string name="stream_reconnecting">네트워크 불안정, 자동 재연결 중 (%1$d회)…</string>
+    <string name="stream_continuing">연결이 복구되어 이어서 출력 중…</string>
 </resources>

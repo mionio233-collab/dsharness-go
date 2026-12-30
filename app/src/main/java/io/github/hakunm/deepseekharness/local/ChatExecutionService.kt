@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import io.github.hakunm.deepseekharness.MainActivity
@@ -69,6 +70,25 @@ object ChatExecution {
 
 class ChatExecutionService : Service() {
     private val executionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    private fun acquireWakeLock() {
+        runCatching {
+            val lock = wakeLock ?: (getSystemService(Context.POWER_SERVICE) as? PowerManager)
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dsharnessgo:chat-stream-keepalive")
+                ?.apply { setReferenceCounted(false) }
+                ?.also { wakeLock = it }
+            lock?.acquire(15L * 60L * 1000L)
+        }
+    }
+
+    private fun releaseWakeLock() {
+        runCatching {
+            val lock = wakeLock ?: return@runCatching
+            if (lock.isHeld) lock.release()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -82,10 +102,20 @@ class ChatExecutionService : Service() {
         drain()
         return START_NOT_STICKY // Never automatically replay paid calls or phone/file side effects.
     }
-    internal fun drain() { ChatExecution.drain(executionScope); refresh() }
+    internal fun drain() {
+        if (ChatExecution.slots.ids().isNotEmpty()) acquireWakeLock()
+        ChatExecution.drain(executionScope)
+        refresh()
+    }
     internal fun refresh() {
-        if (ChatExecution.slots.ids().isEmpty()) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
-        else getSystemService(NotificationManager::class.java).notify(7001, notification())
+        if (ChatExecution.slots.ids().isEmpty()) {
+            releaseWakeLock()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        } else {
+            acquireWakeLock()
+            getSystemService(NotificationManager::class.java).notify(7001, notification())
+        }
     }
     private fun notification(): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
@@ -96,9 +126,15 @@ class ChatExecutionService : Service() {
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).build()
     }
     override fun onTimeout(startId: Int, fgsType: Int) {
+        releaseWakeLock()
         ChatExecution.slots.ids().forEach { ChatExecution.cancel(it) }
         executionScope.cancel(); stopSelf()
     }
-    override fun onDestroy() { ChatExecution.detach(this); executionScope.cancel(); super.onDestroy() }
+    override fun onDestroy() {
+        releaseWakeLock()
+        ChatExecution.detach(this)
+        executionScope.cancel()
+        super.onDestroy()
+    }
     override fun onBind(intent: Intent?): IBinder? = null
 }

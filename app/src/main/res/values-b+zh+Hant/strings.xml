@@ -572,4 +572,8 @@
     <string name="plugins_no_matching_installed">沒有符合的已安裝外掛</string>
     <string name="plugins_go_discover">前往探索外掛</string>
     <string name="plugins_load_failed">載入失敗，請重試；也可返回探索頁使用內建外掛</string>
+    <string name="places_compact_more">等 %1$d 處</string>
+    <string name="places_compact_navigate">導航</string>
+    <string name="stream_reconnecting">網路波動，正在自動重連（第 %1$d 次）…</string>
+    <string name="stream_continuing">網路已恢復，正在續接輸出…</string>
 </resources>

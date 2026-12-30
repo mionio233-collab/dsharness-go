@@ -542,4 +542,8 @@
     <string name="plugins_no_matching_installed">没有匹配的已安装插件</string>
     <string name="plugins_go_discover">去发现插件</string>
     <string name="plugins_load_failed">加载失败，请重试；也可以返回发现页使用内置插件</string>
+    <string name="places_compact_more">等 %1$d 处</string>
+    <string name="places_compact_navigate">导航</string>
+    <string name="stream_reconnecting">网络波动，正在自动重连（第 %1$d 次）…</string>
+    <string name="stream_continuing">网络已恢复，正在续接输出…</string>
 </resources>

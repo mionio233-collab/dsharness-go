@@ -1883,7 +1883,7 @@ private fun HeroScreen(
                                         }
                                         if (!isUser && message.deliveredPlaces.isNotEmpty()) {
                                             Spacer(Modifier.height(6.dp))
-                                            io.github.hakunm.deepseekharness.ui.voice.LivePlaceCardsSection(
+                                            io.github.hakunm.deepseekharness.ui.voice.ChatCompactPlacesBar(
                                                 places = message.deliveredPlaces,
                                                 dark = !DswTheme.colors.isLight,
                                                 onSelectPlace = { selectedPlace = it },

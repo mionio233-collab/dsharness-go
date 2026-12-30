@@ -34,7 +34,7 @@ enum class LocalPermission(@StringRes val labelRes: Int) {
         this == WorkspaceWrite && toolName in WORKSPACE_WRITE_TOOLS
 
     companion object {
-        val READ_ONLY_TOOLS = setOf("read_file", "list_files", "search_files", "search_places")
+        val READ_ONLY_TOOLS = setOf("read_file", "list_files", "search_files")
         val WORKSPACE_WRITE_TOOLS = setOf("write_file", "delete_file", "create_office_document")
         /** 与 LocalTaskScope.phoneTools 一致，另含坐标手势工具。 */
         val PHONE_TOOLS = setOf("phone_observe", "phone_action", "phone_capture", "phone_gesture")

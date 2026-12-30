@@ -1,15 +1,44 @@
 package io.github.hakunm.deepseekharness.local
 
+import kotlinx.coroutines.CancellationException
+import okhttp3.internal.http2.StreamResetException
 import java.io.EOFException
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.ConnectException
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 
 /** Safe transport detail for the UI. The original exception remains available as the cause. */
 internal class LocalNetworkFailure(message: String, cause: IOException) : IOException(message, cause)
+
+/**
+ * Returns true for transient socket resets / screen-off / network-handoff drops that can be safely
+ * recovered at the application streaming layer (parity with iOS `OpenAIChatClient.isTransientNetworkDrop`).
+ * Certificate/handshake errors and user cancellations always return false.
+ */
+internal fun isTransientStreamDrop(failure: Throwable): Boolean {
+    if (failure is CancellationException) return false
+    val root = (failure as? LocalNetworkFailure)?.cause ?: failure
+    if (root is CancellationException) return false
+    if (root is SSLHandshakeException || root is SSLPeerUnverifiedException) return false
+    return when (root) {
+        is EOFException,
+        is SocketTimeoutException,
+        is SocketException,
+        is ConnectException,
+        is UnknownHostException,
+        is StreamResetException,
+        is SSLException,
+        is InterruptedIOException,
+        -> true
+        else -> false
+    }
+}
 
 internal fun providerNetworkFailure(
     failure: IOException,
