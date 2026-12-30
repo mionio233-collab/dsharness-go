@@ -64,7 +64,8 @@ class LocalToolTest {
         server.enqueue(MockResponse().setBody("pong"))
         server.start()
 
-        val result = registry().find("http_get")!!
+        val result = LocalToolRegistry(Files.createTempDirectory("pocket").toFile(), allowLoopbackHttp = true)
+            .find("http_get")!!
             .execute("""{"url":"${server.url("/ping")}"}""")
 
         assertTrue(result, result.contains("HTTP 200"))

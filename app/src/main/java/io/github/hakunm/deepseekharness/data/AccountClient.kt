@@ -140,8 +140,12 @@ class AccountClient(
             .let { json.decodeFromJsonElement(DeviceList.serializer(), it).devices }
 
     suspend fun removeDevice(credential: AccountCredential, deviceId: String) {
-        val safeId = java.net.URLEncoder.encode(deviceId, "UTF-8")
-        request(credential.serverUrl, "/api/v1/devices/$safeId", null, credential.accessToken, "DELETE")
+        val encoded = normalizeServerUrl(credential.serverUrl).toHttpUrl().newBuilder()
+            .addPathSegment("api").addPathSegment("v1").addPathSegment("devices")
+            .addPathSegment(deviceId).build().encodedPath
+        val basePath = normalizeServerUrl(credential.serverUrl).toHttpUrl().encodedPath.trimEnd('/')
+        val relative = if (basePath.isNotEmpty() && encoded.startsWith(basePath)) encoded.removePrefix(basePath) else encoded
+        request(credential.serverUrl, relative, null, credential.accessToken, "DELETE")
     }
 
     suspend fun previewQrLogin(credential: AccountCredential, qr: AccountLoginQr): AccountQrPreview =

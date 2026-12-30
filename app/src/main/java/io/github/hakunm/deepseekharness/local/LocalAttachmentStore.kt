@@ -31,7 +31,7 @@ class LocalAttachmentStore(context: Context) {
                 ?: error("Invalid base64 image data URI")
             return@withContext saveGeneratedImage(decoded.first, requestedName)
         }
-        require(url.startsWith("https://")) { "Only HTTPS image URLs are supported" }
+        val safeUrl = NetworkSafety.validateSafeHttpUrl(url, requireHttps = true)
         val id = UUID.nameUUIDFromBytes(url.toByteArray(Charsets.UTF_8)).toString()
         val existing = File(directory, id)
         val extensionFor = { mime: String -> if (mime == "image/jpeg") "jpg" else mime.substringAfterLast('/').ifBlank { "png" } }
@@ -49,14 +49,15 @@ class LocalAttachmentStore(context: Context) {
                 existing.absolutePath,
             )
         }
-        val client = okhttp3.OkHttpClient.Builder().connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build()
-        client.newCall(okhttp3.Request.Builder().url(url).get().build()).execute().use { response ->
+        val request = okhttp3.Request.Builder().url(safeUrl).get().build()
+        NetworkSafety.executeWithSafeRedirects(remoteImageHttp, request, requireHttps = true).use { response ->
             check(response.isSuccessful) { "Remote image HTTP ${response.code}" }
-            val body = response.body ?: error("Remote image response is empty")
-            require(body.contentLength() <= 20L * 1024 * 1024 || body.contentLength() == -1L)
-            val bytes = body.bytes()
-            require(bytes.size in 1..20 * 1024 * 1024)
+            val ct = response.header("Content-Type").orEmpty().lowercase()
+            require(!ct.contains("text/html") && !ct.contains("application/json")) {
+                "Remote response is not an image ($ct)"
+            }
+            val bytes = NetworkSafety.readBoundedBytes(response, maxBytes = 15 * 1024 * 1024, failOnExceed = true)
+            require(bytes.isNotEmpty()) { "Remote image response is empty" }
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             val mime = bounds.outMimeType
@@ -400,6 +401,14 @@ class LocalAttachmentStore(context: Context) {
     private data class NormalizedFile(val file: File, val mimeType: String)
 
     companion object {
+        private val remoteImageHttp: okhttp3.OkHttpClient by lazy {
+            okhttp3.OkHttpClient.Builder()
+                .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
+        }
         const val MAX_BYTES_PER_ATTACHMENT = 25L * 1024 * 1024
         const val MAX_TEXT_BYTES = 20 * 1024
         const val MAX_ATTACHMENTS_PER_MESSAGE = 4

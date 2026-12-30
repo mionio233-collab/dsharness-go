@@ -84,9 +84,9 @@ internal fun ConversationTerminalPanel(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val sandboxRoot = remember(context, workspaceName) {
-        val base = File(context.filesDir, "local-workspaces").apply { mkdirs() }
-        if (!workspaceName.isNullOrBlank()) File(base, workspaceName).apply { mkdirs() } else base
+        resolveTerminalWorkspaceRoot(context.filesDir, workspaceName)
     }
+    var tabCwds by remember(sandboxRoot) { mutableStateOf(mapOf("tab-1" to sandboxRoot)) }
     var tabs by remember(workspaceName, remoteConnected) {
         mutableStateOf(
             listOf(
@@ -151,20 +151,30 @@ internal fun ConversationTerminalPanel(
             }
             return
         }
+        val tabId = currentTab.id
+        val currentWorkDir = tabCwds[tabId] ?: sandboxRoot
         scope.launch {
-            val (stdout, stderr, code) = withContext(Dispatchers.IO) {
-                runLocalSandboxShell(cmd, sandboxRoot)
+            val result = withContext(Dispatchers.IO) {
+                runLocalSandboxCommand(cmd, sandboxRoot, currentWorkDir)
+            }
+            if (result.newWorkDir != null) {
+                tabCwds = tabCwds + (tabId to result.newWorkDir)
             }
             updateActiveTab { tab ->
-                var next = tab
-                stdout.lines().filter { it.isNotEmpty() }.take(120).forEach { line ->
+                var next = if (result.newWorkDir != null) {
+                    val relCwd = result.newWorkDir.relativeTo(sandboxRoot).path.replace(File.separatorChar, '/')
+                    tab.copy(cwd = if (relCwd.isBlank()) sandboxRoot.name else "${sandboxRoot.name}/$relCwd")
+                } else {
+                    tab
+                }
+                result.stdout.lines().filter { it.isNotEmpty() }.take(120).forEach { line ->
                     next = next.appendLine(TerminalLine(UUID.randomUUID().toString(), TerminalLineKind.STDOUT, line))
                 }
-                stderr.lines().filter { it.isNotEmpty() }.take(60).forEach { line ->
+                result.stderr.lines().filter { it.isNotEmpty() }.take(60).forEach { line ->
                     next = next.appendLine(TerminalLine(UUID.randomUUID().toString(), TerminalLineKind.STDERR, line))
                 }
-                if (stdout.isBlank() && stderr.isBlank()) {
-                    next = next.appendLine(TerminalLine(UUID.randomUUID().toString(), TerminalLineKind.SYSTEM, "(exit $code)"))
+                if (result.stdout.isBlank() && result.stderr.isBlank() && result.newWorkDir == null) {
+                    next = next.appendLine(TerminalLine(UUID.randomUUID().toString(), TerminalLineKind.SYSTEM, "(exit ${result.exitCode})"))
                 }
                 next.copy(running = false)
             }
@@ -192,8 +202,10 @@ internal fun ConversationTerminalPanel(
             DswGlassButton(
                 onClick = {
                     val nextNum = tabs.size + 1
+                    val newId = "tab-$nextNum"
+                    tabCwds = tabCwds + (newId to sandboxRoot)
                     tabs = tabs + TerminalTab(
-                        id = "tab-$nextNum",
+                        id = newId,
                         title = "沙箱 #$nextNum",
                         cwd = sandboxRoot.name,
                         remote = false,
@@ -357,18 +369,264 @@ internal fun ConversationTerminalPanel(
     }
 }
 
-private fun runLocalSandboxShell(command: String, workDir: File): Triple<String, String, Int> = runCatching {
-    val process = ProcessBuilder("/system/bin/sh", "-c", command)
-        .directory(workDir)
-        .start()
-    val finished = process.waitFor(8, TimeUnit.SECONDS)
-    if (!finished) {
-        process.destroyForcibly()
-        return Triple("", "命令执行超过 8 秒已自动终止", 124)
+internal data class SandboxCommandResult(
+    val stdout: String,
+    val stderr: String,
+    val exitCode: Int,
+    val newWorkDir: File? = null,
+)
+
+internal fun resolveTerminalWorkspaceRoot(filesDir: File, workspaceName: String?): File {
+    val base = File(filesDir, "pocket").apply { mkdirs() }.canonicalFile
+    val name = workspaceName?.trim().orEmpty()
+    if (name.isEmpty() || name == "." || name == ".." || name.length > 40 ||
+        name.endsWith('.') || name.endsWith(' ') ||
+        name.any { it.code < 32 || it in "<>:\"/\\|?*" }
+    ) {
+        return base
     }
-    val out = process.inputStream.bufferedReader().use { it.readText().take(16_384) }
-    val err = process.errorStream.bufferedReader().use { it.readText().take(8_192) }
-    Triple(out, err, process.exitValue())
+    return runCatching {
+        val candidate = File(base, name)
+        io.github.hakunm.deepseekharness.local.NetworkSafety.assertContainedWithoutSymlinkEscape(base, candidate, name)
+        candidate.apply { mkdirs() }.canonicalFile.takeIf { it.parentFile == base } ?: base
+    }.getOrDefault(base)
+}
+
+internal fun tokenizeSandboxCommand(raw: String): List<String> {
+    val out = mutableListOf<String>()
+    val cur = StringBuilder()
+    var quote: Char? = null
+    var escaped = false
+    for (ch in raw.trim()) {
+        if (escaped) {
+            cur.append(ch)
+            escaped = false
+            continue
+        }
+        if (ch == '\\' && quote != '\'') {
+            escaped = true
+            continue
+        }
+        if (quote != null) {
+            if (ch == quote) quote = null else cur.append(ch)
+        } else {
+            when {
+                ch == '\'' || ch == '"' -> quote = ch
+                ch.isWhitespace() -> if (cur.isNotEmpty()) {
+                    out += cur.toString()
+                    cur.setLength(0)
+                }
+                else -> cur.append(ch)
+            }
+        }
+    }
+    if (cur.isNotEmpty()) out += cur.toString()
+    return out
+}
+
+private fun resolveSandboxPath(sandboxRoot: File, workDir: File, rawPath: String): File {
+    val root = sandboxRoot.canonicalFile
+    val cleaned = rawPath.trim()
+    val candidate = when {
+        cleaned.isEmpty() || cleaned == "." -> workDir
+        cleaned == "~" || cleaned == "/" -> root
+        cleaned.startsWith("~/") -> File(root, cleaned.removePrefix("~/"))
+        cleaned.startsWith("/") -> File(root, cleaned.trimStart('/'))
+        else -> File(workDir, cleaned)
+    }
+    io.github.hakunm.deepseekharness.local.NetworkSafety.assertContainedWithoutSymlinkEscape(root, candidate, rawPath)
+    return candidate.canonicalFile
+}
+
+/**
+ * Pure Kotlin in-process sandboxed terminal executor (mirrors iOS `LocalToolEngine.runTerminalCommand`).
+ * Never invokes `/system/bin/sh` and enforces strict canonical + symlink containment inside [sandboxRoot].
+ */
+internal fun runLocalSandboxCommand(
+    command: String,
+    sandboxRoot: File,
+    workDir: File = sandboxRoot,
+): SandboxCommandResult = runCatching {
+    val root = sandboxRoot.canonicalFile.apply { mkdirs() }
+    val cwd = runCatching {
+        io.github.hakunm.deepseekharness.local.NetworkSafety.assertContainedWithoutSymlinkEscape(root, workDir)
+        workDir.canonicalFile.takeIf { it.isDirectory } ?: root
+    }.getOrDefault(root)
+
+    val tokens = tokenizeSandboxCommand(command)
+    if (tokens.isEmpty()) return SandboxCommandResult("", "", 0)
+    val cmd = tokens.first()
+    val args = tokens.drop(1)
+
+    when (cmd) {
+        "help" -> SandboxCommandResult(
+            "内置沙箱支持命令：pwd, ls, cd, cat, head, tail, wc, find, grep, mkdir, touch, rm, echo, env, clear, help\n（所有路径均严格限制在当前工作区沙箱内，禁止执行任意系统 Shell）",
+            "",
+            0,
+        )
+        "pwd" -> {
+            val rel = cwd.relativeTo(root).path.replace(File.separatorChar, '/')
+            SandboxCommandResult(if (rel.isEmpty()) "/${root.name}" else "/${root.name}/$rel", "", 0)
+        }
+        "echo" -> SandboxCommandResult(args.joinToString(" "), "", 0)
+        "env" -> {
+            val rel = cwd.relativeTo(root).path.replace(File.separatorChar, '/')
+            val pwdStr = if (rel.isEmpty()) "/${root.name}" else "/${root.name}/$rel"
+            SandboxCommandResult("PWD=$pwdStr\nHOME=/${root.name}\nSHELL=dsh-sandbox", "", 0)
+        }
+        "cd" -> {
+            val targetArg = args.firstOrNull().orEmpty().ifBlank { "~" }
+            val target = resolveSandboxPath(root, cwd, targetArg)
+            if (!target.isDirectory) return SandboxCommandResult("", "cd: not a directory: $targetArg", 1)
+            SandboxCommandResult("", "", 0, newWorkDir = target)
+        }
+        "ls" -> {
+            val showAll = args.any { it.startsWith("-") && 'a' in it }
+            val longFmt = args.any { it.startsWith("-") && 'l' in it }
+            val pathArg = args.firstOrNull { !it.startsWith("-") }.orEmpty()
+            val dir = resolveSandboxPath(root, cwd, pathArg)
+            if (!dir.exists()) return SandboxCommandResult("", "ls: no such file or directory: $pathArg", 1)
+            if (dir.isFile) {
+                val line = if (longFmt) "${dir.length()}B\t${dir.name}" else dir.name
+                return SandboxCommandResult(line, "", 0)
+            }
+            val entries = dir.listFiles().orEmpty()
+                .filter { showAll || !it.name.startsWith(".") }
+                .sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase() })
+            val out = entries.joinToString("\n") { f ->
+                val label = if (f.isDirectory) "${f.name}/" else f.name
+                if (longFmt) "${if (f.isDirectory) "dir" else "${f.length()}B"}\t$label" else label
+            }.ifEmpty { "(empty)" }
+            SandboxCommandResult(out, "", 0)
+        }
+        "cat", "head", "tail", "wc" -> {
+            val pathArg = args.lastOrNull { !it.startsWith("-") }
+                ?: return SandboxCommandResult("", "$cmd: missing file operand", 1)
+            val file = resolveSandboxPath(root, cwd, pathArg)
+            if (!file.isFile) return SandboxCommandResult("", "$cmd: no such file: $pathArg", 1)
+            val maxBytes = 64 * 1024
+            val bytes = file.inputStream().use { input ->
+                val len = minOf(file.length().coerceAtLeast(0L), maxBytes.toLong()).toInt()
+                val buf = ByteArray(len)
+                var off = 0
+                while (off < len) {
+                    val r = input.read(buf, off, len - off)
+                    if (r <= 0) break
+                    off += r
+                }
+                if (off == buf.size) buf else buf.copyOf(off)
+            }
+            val text = String(bytes, Charsets.UTF_8)
+            val lines = text.lines()
+            val out = when (cmd) {
+                "cat" -> text.take(16_384)
+                "head" -> lines.take(20).joinToString("\n").take(16_384)
+                "tail" -> lines.takeLast(20).joinToString("\n").take(16_384)
+                else -> "${lines.size} lines, ${text.split(Regex("\\s+")).count { it.isNotEmpty() }} words, ${file.length()} bytes $pathArg"
+            }
+            SandboxCommandResult(out, "", 0)
+        }
+        "find" -> {
+            val pathArg = args.firstOrNull { !it.startsWith("-") }.orEmpty()
+            val nameIdx = args.indexOf("-name")
+            val namePattern = if (nameIdx >= 0) args.getOrNull(nameIdx + 1) else null
+            val start = resolveSandboxPath(root, cwd, pathArg)
+            if (!start.exists()) return SandboxCommandResult("", "find: no such path: $pathArg", 1)
+            val hits = mutableListOf<String>()
+            fun walk(dir: File, depth: Int) {
+                if (depth > 6 || hits.size >= 200) return
+                for (child in dir.listFiles().orEmpty().sortedBy { it.name }) {
+                    if (hits.size >= 200) return
+                    val safe = runCatching {
+                        io.github.hakunm.deepseekharness.local.NetworkSafety.assertContainedWithoutSymlinkEscape(root, child)
+                        true
+                    }.getOrDefault(false)
+                    if (!safe) continue
+                    val rel = child.canonicalFile.relativeTo(root).path.replace(File.separatorChar, '/')
+                    val matches = namePattern == null || child.name.contains(namePattern.replace("*", ""), ignoreCase = true)
+                    if (matches) hits += if (child.isDirectory) "$rel/" else rel
+                    if (child.isDirectory) walk(child, depth + 1)
+                }
+            }
+            if (start.isDirectory) walk(start, 1) else hits += start.relativeTo(root).path.replace(File.separatorChar, '/')
+            SandboxCommandResult(hits.joinToString("\n").ifEmpty { "(no matches)" }, "", 0)
+        }
+        "grep" -> {
+            val nonFlags = args.filterNot { it.startsWith("-") }
+            val query = nonFlags.firstOrNull() ?: return SandboxCommandResult("", "grep: missing pattern", 1)
+            val targetArg = nonFlags.getOrNull(1).orEmpty()
+            val target = resolveSandboxPath(root, cwd, targetArg)
+            val hits = mutableListOf<String>()
+            fun scanFile(f: File) {
+                if (hits.size >= 80 || !f.isFile || f.length() > 512 * 1024L) return
+                val rel = f.canonicalFile.relativeTo(root).path.replace(File.separatorChar, '/')
+                runCatching {
+                    f.readLines(Charsets.UTF_8).forEachIndexed { idx, line ->
+                        if (hits.size < 80 && line.contains(query, ignoreCase = true)) {
+                            hits += "$rel:${idx + 1}: ${line.trim().take(140)}"
+                        }
+                    }
+                }
+            }
+            fun scanDir(d: File, depth: Int) {
+                if (depth > 5 || hits.size >= 80) return
+                for (child in d.listFiles().orEmpty().sortedBy { it.name }) {
+                    val safe = runCatching {
+                        io.github.hakunm.deepseekharness.local.NetworkSafety.assertContainedWithoutSymlinkEscape(root, child)
+                        true
+                    }.getOrDefault(false)
+                    if (!safe) continue
+                    if (child.isDirectory) scanDir(child, depth + 1) else scanFile(child)
+                }
+            }
+            if (target.isDirectory) scanDir(target, 1) else scanFile(target)
+            SandboxCommandResult(hits.joinToString("\n").ifEmpty { "(no matches)" }, "", 0)
+        }
+        "mkdir" -> {
+            val pathArg = args.lastOrNull { !it.startsWith("-") }
+                ?: return SandboxCommandResult("", "mkdir: missing operand", 1)
+            val target = resolveSandboxPath(root, cwd, pathArg)
+            if (target.exists() && target.isDirectory) return SandboxCommandResult("", "", 0)
+            if (target.mkdirs()) SandboxCommandResult("created $pathArg", "", 0)
+            else SandboxCommandResult("", "mkdir: failed to create $pathArg", 1)
+        }
+        "touch" -> {
+            val pathArg = args.lastOrNull { !it.startsWith("-") }
+                ?: return SandboxCommandResult("", "touch: missing file operand", 1)
+            val candidate = if (pathArg.startsWith("/")) File(root, pathArg.trimStart('/')) else File(cwd, pathArg)
+            io.github.hakunm.deepseekharness.local.NetworkSafety.assertContainedWithoutSymlinkEscape(root, candidate, pathArg)
+            if (java.nio.file.Files.isSymbolicLink(candidate.toPath())) {
+                return SandboxCommandResult("", "touch: refusing to write through symlink: $pathArg", 1)
+            }
+            candidate.parentFile?.mkdirs()
+            if (!candidate.exists()) {
+                io.github.hakunm.deepseekharness.local.SafeFileImporter.writeBytesAtomically(candidate, ByteArray(0))
+            } else {
+                candidate.setLastModified(System.currentTimeMillis())
+            }
+            SandboxCommandResult("", "", 0)
+        }
+        "rm" -> {
+            val recursive = args.any { it.startsWith("-") && ('r' in it || 'R' in it) }
+            val pathArg = args.lastOrNull { !it.startsWith("-") }
+                ?: return SandboxCommandResult("", "rm: missing operand", 1)
+            val target = resolveSandboxPath(root, cwd, pathArg)
+            if (target == root) return SandboxCommandResult("", "rm: refusing to remove sandbox root", 1)
+            if (!target.exists()) return SandboxCommandResult("", "rm: no such file: $pathArg", 1)
+            val ok = if (target.isDirectory) {
+                if (recursive) target.deleteRecursively() else target.delete()
+            } else {
+                target.delete()
+            }
+            if (ok) SandboxCommandResult("removed $pathArg", "", 0)
+            else SandboxCommandResult("", "rm: failed to remove $pathArg (use -r for non-empty dir)", 1)
+        }
+        else -> SandboxCommandResult(
+            "",
+            "sandbox: 不支持的命令 \"$cmd\"。输入 help 查看允许的工作区沙箱命令。",
+            127,
+        )
+    }
 }.getOrElse {
-    Triple("", it.message ?: "无法执行命令", -1)
+    SandboxCommandResult("", it.message ?: "无法执行命令", 1)
 }

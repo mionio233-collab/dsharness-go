@@ -714,6 +714,14 @@ class LocalModeController(
                 .thenByDescending { it.id },
         )
 
+    private fun mergeHydratedMessages(diskMessages: List<LocalMessage>, inMemoryMessages: List<LocalMessage>): List<LocalMessage> {
+        if (inMemoryMessages.isEmpty()) return diskMessages
+        if (diskMessages.isEmpty()) return inMemoryMessages
+        val seen = diskMessages.mapTo(HashSet()) { Triple(it.role, it.timestampMillis, it.content) }
+        val extra = inMemoryMessages.filter { Triple(it.role, it.timestampMillis, it.content) !in seen }
+        return if (extra.isEmpty()) diskMessages else diskMessages + extra
+    }
+
     /** Loads a lazy session body from disk; removes write-protection ONLY when read succeeds with matching ID. */
     fun hydrateSessionIfNeeded(id: String): LocalSession? {
         val current = sessions.find { it.id == id } ?: return null
@@ -721,6 +729,7 @@ class LocalModeController(
         val loaded = diskStore.loadConversation(id) ?: return null
         if (loaded.id != id) return null
         unhydratedSessionIds.remove(id)
+        val mergedMessages = mergeHydratedMessages(loaded.messages, current.messages)
         val merged = loaded.copy(
             title = if (current.updatedAt >= loaded.updatedAt) current.title else loaded.title,
             pinned = if (current.updatedAt >= loaded.updatedAt) current.pinned else loaded.pinned,
@@ -728,9 +737,13 @@ class LocalModeController(
             customTitle = if (current.updatedAt >= loaded.updatedAt) current.customTitle else loaded.customTitle,
             workspace = if (current.updatedAt >= loaded.updatedAt) current.workspace else loaded.workspace,
             taskMode = if (current.updatedAt >= loaded.updatedAt) current.taskMode else loaded.taskMode,
+            messages = mergedMessages,
             updatedAt = maxOf(current.updatedAt, loaded.updatedAt),
         )
         sessions = sortSessions(sessions.filterNot { it.id == id } + merged)
+        if (currentId == id && messages != mergedMessages) {
+            messages = mergeHydratedMessages(mergedMessages, messages)
+        }
         return merged
     }
 
@@ -1564,12 +1577,15 @@ class LocalModeController(
                                 runCatching { attachmentStore.copyToWorkspace(att, workspaceDir) }.getOrDefault(att)
                             } else att
                         }
-                        val remoteAttachments = imageUrlsInReply(completion.content).mapNotNull { url ->
-                            runCatching {
-                                val saved = attachmentStore.saveRemoteImage(url, generatedNameFromPrompt(completion.content))
-                                if (canWriteWorkspace) attachmentStore.copyToWorkspace(saved, workspaceDir) else saved
-                            }.getOrNull()
-                        }
+                        val allowRemoteImageDownload = permission != LocalPermission.ReadOnly && taskMode != LocalTaskMode.ChatOnly
+                        val remoteAttachments = imageUrlsInReply(completion.content)
+                            .filter { allowRemoteImageDownload || it.startsWith("data:image/", ignoreCase = true) }
+                            .mapNotNull { url ->
+                                runCatching {
+                                    val saved = attachmentStore.saveRemoteImage(url, generatedNameFromPrompt(completion.content))
+                                    if (canWriteWorkspace) attachmentStore.copyToWorkspace(saved, workspaceDir) else saved
+                                }.getOrNull()
+                            }
                         working = working.dropLast(1) + working.last().copy(
                             attachments = listOfNotNull(persistedGenerated) + remoteAttachments + deliveries,
                             deliveredPlaces = deliveredPlaces.toList(),
@@ -2062,6 +2078,7 @@ class LocalModeController(
                             val cleanedMsgs = loaded.messages.map { m ->
                                 if (m.runStatus == "running") m.copy(runStatus = "interrupted", interrupted = true) else m
                             }
+                            val mergedMsgs = mergeHydratedMessages(cleanedMsgs, cur.messages)
                             loaded.copy(
                                 title = if (cur.updatedAt >= loaded.updatedAt) cur.title else loaded.title,
                                 pinned = if (cur.updatedAt >= loaded.updatedAt) cur.pinned else loaded.pinned,
@@ -2072,7 +2089,7 @@ class LocalModeController(
                                     if (cur.updatedAt >= loaded.updatedAt) cur.taskMode else loaded.taskMode,
                                     legacyConsent,
                                 ),
-                                messages = cleanedMsgs,
+                                messages = mergedMsgs,
                                 updatedAt = maxOf(cur.updatedAt, loaded.updatedAt),
                             )
                         }

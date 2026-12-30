@@ -28,8 +28,11 @@ class AccountRepository(
     suspend fun login(server: String, account: String, password: String): AccountOverview =
         withContext(NonCancellable + Dispatchers.IO) {
             val session = client.login(server, account, password, androidDeviceLabel(), store.installationId())
-            val gen = AccountStore.authGeneration.incrementAndGet()
-            commitSession(server, session, expectedGen = gen, forceNewSession = true)
+            val gen = synchronized(credentialCommitLock) {
+                val nextGen = AccountStore.authGeneration.incrementAndGet()
+                commitSession(server, session, expectedGen = nextGen, forceNewSession = true)
+                nextGen
+            }
             overviewForGeneration(gen)
         }
 
@@ -42,8 +45,11 @@ class AccountRepository(
         proof: String = "",
     ): AccountOverview = withContext(NonCancellable + Dispatchers.IO) {
         val session = client.register(server, username, email, password, nickname, store.installationId(), proof)
-        val gen = AccountStore.authGeneration.incrementAndGet()
-        commitSession(server, session, expectedGen = gen, forceNewSession = true)
+        val gen = synchronized(credentialCommitLock) {
+            val nextGen = AccountStore.authGeneration.incrementAndGet()
+            commitSession(server, session, expectedGen = nextGen, forceNewSession = true)
+            nextGen
+        }
         overviewForGeneration(gen)
     }
 
@@ -399,6 +405,8 @@ class AccountRepository(
     private fun expireSessionIfSameGeneration(oldCredential: AccountCredential, expectedGen: Long) {
         synchronized(credentialCommitLock) {
             if (AccountStore.authGeneration.get() != expectedGen) return
+            val current = store.load()
+            if (current != null && current.accessToken != oldCredential.accessToken) return
             store.clear()
             invalidateRelayCache()
             AccountStore.markExpired(oldCredential)

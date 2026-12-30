@@ -374,8 +374,18 @@ private fun DshInAppFileViewerScreen(
                 when (target) {
                     is InAppViewerTarget.LocalFile -> {
                         val shared = withContext(Dispatchers.IO) {
-                            val dir = File(context.cacheDir, "shared_deliveries").apply { mkdirs() }
-                            File(dir, target.displayTitle).also { target.file.copyTo(it, overwrite = true) }
+                            val dir = File(context.cacheDir, "shared_deliveries").apply { mkdirs() }.canonicalFile
+                            val safeName = target.displayTitle
+                                .substringAfterLast('/')
+                                .substringAfterLast('\\')
+                                .replace(Regex("[^\\p{L}\\p{N}._ -]"), "_")
+                                .replace("..", "_")
+                                .trim()
+                                .take(96)
+                                .ifBlank { target.file.name.ifBlank { "shared-file" } }
+                            val dest = File(dir, safeName).canonicalFile
+                            require(dest.parentFile == dir) { "Invalid share filename" }
+                            dest.also { target.file.copyTo(it, overwrite = true) }
                         }
                         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", shared)
                         val intent = Intent(Intent.ACTION_SEND).apply {

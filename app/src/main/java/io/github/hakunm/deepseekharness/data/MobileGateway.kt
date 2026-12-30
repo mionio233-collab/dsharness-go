@@ -91,7 +91,7 @@ class MobilePairing(val origin: String, val instanceId: String, val token: Strin
             val ca = obj["ca"]?.takeUnless { it == JsonNull }?.jsonPrimitive?.content?.takeUnless { it.isBlank() }
             ca?.let { validateCa(it, instance) }
             MobilePairing(legacyOrigin, instance, token, ca,
-                requiresCa = ca != null || (obj["ca"] == null && privateGatewayHost(legacyOrigin.toHttpUrl().host)))
+                requiresCa = ca != null || privateGatewayHost(legacyOrigin.toHttpUrl().host))
         } catch (_: Exception) {
             throw IllegalArgumentException("Invalid mobile pairing key. Copy the complete key or link from Mobile Access. / 移动访问配对信息无效，请重新复制完整密钥或链接。")
         }
@@ -175,17 +175,22 @@ private fun fetchGatewayCa(origin: String, instance: String): String {
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS)
         .build()
     val request = Request.Builder().url("$origin/mobile-access/ca.cer").get().build()
-    bootstrap.newCall(request).execute().use { response ->
-        if (response.code == 404) throw IOException("Gateway CA is unavailable. / 网关 CA 证书不可用。")
-        if (!response.isSuccessful) throw IOException("Gateway CA failed (HTTP ${response.code}) / 网关 CA 获取失败")
-        val source = response.body?.source() ?: throw IOException("Empty gateway CA response")
-        val buffer = okio.Buffer()
-        while (buffer.size <= 16384) {
-            if (source.read(buffer, 16385 - buffer.size) == -1L) break
+    try {
+        bootstrap.newCall(request).execute().use { response ->
+            if (response.code == 404) throw IOException("Gateway CA is unavailable. / 网关 CA 证书不可用。")
+            if (!response.isSuccessful) throw IOException("Gateway CA failed (HTTP ${response.code}) / 网关 CA 获取失败")
+            val source = response.body?.source() ?: throw IOException("Empty gateway CA response")
+            val buffer = okio.Buffer()
+            while (buffer.size <= 16384) {
+                if (source.read(buffer, 16385 - buffer.size) == -1L) break
+            }
+            require(buffer.size <= 16384) { "Gateway CA response too large" }
+            val bytes = buffer.readByteArray()
+            return Base64.getEncoder().encodeToString(bytes).also { encoded -> validateCa(encoded, instance) }
         }
-        require(buffer.size <= 16384) { "Gateway CA response too large" }
-        val bytes = buffer.readByteArray()
-        return Base64.getEncoder().encodeToString(bytes).also { encoded -> validateCa(encoded, instance) }
+    } finally {
+        runCatching { bootstrap.dispatcher.executorService.shutdown() }
+        runCatching { bootstrap.connectionPool.evictAll() }
     }
 }
 
@@ -276,7 +281,8 @@ class MobileGateway private constructor(
         // Do not evict the HTTP connection pool here: this close path can run on the UI thread
         // when a restore fails, and evicting a live TLS socket writes a close_notify packet,
         // which StrictMode rejects as NetworkOnMainThreadException. Idle sockets age out on
-        // their own; closing the relay proxy releases the relay side.
+        // their own; shutting down the dispatcher releases idle threads safely without socket I/O.
+        runCatching { http.dispatcher.executorService.shutdown() }
         relayProxy?.close()
     }
 

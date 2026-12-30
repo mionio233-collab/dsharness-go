@@ -199,12 +199,20 @@ private fun buildSvgWrapperHtml(svgUrl: String, backdrop: SvgBackdropMode): Stri
     """.trimIndent()
 }
 
+private val BLOCKED_BROWSER_SCHEMES = setOf("file", "javascript", "content", "data", "blob", "intent")
+private val ALLOWED_EXTERNAL_SCHEMES = setOf("mailto", "tel", "geo", "androidamap", "baidumap", "qqmap")
+
 private fun normalizeBrowserUrl(input: String): String {
     val trimmed = input.trim()
     if (trimmed.isEmpty()) return ""
-    if (trimmed.startsWith("http://", ignoreCase = true) ||
-        trimmed.startsWith("https://", ignoreCase = true)
-    ) return trimmed
+    val colonIdx = trimmed.indexOf(':')
+    if (colonIdx > 0) {
+        val scheme = trimmed.substring(0, colonIdx).lowercase(Locale.ROOT)
+        if (scheme == "http" || scheme == "https") return trimmed
+        if (scheme in BLOCKED_BROWSER_SCHEMES || scheme.all { it.isLetterOrDigit() || it in "+-." }) {
+            return ""
+        }
+    }
     return if ('.' in trimmed && ' ' !in trimmed) {
         "https://$trimmed"
     } else {
@@ -502,17 +510,19 @@ internal fun InAppWebBrowserView(
                                         view: WebView?,
                                         request: WebResourceRequest?,
                                     ): Boolean {
-                                        val nextUrl = request?.url?.toString().orEmpty()
+                                        val uri = request?.url ?: return false
+                                        val nextUrl = uri.toString()
                                         if (nextUrl.isBlank()) return false
-                                        if (nextUrl.startsWith("http://", true) ||
-                                            nextUrl.startsWith("https://", true) ||
-                                            nextUrl.startsWith("about:", true) ||
-                                            nextUrl.startsWith("data:", true) ||
-                                            nextUrl.startsWith("blob:", true)
-                                        ) {
-                                            return false // Keep navigation inside our built-in browser!
+                                        val scheme = uri.scheme?.lowercase(Locale.ROOT).orEmpty()
+                                        if (scheme == "http" || scheme == "https" || nextUrl.equals("about:blank", ignoreCase = true)) {
+                                            return false // Keep safe navigation inside our built-in browser.
                                         }
-                                        onOpenExternalUrl(nextUrl)
+                                        if (scheme in BLOCKED_BROWSER_SCHEMES) {
+                                            return true // Block file/javascript/content/data/blob/intent schemes.
+                                        }
+                                        if (scheme in ALLOWED_EXTERNAL_SCHEMES) {
+                                            onOpenExternalUrl(nextUrl)
+                                        }
                                         return true
                                     }
 

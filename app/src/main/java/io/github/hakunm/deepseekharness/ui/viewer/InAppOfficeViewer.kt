@@ -171,11 +171,19 @@ private fun InAppWordContentView(
             factory = { ctx ->
                 WebView(ctx).apply {
                     settings.javaScriptEnabled = false
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
                     settings.builtInZoomControls = true
                     settings.displayZoomControls = false
                     settings.useWideViewPort = false
                     settings.loadWithOverviewMode = true
                     settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                    webViewClient = object : android.webkit.WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView?,
+                            request: android.webkit.WebResourceRequest?,
+                        ): Boolean = true
+                    }
                     setBackgroundColor(if (isLight) android.graphics.Color.WHITE else android.graphics.Color.parseColor("#111827"))
                 }
             },

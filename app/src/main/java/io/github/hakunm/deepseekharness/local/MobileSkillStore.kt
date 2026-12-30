@@ -22,6 +22,16 @@ class MobileSkillStore(context: Context) {
         "[Installed user skill: ${it.name}]\n${it.readText().take(12000)}"
     } + "\n\n" + plugins.instructions() + "\n\n" + GO_PLUGIN_AUTHORING_INSTRUCTION).take(75000)
     }
+    private companion object {
+        val sharedHttp: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .callTimeout(30, TimeUnit.SECONDS)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
+        }
+    }
+
     suspend fun install(source: String): String = withContext(Dispatchers.IO) {
         val raw = source.trim()
         val url = when {
@@ -33,15 +43,11 @@ class MobileSkillStore(context: Context) {
             }
             else -> raw
         }
-        require(url.startsWith("https://")) { "请输入 HTTPS SKILL.md 地址或 GitHub 仓库地址" }
-        val http = OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build()
-        val text = http.newCall(Request.Builder().url(url).get().build()).execute().use { response ->
+        val safeUrl = NetworkSafety.validateSafeHttpUrl(url, requireHttps = true)
+        val text = NetworkSafety.executeWithSafeRedirects(sharedHttp, Request.Builder().url(safeUrl).get().build(), requireHttps = true).use { response ->
             check(response.isSuccessful) { "下载 HTTP ${response.code}；请指定仓库中 SKILL.md 的完整地址" }
-            val buffer = okio.Buffer()
-            val input = response.body?.source() ?: error("文档为空")
-            while (buffer.size <= 65536) { if (input.read(buffer, 65537 - buffer.size) == -1L) break }
-            require(buffer.size <= 65536) { "技能文档超过 64 KB" }
-            buffer.readUtf8()
+            val bytes = NetworkSafety.readBoundedBytes(response, maxBytes = 65536, failOnExceed = true)
+            String(bytes, Charsets.UTF_8)
         }
         require(text.isNotBlank() && !text.trimStart().startsWith("<!DOCTYPE", true)) { "不是有效技能文档" }
         val id = MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }.take(16)

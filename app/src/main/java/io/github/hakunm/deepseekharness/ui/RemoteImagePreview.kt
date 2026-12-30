@@ -66,7 +66,46 @@ private val bareImageUrlPattern = Regex(
 private val remoteImageClient = OkHttpClient.Builder()
     .connectTimeout(15, TimeUnit.SECONDS)
     .readTimeout(30, TimeUnit.SECONDS)
+    .followRedirects(false)
+    .followSslRedirects(false)
     .build()
+
+private const val MAX_REMOTE_IMAGE_BYTES = 15 * 1024 * 1024
+private const val MAX_PREVIEW_EDGE_PX = 1600
+private const val MAX_DISK_CACHE_BYTES = 100L * 1024 * 1024
+
+private val remoteImageMemCache = object : android.util.LruCache<String, Bitmap>(16 * 1024 * 1024) {
+    override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
+}
+
+private fun decodeSampledBitmapFromBytes(bytes: ByteArray, maxEdge: Int = MAX_PREVIEW_EDGE_PX): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (maxOf(bounds.outWidth / sample, bounds.outHeight / sample) > maxEdge) sample *= 2
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+}
+
+private fun decodeSampledBitmapFromFile(file: File, maxEdge: Int = MAX_PREVIEW_EDGE_PX): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (maxOf(bounds.outWidth / sample, bounds.outHeight / sample) > maxEdge) sample *= 2
+    return BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+}
+
+private fun evictDiskImageCacheIfNeeded(cacheDir: File) {
+    val files = cacheDir.listFiles()?.filter { it.isFile } ?: return
+    var total = files.sumOf { it.length() }
+    if (total <= MAX_DISK_CACHE_BYTES) return
+    for (old in files.sortedBy { it.lastModified() }) {
+        if (total <= (MAX_DISK_CACHE_BYTES * 8L) / 10L) break
+        val len = old.length()
+        if (old.delete()) total -= len
+    }
+}
 
 /**
  * Extracts every unique inline image source from an assistant reply:
@@ -111,33 +150,56 @@ internal fun decodeDataUriImageBytes(dataUri: String): Pair<ByteArray, String>? 
     val header = dataUri.substring(5, commaIdx)
     val mime = header.substringBefore(';').lowercase()
     val base64 = dataUri.substring(commaIdx + 1).replace("\n", "").replace("\r", "").trim()
+    if (base64.isEmpty() || base64.length > 28 * 1024 * 1024) return null
     val bytes = runCatching { Base64.decode(base64, Base64.DEFAULT) }.getOrNull() ?: return null
     if (bytes.isEmpty() || bytes.size > 20 * 1024 * 1024) return null
     return bytes to mime
 }
 
-private suspend fun loadCachedOrRemoteImage(context: Context, source: String): Bitmap? = withContext(Dispatchers.IO) {
+private suspend fun loadCachedOrRemoteImage(
+    context: Context,
+    source: String,
+    allowRemoteFetch: Boolean = true,
+): Bitmap? = withContext(Dispatchers.IO) {
     runCatching {
-        val cacheDir = File(context.filesDir, "generated_image_cache").apply { mkdirs() }
-        val cacheFile = File(cacheDir, "${imageCacheKey(source)}.img")
-        if (cacheFile.isFile && cacheFile.length() in 1..(20L * 1024 * 1024)) {
-            BitmapFactory.decodeFile(cacheFile.absolutePath)?.let { return@runCatching it }
+        val key = imageCacheKey(source)
+        remoteImageMemCache.get(key)?.let { return@runCatching it }
+        val cacheDir = File(context.cacheDir, "generated_image_cache").apply { mkdirs() }
+        val cacheFile = File(cacheDir, "$key.img")
+        if (cacheFile.isFile && cacheFile.length() in 1L..MAX_REMOTE_IMAGE_BYTES.toLong()) {
+            decodeSampledBitmapFromFile(cacheFile)?.let { bmp ->
+                remoteImageMemCache.put(key, bmp)
+                return@runCatching bmp
+            }
         }
         val bytes: ByteArray = if (source.startsWith("data:image/", ignoreCase = true)) {
             decodeDataUriImageBytes(source)?.first ?: return@runCatching null
         } else {
-            require(source.startsWith("https://", ignoreCase = true))
-            remoteImageClient.newCall(Request.Builder().url(source).get().build()).execute().use { response ->
+            if (!allowRemoteFetch) return@runCatching null
+            val safeUrl = io.github.hakunm.deepseekharness.local.NetworkSafety.validateSafeHttpUrl(source, requireHttps = true)
+            io.github.hakunm.deepseekharness.local.NetworkSafety.executeWithSafeRedirects(
+                remoteImageClient,
+                Request.Builder().url(safeUrl).get().build(),
+                requireHttps = true,
+            ).use { response ->
                 if (!response.isSuccessful) return@runCatching null
-                val body = response.body ?: return@runCatching null
-                require(body.contentLength() <= 20L * 1024 * 1024 || body.contentLength() == -1L)
-                val downloaded = body.bytes()
-                require(downloaded.size in 1..(20 * 1024 * 1024))
+                val ct = response.header("Content-Type").orEmpty().lowercase()
+                if (ct.contains("text/html") || ct.contains("application/json")) return@runCatching null
+                val downloaded = io.github.hakunm.deepseekharness.local.NetworkSafety.readBoundedBytes(
+                    response,
+                    maxBytes = MAX_REMOTE_IMAGE_BYTES,
+                    failOnExceed = true,
+                )
+                if (downloaded.isEmpty()) return@runCatching null
                 downloaded
             }
         }
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching null
-        runCatching { cacheFile.writeBytes(bytes) }
+        val bitmap = decodeSampledBitmapFromBytes(bytes) ?: return@runCatching null
+        remoteImageMemCache.put(key, bitmap)
+        runCatching {
+            io.github.hakunm.deepseekharness.local.SafeFileImporter.writeBytesAtomically(cacheFile, bytes)
+            evictDiskImageCacheIfNeeded(cacheDir)
+        }
         bitmap
     }.getOrNull()
 }
@@ -146,6 +208,7 @@ private suspend fun loadCachedOrRemoteImage(context: Context, source: String): B
 internal fun RemoteImagePreviews(
     content: String,
     workspaceDir: File? = null,
+    allowRemoteFetch: Boolean = true,
 ) {
     val sources = remember(content) { imageUrlsInReply(content) }
     if (sources.isEmpty()) return
@@ -158,8 +221,8 @@ internal fun RemoteImagePreviews(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         sources.forEachIndexed { idx, source ->
-            val bitmap by produceState<Bitmap?>(initialValue = null, key1 = source) {
-                value = loadCachedOrRemoteImage(context, source)
+            val bitmap by produceState<Bitmap?>(initialValue = null, key1 = source, key2 = allowRemoteFetch) {
+                value = loadCachedOrRemoteImage(context, source, allowRemoteFetch = allowRemoteFetch)
             }
             val loaded = bitmap ?: return@forEachIndexed
             var savedAlbum by remember(source) { mutableStateOf(false) }

@@ -363,7 +363,7 @@ object ModelDownloader {
                             sourceFile.delete()
                             throw AttemptFailure("断点范围已失效（HTTP 416），已重置分片", progressed = false)
                         }
-                        if (!response.isSuccessful) error("HTTP ${response.code}")
+                        if (response.code != 200 && response.code != 206) error("HTTP ${response.code}")
                         val body = response.body ?: error("服务器返回空响应")
                         // 服务端不支持 Range 时返回 200 全量，必须从头写。
                         val append = downloaded > 0 && response.code == 206
@@ -477,7 +477,7 @@ object ModelDownloader {
         val sourceFile = File(part.path + ".source")
         part.parentFile?.mkdirs()
         if (part.exists() && (!sourceFile.isFile || runCatching { sourceFile.readText() }.getOrNull() != url)) {
-            part.delete()
+            if (!part.delete()) throw FatalFailure("无法清除旧组件下载分片")
         }
         sourceFile.writeText(url)
         var downloaded = part.takeIf { it.isFile }?.length() ?: 0L
@@ -503,7 +503,7 @@ object ModelDownloader {
                                 sourceFile.delete()
                                 throw AttemptFailure("断点范围已失效（HTTP 416），已重置分片", progressed = false)
                             }
-                            if (!response.isSuccessful) error("HTTP ${response.code}")
+                            if (response.code != 200 && response.code != 206) error("HTTP ${response.code}")
                             val body = response.body ?: error("服务器返回空响应")
                             val append = downloaded > 0L && response.code == 206
                             if (response.code == 206) {

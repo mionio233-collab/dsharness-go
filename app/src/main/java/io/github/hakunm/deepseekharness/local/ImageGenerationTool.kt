@@ -50,7 +50,9 @@ class ImageGenerationTool(
         val requestedName = args["filename"]?.jsonPrimitive?.contentOrNull
         // Keeps the chosen target visible in logcat so a report about "the API model was used"
         // can be checked against the actual Settings → Multimodal resolution.
-        android.util.Log.i("DshImage", "generate_image target=${target.label} prompt=${prompt.take(80)}")
+        if (io.github.hakunm.deepseekharness.BuildConfig.DEBUG) {
+            android.util.Log.i("DshImage", "generate_image target=${target.label} prompt=${prompt.take(80)}")
+        }
         val bytes = target.generate(client, prompt)
         val attachment = store.saveGeneratedImage(bytes, requestedName)
         return "image_generated_json:" + Json.encodeToString(LocalAttachment.serializer(), attachment)

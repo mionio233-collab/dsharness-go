@@ -94,6 +94,7 @@ class ConversationDiskStore(val rootDir: File) {
     }
     private val ioExecutor = sharedExecutorFor(rootDir)
     private val indexFile: File get() = File(rootDir, "index.json")
+    private val tombstonesFile: File get() = File(rootDir, "tombstones.json")
 
     @Volatile
     private var cachedIndex: ConversationDiskIndex? = null
@@ -111,8 +112,16 @@ class ConversationDiskStore(val rootDir: File) {
     }
 
     private fun safeFileName(id: String): String {
-        val cleaned = id.replace(Regex("[^A-Za-z0-9._-]"), "_").take(96)
-        return "conv-${cleaned.ifBlank { "session" }}.json"
+        val isSimple = id.isNotEmpty() && id.length <= 96 && id.all {
+            it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '.' || it == '_' || it == '-'
+        }
+        if (isSimple) return "conv-$id.json"
+        val cleaned = id.replace(Regex("[^A-Za-z0-9._-]"), "_").take(84).ifBlank { "session" }
+        val hash = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(id.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+            .take(8)
+        return "conv-$cleaned-$hash.json"
     }
 
     fun conversationFile(id: String): File = File(rootDir, safeFileName(id))
@@ -350,14 +359,32 @@ class ConversationDiskStore(val rootDir: File) {
         return false
     }
 
+    private fun loadPersistedTombstonesLocked(): Set<String> {
+        if (!tombstonesFile.isFile) return emptySet()
+        return runCatching {
+            json.decodeFromString<Set<String>>(tombstonesFile.readText())
+        }.getOrDefault(emptySet())
+    }
+
+    private fun writePersistedTombstonesLocked(deletedIds: Set<String>) {
+        runCatching {
+            SafeFileImporter.writeBytesAtomically(
+                tombstonesFile,
+                json.encodeToString(deletedIds).toByteArray(Charsets.UTF_8),
+            )
+        }
+    }
+
     private fun loadOrRebuildIndexLocked(): ConversationDiskIndex {
         cachedIndex?.let { return it }
+        val persistedTombstones = loadPersistedTombstonesLocked()
         val decoded = if (indexFile.isFile) {
             runCatching { json.decodeFromString<ConversationDiskIndex>(indexFile.readText()) }.getOrNull()
         } else {
             null
         }
-        val base = decoded ?: rebuildIndexFromFilesLocked(deletedIds = emptySet(), migratedIds = emptySet())
+        val base = decoded?.copy(deletedIds = decoded.deletedIds + persistedTombstones)
+            ?: rebuildIndexFromFilesLocked(deletedIds = persistedTombstones, migratedIds = emptySet())
 
         // Always recover any orphaned conv-*.json files not listed in orderedIds (and not deleted)
         val orphans = scanOrphanFilesLocked(base.orderedIds.toSet() + base.deletedIds)
@@ -518,12 +545,16 @@ class ConversationDiskStore(val rootDir: File) {
         rootDir.mkdirs()
         val index = loadOrRebuildIndexLocked()
         val file = conversationFile(id)
-        if (file.exists()) file.delete()
+        if (file.exists()) {
+            file.delete()
+        }
+        val nextDeleted = index.deletedIds + id
+        writePersistedTombstonesLocked(nextDeleted)
         val updated = index.copy(
             schemaVersion = 3,
             orderedIds = index.orderedIds.filterNot { it == id },
             entries = index.entries - id,
-            deletedIds = index.deletedIds + id,
+            deletedIds = nextDeleted,
         )
         val ok = writeIndexLocked(updated)
         if (ok) cachedIndex = updated

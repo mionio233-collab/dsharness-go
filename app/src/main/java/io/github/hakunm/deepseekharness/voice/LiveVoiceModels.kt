@@ -778,13 +778,59 @@ class LiveVoiceSettingsStore private constructor(context: Context) {
         update { it.withRecordedTTFT(providerId, modelId, ms) }
     }
 
+    private val securePrefs by lazy {
+        runCatching {
+            androidx.security.crypto.EncryptedSharedPreferences.create(
+                appContext,
+                SECURE_PREFS_NAME,
+                androidx.security.crypto.MasterKey.Builder(appContext)
+                    .setKeyScheme(androidx.security.crypto.MasterKey.KeyScheme.AES256_GCM)
+                    .build(),
+                androidx.security.crypto.EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                androidx.security.crypto.EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+            )
+        }.getOrNull()
+    }
+    private val memoryOnlySecrets = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     fun saveTtsApiKey(engine: TtsEngineKind, apiKey: String) {
         val clean = apiKey.trim()
-        prefs.edit().putString("tts_key_${engine.name}", clean).apply()
+        val keyName = "tts_key_${engine.name}"
+        val sec = securePrefs
+        if (sec != null) {
+            sec.edit().apply {
+                if (clean.isEmpty()) remove(keyName) else putString(keyName, clean)
+            }.apply()
+        } else {
+            // Never fall back to plaintext SharedPreferences when Android Keystore is unavailable (e.g., JVM tests).
+            if (clean.isEmpty()) memoryOnlySecrets.remove(keyName) else memoryOnlySecrets[keyName] = clean
+        }
+        // Always scrub any legacy plaintext key entry from ordinary prefs.
+        if (prefs.contains(keyName)) {
+            prefs.edit().remove(keyName).apply()
+        }
     }
 
-    fun loadTtsApiKey(engine: TtsEngineKind): String =
-        prefs.getString("tts_key_${engine.name}", "").orEmpty()
+    fun loadTtsApiKey(engine: TtsEngineKind): String {
+        val keyName = "tts_key_${engine.name}"
+        val sec = securePrefs
+        if (sec != null) {
+            val encrypted = sec.getString(keyName, "").orEmpty()
+            if (encrypted.isNotBlank()) {
+                if (prefs.contains(keyName)) prefs.edit().remove(keyName).apply()
+                return encrypted
+            }
+            // One-time silent migration from legacy plaintext SharedPreferences -> EncryptedSharedPreferences.
+            val legacy = prefs.getString(keyName, "").orEmpty().trim()
+            if (legacy.isNotEmpty()) {
+                sec.edit().putString(keyName, legacy).apply()
+                prefs.edit().remove(keyName).apply()
+                return legacy
+            }
+            return ""
+        }
+        return memoryOnlySecrets[keyName].orEmpty()
+    }
 
     fun isOnDeviceTtsReady(cfg: LiveVoiceSettings = current): Boolean {
         if (!cfg.ttsEngine.isOnDevice) return false
@@ -793,9 +839,12 @@ class LiveVoiceSettingsStore private constructor(context: Context) {
 
     fun isExpressiveTtsReady(cfg: LiveVoiceSettings = current): Boolean {
         if (!cfg.ttsEngine.isCloudOrSelfHosted) return false
-        val base = cfg.effectiveTtsBaseUrl.lowercase(Locale.ROOT)
-        val selfHosted = base.contains("127.0.0.1") || base.contains("localhost") || base.contains("192.168.") ||
-            (cfg.ttsEngine == TtsEngineKind.FISH_AUDIO && !base.contains("fish.audio"))
+        val host = runCatching { java.net.URI(cfg.effectiveTtsBaseUrl.trim()).host?.lowercase(Locale.ROOT).orEmpty() }
+            .getOrDefault("")
+        val isLocalHost = host == "127.0.0.1" || host == "localhost" || host == "::1" ||
+            host.startsWith("192.168.") || host.startsWith("10.")
+        val isOfficialFishHost = host == "fish.audio" || host == "api.fish.audio" || host.endsWith(".fish.audio")
+        val selfHosted = isLocalHost || (cfg.ttsEngine == TtsEngineKind.FISH_AUDIO && host.isNotEmpty() && !isOfficialFishHost)
         return selfHosted || loadTtsApiKey(cfg.ttsEngine).isNotBlank()
     }
 
@@ -989,6 +1038,7 @@ class LiveVoiceSettingsStore private constructor(context: Context) {
 
     companion object {
         private const val PREFS_NAME = "dsh_live_voice_settings"
+        private const val SECURE_PREFS_NAME = "dsh_live_voice_secrets"
         private const val KEY_SETTINGS = "settings_json"
         @Volatile private var instance: LiveVoiceSettingsStore? = null
 

@@ -24,7 +24,9 @@ class MobileGatewayTest {
 
     private class GatewayFixture(host: String = "127.0.0.1") : AutoCloseable {
         val ca = HeldCertificate.Builder().certificateAuthority(1).commonName("Test CA").build()
-        val leaf = HeldCertificate.Builder().commonName(host).addSubjectAlternativeName(host).signedBy(ca).build()
+        val leaf = HeldCertificate.Builder().commonName(host).addSubjectAlternativeName(host).apply {
+            if (host == "127.0.0.1") addSubjectAlternativeName("localhost")
+        }.signedBy(ca).build()
         val encoded = Base64.getEncoder().encodeToString(ca.certificate.encoded)
         val instance = MessageDigest.getInstance("SHA-256").digest(ca.certificate.encoded).joinToString("") { "%02x".format(it.toInt() and 255) }
         val server = MockWebServer().apply {
@@ -57,6 +59,18 @@ class MobileGatewayTest {
         assertEquals("/mobile-access/discovery", probe.path)
         assertNull(probe.getHeader("Cookie"))
         return gateway
+    }
+
+    @Test fun legacyPrivateGatewayWithExplicitNullOrEmptyCaStillRequiresCa() {
+        val instance = "a".repeat(64)
+        val withNull = """{"origin":"https://192.168.1.10:8443","instanceId":"$instance","token":"$token","ca":null}"""
+        val withEmpty = """{"origin":"https://10.0.0.2:8443","instanceId":"$instance","token":"$token","ca":""}"""
+        val parsedNull = MobilePairing.parse(withNull)
+        val parsedEmpty = MobilePairing.parse(withEmpty)
+        assertTrue(parsedNull.requiresCa)
+        assertNull(parsedNull.ca)
+        assertTrue(parsedEmpty.requiresCa)
+        assertNull(parsedEmpty.ca)
     }
 
     @Test fun officialInstanceAndTokenLinksAreAccepted() {
@@ -223,9 +237,12 @@ class MobileGatewayTest {
                 assertEquals(0, destination.requestCount)
                 assertEquals(3, f.server.requestCount)
             }
-            f.server.enqueue(MockResponse().setResponseCode(401))
+            f.server.enqueue(MockResponse().setResponseCode(500))
             assertThrows(DshApiException::class.java) { DshClient(gateway.endpoint, http = gateway.http, mobile = gateway).cancel("s") }
             assertEquals(4, f.server.requestCount)
+            f.server.enqueue(MockResponse().setResponseCode(401))
+            assertThrows(DshApiException::class.java) { DshClient(gateway.endpoint, http = gateway.http, mobile = gateway).decideApproval("s", "a", true) }
+            assertEquals(5, f.server.requestCount)
             assertThrows(IllegalArgumentException::class.java) { gateway.authenticate(Request.Builder().url("https://other.test/")) }
         }
     }

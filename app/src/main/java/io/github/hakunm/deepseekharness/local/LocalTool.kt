@@ -35,7 +35,10 @@ interface LocalTool {
  * 文件类工具被**限制在 [root] 之内**（App 私有目录或用户绑定的工作区目录），并拒绝符号链接逃逸与 `..` 穿越；
  * 同时自动兼容模型常见的前缀写法（如已绑定 `Download` 时传入 `Download/notes.txt`），并支持多格式文档读取。
  */
-class LocalToolRegistry(root: File) {
+class LocalToolRegistry @JvmOverloads constructor(
+    root: File,
+    private val allowLoopbackHttp: Boolean = false,
+) {
 
     /**
      * 当前工作区目录。切换本机工作区时更新，文件类工具随之被限制在新目录内
@@ -61,7 +64,7 @@ class LocalToolRegistry(root: File) {
         ListFilesTool(::resolve),
         SearchFilesTool(::resolve),
         DeleteFileTool(::resolve, ::currentRoot),
-        HttpGetTool(),
+        HttpGetTool(allowLoopbackHttp = allowLoopbackHttp),
     )
 
     fun find(name: String): LocalTool? = tools.find { it.name == name }
@@ -160,7 +163,9 @@ class LocalToolRegistry(root: File) {
             }
         }
 
-        val target = File(base, cleaned.ifBlank { "." }).canonicalFile
+        val rawCandidate = File(base, cleaned.ifBlank { "." })
+        NetworkSafety.assertContainedWithoutSymlinkEscape(base, rawCandidate, path)
+        val target = rawCandidate.canonicalFile
         require(target.path == base.path || target.path.startsWith(base.path + File.separator)) {
             "path escapes sandbox: $path"
         }
@@ -243,12 +248,25 @@ class LocalToolRegistry(root: File) {
         }
 
         fun extractOfficeZipText(file: File, ext: String): String? = runCatching {
+            if (file.length() > 64L * 1024 * 1024) return@runCatching null
             if (ext in setOf("docx", "doc", "xlsx", "xls", "pptx", "ppt", "rtf")) {
                 return@runCatching OfficeDocumentParser.extractPlainText(file, maxChars = 19_000).takeIf { it.isNotBlank() }
             }
             ZipFile(file).use { zip ->
                 val content = zip.getEntry("content.xml") ?: return@use null
-                stripXmlOrHtml(zip.getInputStream(content).bufferedReader(Charsets.UTF_8).readText()).trim().takeIf { it.isNotEmpty() }
+                val maxOdfBytes = 2 * 1024 * 1024
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                zip.getInputStream(content).use { input ->
+                    while (total < maxOdfBytes) {
+                        val read = input.read(buf, 0, minOf(buf.size, maxOdfBytes - total))
+                        if (read <= 0) break
+                        out.write(buf, 0, read)
+                        total += read
+                    }
+                }
+                stripXmlOrHtml(out.toString(Charsets.UTF_8.name())).trim().takeIf { it.isNotEmpty() }
             }
         }.getOrNull()
 
@@ -364,8 +382,11 @@ class LocalToolRegistry(root: File) {
             val path = rootObj["path"]?.jsonPrimitive?.content.orEmpty()
             val content = rootObj["content"]?.jsonPrimitive?.content.orEmpty()
             val file = resolve(path)
+            if (java.nio.file.Files.isSymbolicLink(file.toPath())) {
+                throw IllegalArgumentException("refusing to write through symbolic link: $path")
+            }
             file.parentFile?.mkdirs()
-            file.writeText(content)
+            SafeFileImporter.writeBytesAtomically(file, content.toByteArray(Charsets.UTF_8))
             "wrote ${content.length} chars to $path"
         }
     }
@@ -431,7 +452,11 @@ class LocalToolRegistry(root: File) {
                 val children = current.listFiles()?.filterNot { it.name.startsWith(".") }?.sortedBy { it.name } ?: return
                 for (child in children) {
                     if (hits.size >= maxHits) return
-                    val rel = child.canonicalFile.relativeTo(baseCanonical).path.replace(File.separatorChar, '/')
+                    val childCanonical = runCatching { child.canonicalFile }.getOrNull() ?: continue
+                    val inside = childCanonical.path == baseCanonical.path ||
+                        childCanonical.path.startsWith(baseCanonical.path + File.separator)
+                    if (!inside) continue
+                    val rel = childCanonical.relativeTo(baseCanonical).path.replace(File.separatorChar, '/')
                     if (child.isDirectory) {
                         if (child.name.contains(query, ignoreCase = true)) {
                             hits += "[dir] $rel/"
@@ -485,7 +510,7 @@ class LocalToolRegistry(root: File) {
         }
     }
 
-    private class HttpGetTool : LocalTool {
+    private class HttpGetTool(private val allowLoopbackHttp: Boolean = false) : LocalTool {
         override val name = "http_get"
         override val description = "发起一个 HTTP GET 请求并返回响应文本（最多 20000 字符）"
         override val parametersJson =
@@ -494,15 +519,32 @@ class LocalToolRegistry(root: File) {
         private val http = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
 
         override suspend fun execute(argumentsJson: String): String = withContext(Dispatchers.IO) {
             val url = json.parseToJsonElement(argumentsJson).jsonObject["url"]?.jsonPrimitive?.content.orEmpty()
-            require(url.startsWith("http://") || url.startsWith("https://")) { "unsupported url: $url" }
-            val request = Request.Builder().url(url).get().build()
+            val trimmed = url.trim()
+            if (allowLoopbackHttp) {
+                require(trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                    "only http/https URLs are allowed"
+                }
+                val request = Request.Builder().url(trimmed).get().build()
+                return@withContext runCatching {
+                    http.newCall(request).execute().use { response ->
+                        val bytes = NetworkSafety.readBoundedBytes(response, maxBytes = 512 * 1024, failOnExceed = false)
+                        val body = String(bytes, Charsets.UTF_8)
+                        "HTTP ${response.code}\n" + body.take(20_000)
+                    }
+                }.getOrElse { error -> "error: ${error.message}" }
+            }
+            val safeUrl = NetworkSafety.validateSafeHttpUrl(trimmed, requireHttps = false)
+            val request = Request.Builder().url(safeUrl).get().build()
             runCatching {
-                http.newCall(request).execute().use { response ->
-                    val body = response.body?.string().orEmpty()
+                NetworkSafety.executeWithSafeRedirects(http, request, requireHttps = false).use { response ->
+                    val bytes = NetworkSafety.readBoundedBytes(response, maxBytes = 512 * 1024, failOnExceed = false)
+                    val body = String(bytes, Charsets.UTF_8)
                     "HTTP ${response.code}\n" + body.take(20_000)
                 }
             }.getOrElse { error -> "error: ${error.message}" }

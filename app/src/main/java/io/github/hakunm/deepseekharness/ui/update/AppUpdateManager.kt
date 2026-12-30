@@ -337,20 +337,37 @@ class AppUpdateManager private constructor(private val appContext: Context) {
         val currentState = _state.value
         if (currentState.isDownloadingOrBusy) return
 
-        // Already cached and valid -> go straight to install!
+        // Already cached and valid -> re-verify SHA-256 and signing cert before install!
         val existing = currentState.downloadedApkPath?.let(::File)?.takeIf { isValidApkFile(it) }
             ?: cachedApkFile(release.version.name).takeIf { isValidApkFile(it) }
         if (existing != null) {
-            triggerInstall(existing)
+            downloadJob?.cancel()
+            downloadJob = scope.launch {
+                _state.update { it.copy(downloadStatus = UpdateDownloadStatus.VERIFYING, downloadError = null) }
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching { verifyApkIntegrityAndSignature(existing, release.sha256) }.isSuccess
+                }
+                if (ok) {
+                    triggerInstall(existing)
+                } else {
+                    runCatching { existing.delete() }
+                    _state.update { it.copy(downloadStatus = UpdateDownloadStatus.IDLE, downloadedApkPath = null) }
+                    startOneClickUpdate()
+                }
+            }
             return
         }
 
         val apkUrl = release.apkUrl
-        if (apkUrl.isNullOrBlank()) {
+        if (apkUrl.isNullOrBlank() || !apkUrl.startsWith("https://", ignoreCase = true)) {
             _state.update {
                 it.copy(
                     downloadStatus = UpdateDownloadStatus.FAILED,
-                    downloadError = "该版本未附带可直接安装的 APK 文件，请点击下方「打开下载页」手动下载。",
+                    downloadError = if (apkUrl.isNullOrBlank()) {
+                        "该版本未附带可直接安装的 APK 文件，请点击下方「打开下载页」手动下载。"
+                    } else {
+                        "仅允许通过 HTTPS 安全下载安装包，已中止不安全下载。"
+                    },
                 )
             }
             return
@@ -368,7 +385,7 @@ class AppUpdateManager private constructor(private val appContext: Context) {
                 )
             }
 
-            val candidates = buildDownloadCandidates(apkUrl)
+            val candidates = buildDownloadCandidates(apkUrl, release.sha256)
             var lastError: Throwable? = null
             var downloadedFile: File? = null
 
@@ -404,18 +421,11 @@ class AppUpdateManager private constructor(private val appContext: Context) {
                 return@launch
             }
 
-            // Integrity verification (APK magic header + optional SHA-256)
+            // Integrity verification (APK magic header + SHA-256 + release signing cert)
             _state.update { it.copy(downloadStatus = UpdateDownloadStatus.VERIFYING) }
             val verifyResult = withContext(Dispatchers.IO) {
                 runCatching {
-                    require(isValidApkFile(apk)) { "安装包不完整或已损坏" }
-                    val expectedHash = release.sha256?.removePrefix("sha256:")?.trim()?.lowercase(Locale.ROOT)
-                    if (!expectedHash.isNullOrEmpty() && expectedHash.length == 64) {
-                        val actual = sha256Of(apk)
-                        require(actual.equals(expectedHash, ignoreCase = true)) {
-                            "SHA-256 校验未通过，已中止安装"
-                        }
-                    }
+                    verifyApkIntegrityAndSignature(apk, release.sha256)
                     apk
                 }
             }
@@ -558,12 +568,51 @@ class AppUpdateManager private constructor(private val appContext: Context) {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun buildDownloadCandidates(rawUrl: String): List<Pair<String, String>> {
+    internal fun normalizeExpectedSha256(raw: String?): String? {
+        val cleaned = raw?.removePrefix("sha256:")?.trim()?.lowercase(Locale.ROOT) ?: return null
+        return cleaned.takeIf { it.length == 64 && it.all { ch -> ch in '0'..'9' || ch in 'a'..'f' } }
+    }
+
+    private fun verifyApkIntegrityAndSignature(apk: File, expectedSha256: String?) {
+        require(isValidApkFile(apk)) { "安装包不完整或已损坏" }
+        val expectedHash = normalizeExpectedSha256(expectedSha256)
+        if (expectedHash != null) {
+            val actual = sha256Of(apk)
+            require(actual.equals(expectedHash, ignoreCase = true)) {
+                "SHA-256 校验未通过，已中止安装"
+            }
+        }
+        if (!BuildConfig.DEBUG) {
+            verifyApkMatchesInstalledSigner(apk)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun verifyApkMatchesInstalledSigner(apk: File) {
+        val pm = appContext.packageManager
+        val installedInfo = pm.getPackageInfo(appContext.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+        val archiveInfo = pm.getPackageArchiveInfo(apk.absolutePath, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+            ?: error("无法解析安装包签名信息，已中止安装")
+        val installedDigests = installedInfo.signingInfo?.apkContentsSigners.orEmpty().map { sig ->
+            MessageDigest.getInstance("SHA-256").digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
+        val archiveDigests = archiveInfo.signingInfo?.apkContentsSigners.orEmpty().map { sig ->
+            MessageDigest.getInstance("SHA-256").digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
+        require(installedDigests.isNotEmpty() && installedDigests.intersect(archiveDigests).isNotEmpty()) {
+            "安装包签名证书与当前应用不一致，已中止安装"
+        }
+    }
+
+    internal fun buildDownloadCandidates(rawUrl: String, sha256: String? = null): List<Pair<String, String>> {
+        require(rawUrl.startsWith("https://", ignoreCase = true)) { "仅支持 HTTPS 下载地址" }
         val list = mutableListOf<Pair<String, String>>()
         val host = runCatching { Uri.parse(rawUrl).host.orEmpty() }.getOrDefault("")
         list += (host.ifBlank { "直连源" } to rawUrl)
-        if (host.equals("github.com", ignoreCase = true) ||
-            host.endsWith(".githubusercontent.com", ignoreCase = true)
+        // Only enable third-party proxy mirrors when a valid 64-hex SHA-256 digest can verify the APK.
+        val hasValidSha256 = normalizeExpectedSha256(sha256) != null
+        if (hasValidSha256 && (host.equals("github.com", ignoreCase = true) ||
+            host.endsWith(".githubusercontent.com", ignoreCase = true))
         ) {
             list += ("ghfast.top" to "https://ghfast.top/$rawUrl")
             list += ("gh-proxy.com" to "https://gh-proxy.com/$rawUrl")
@@ -572,6 +621,7 @@ class AppUpdateManager private constructor(private val appContext: Context) {
     }
 
     private fun downloadApkFromUrl(url: String, versionName: String, expectedSize: Long): File {
+        require(url.startsWith("https://", ignoreCase = true)) { "安装包地址必须使用 HTTPS" }
         val target = cachedApkFile(versionName)
         val part = File(target.parentFile, "${target.name}.part")
         val request = Request.Builder()
@@ -615,9 +665,8 @@ class AppUpdateManager private constructor(private val appContext: Context) {
 
     private fun fetchLatestRelease(sourceSpec: String): Result<AppReleaseInfo?> = runCatching {
         val trimmed = sourceSpec.trim()
-        if (trimmed.startsWith("http://", ignoreCase = true) ||
-            trimmed.startsWith("https://", ignoreCase = true)
-        ) {
+        require(!trimmed.startsWith("http://", ignoreCase = true)) { "更新源必须使用 HTTPS 安全连接" }
+        if (trimmed.startsWith("https://", ignoreCase = true)) {
             val req = Request.Builder()
                 .url(trimmed)
                 .header("Accept", "application/json")

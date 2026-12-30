@@ -604,15 +604,18 @@ private fun LocalProviderEditor(
     )
 }
 
+private val sharedProviderTestHttp: OkHttpClient by lazy {
+    OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .build()
+}
+
 /**
  * 连通性测试：直接向服务商请求模型列表。
  * OpenAI 兼容用 `Authorization: Bearer`，Anthropic 用 `x-api-key` + 版本头。
  */
 internal fun testLocalProvider(provider: LocalProvider): Result<ModelDiscovery> {
-    val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .build()
     val trimmedBase = provider.baseUrl.trimEnd('/')
     val root = if (trimmedBase.endsWith("/v1")) trimmedBase else "$trimmedBase/v1"
     val url = "$root/models"
@@ -624,7 +627,7 @@ internal fun testLocalProvider(provider: LocalProvider): Result<ModelDiscovery> 
             .header("anthropic-version", "2023-06-01")
     }
     return runCatching {
-        client.newCall(builder.build()).execute().use { response ->
+        sharedProviderTestHttp.newCall(builder.build()).execute().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 error("HTTP ${response.code}")

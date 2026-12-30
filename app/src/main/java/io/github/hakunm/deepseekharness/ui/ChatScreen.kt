@@ -1867,7 +1867,11 @@ private fun HeroScreen(
                                                     )
                                                 }
                                                 if (message.attachments.none { it.isImage } && imageUrlsInReply(message.content).isNotEmpty()) {
-                                                    RemoteImagePreviews(message.content, local.activeWorkspaceDir())
+                                                    RemoteImagePreviews(
+                                                        content = message.content,
+                                                        workspaceDir = local.activeWorkspaceDir(),
+                                                        allowRemoteFetch = local.permission != LocalPermission.ReadOnly && local.taskMode != io.github.hakunm.deepseekharness.local.LocalTaskMode.ChatOnly,
+                                                    )
                                                 }
                                             }
                                         }

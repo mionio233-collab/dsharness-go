@@ -50,10 +50,14 @@ import java.io.ByteArrayOutputStream
 
 private enum class AccountPage { Home, Login, Register, RegisterAvatar, Reset, Profile, Security, Devices, Email, Verify, Password, Delete }
 
+private val sharedAccountClient: AccountClient by lazy { AccountClient() }
+
 @Composable
 internal fun rememberAccountRepository(): AccountRepository {
     val context = LocalContext.current
-    return remember { AccountRepository(AccountClient(), AccountStore(context.applicationContext)) }
+    return remember(context.applicationContext) {
+        AccountRepository(sharedAccountClient, AccountStore(context.applicationContext))
+    }
 }
 
 @Composable
@@ -156,6 +160,7 @@ fun AccountScreen(onBack: () -> Unit, repositoryOverride: AccountRepository? = n
     var code by remember { mutableStateOf("") }
     var challenge by remember { mutableStateOf("") }
     var proof by remember { mutableStateOf("") }
+    var proofExpiresAtMillis by remember { mutableLongStateOf(0L) }
     var verifiedEmail by remember { mutableStateOf("") }
     var countdown by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
@@ -168,7 +173,7 @@ fun AccountScreen(onBack: () -> Unit, repositoryOverride: AccountRepository? = n
 
     fun navigate(next: AccountPage) {
         page = next; password = ""; currentPassword = ""; confirmation = ""
-        code = ""; challenge = ""; proof = ""; verifiedEmail = ""; notice = null
+        code = ""; challenge = ""; proof = ""; proofExpiresAtMillis = 0L; verifiedEmail = ""; notice = null
         email = if (next == AccountPage.Verify) user?.email.orEmpty() else ""
         pendingAvatar = null
         if (next == AccountPage.Register) account = ""
@@ -180,7 +185,8 @@ fun AccountScreen(onBack: () -> Unit, repositoryOverride: AccountRepository? = n
             AccountPage.RegisterAvatar -> navigate(AccountPage.Home)
             AccountPage.Register -> {
                 if (proof.isNotEmpty()) {
-                    proof = ""; challenge = ""; code = ""; verifiedEmail = ""; password = ""; confirmation = ""; notice = null
+                    // Keep valid non-expired proof if user returns to edit email only when email actually changes.
+                    proof = ""; proofExpiresAtMillis = 0L; challenge = ""; code = ""; verifiedEmail = ""; password = ""; confirmation = ""; notice = null
                 } else navigate(AccountPage.Login)
             }
             AccountPage.Reset -> navigate(AccountPage.Login)
@@ -197,7 +203,7 @@ fun AccountScreen(onBack: () -> Unit, repositoryOverride: AccountRepository? = n
             catch (failure: Exception) {
                 notice = accountError(failure)
                 if ((failure as? AccountHttpException)?.errorCode == "verification_required") {
-                    proof = ""; challenge = ""; verifiedEmail = ""
+                    proof = ""; proofExpiresAtMillis = 0L; challenge = ""; verifiedEmail = ""
                 }
             }
             finally { busy = false }
@@ -360,18 +366,51 @@ fun AccountScreen(onBack: () -> Unit, repositoryOverride: AccountRepository? = n
                         onRegister = { navigate(AccountPage.Register) }, onForgot = { navigate(AccountPage.Reset) })
                 }
                 AccountPage.Register -> {
+                    val hasValidProof = proof.isNotEmpty() && (proofExpiresAtMillis == 0L || System.currentTimeMillis() < proofExpiresAtMillis)
                     AccountRegistrationContent(RegistrationDraft(email, code, account, password, confirmation,
-                        proof.isNotEmpty(), challenge.isNotEmpty(), countdown), busy,
-                        onEmail = { email = it; proof = ""; challenge = ""; code = ""; verifiedEmail = ""; countdown = 0 },
+                        hasValidProof, challenge.isNotEmpty(), countdown), busy,
+                        onEmail = { nextEmail ->
+                            if (nextEmail.trim() != verifiedEmail) {
+                                proof = ""; proofExpiresAtMillis = 0L; challenge = ""; code = ""; verifiedEmail = ""; countdown = 0
+                            }
+                            email = nextEmail
+                        },
                         onCode = { code = it.filter { char -> char in '0'..'9' }.take(6) }, onUsername = { account = it.take(20) },
                         onPassword = { password = it }, onConfirmation = { confirmation = it },
-                        onSend = { run { val result = repository.sendCode(email.trim(), "register")
-                            challenge = result.challengeId; countdown = result.retryAfter; code = "" } },
-                        onVerify = { run { proof = repository.verifyCode(challenge, code).proof; verifiedEmail = email.trim() } },
-                        onCreate = { run {
-                            devices = repository.register(account.trim(), verifiedEmail, password, account.trim(), proof).devices
-                            navigate(AccountPage.RegisterAvatar)
-                        } }, onLogin = { navigate(AccountPage.Login) })
+                        onSend = {
+                            if (!AccountAuthValidation.email(email.trim())) {
+                                notice = R.string.account_fields_error
+                            } else {
+                                run {
+                                    val result = repository.sendCode(email.trim(), "register")
+                                    challenge = result.challengeId; countdown = result.retryAfter; code = ""
+                                }
+                            }
+                        },
+                        onVerify = {
+                            run {
+                                val verified = repository.verifyCode(challenge, code)
+                                proof = verified.proof
+                                proofExpiresAtMillis = if (verified.expiresIn > 0) {
+                                    System.currentTimeMillis() + (verified.expiresIn * 1000L)
+                                } else 0L
+                                verifiedEmail = email.trim()
+                            }
+                        },
+                        onCreate = {
+                            val activeProof = proof.takeIf { proofExpiresAtMillis == 0L || System.currentTimeMillis() < proofExpiresAtMillis }.orEmpty()
+                            if (activeProof.isEmpty()) {
+                                proof = ""; proofExpiresAtMillis = 0L; verifiedEmail = ""
+                                notice = R.string.account_code_error
+                            } else if (!AccountAuthValidation.registration(account.trim(), password, confirmation)) {
+                                notice = R.string.account_fields_error
+                            } else {
+                                run {
+                                    devices = repository.register(account.trim(), verifiedEmail, password, account.trim(), activeProof).devices
+                                    navigate(AccountPage.RegisterAvatar)
+                                }
+                            }
+                        }, onLogin = { navigate(AccountPage.Login) })
                 }
                 AccountPage.RegisterAvatar -> {
                     AccountAuthHeader(R.string.auth_avatar_title, R.string.auth_avatar_description, 3)
