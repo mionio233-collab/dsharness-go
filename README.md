@@ -30,7 +30,7 @@
 <br>
 
 <a id="download"></a>
-<h3 align="center">下载 DSHarness Go（iOS v1.3.2 / Android v1.1.0）</h3>
+<h3 align="center">下载 DSHarness Go（iOS v1.3.2 / Android v1.3.1）</h3>
 
 <p align="center">
   <b>Android（Kotlin + Jetpack Compose）与 iOS（Swift 6 + SwiftUI 原生 Liquid Glass）现已同步开源！</b><br>
@@ -147,7 +147,7 @@
 ## 快速开始
 
 ### 1. 安装手机端（Android）
-前往 [GitHub Releases](https://github.com/mionio233-collab/dsharness-go/releases/latest) 下载最新正式签名包 `DSHarness-Go-v1.1.0-arm64-v8a.apk`，安装后可选择：
+前往 [GitHub Releases](https://github.com/mionio233-collab/dsharness-go/releases/latest) 下载最新正式签名包 `DSHarness-Go-v1.3.1-arm64-v8a.apk`，安装后可选择：
 - **手机独立使用**：进入「设置 → 手机端 API 服务」配置 DeepSeek / OpenAI / Anthropic 兼容供应商，或进入「设置 → 本地模型」下载离线 GGUF 模型；
 - **连接电脑端 DSH**：在电脑端安装配套插件 `dsh-go-workspace` 后扫码或同账号配对。
 
@@ -201,7 +201,7 @@ v1.1.0 Release 包启用了 R8 代码压缩、资源裁剪与原生符号剥离�
 
 ## 开源计划与路线图
 
-- **Android 端**：签名发布包为 `v1.1.0`，仓库公开源码版本为 `1.0.12`。
+- **Android 端**：签名发布包为 `v1.3.1`，仓库公开源码版本为 `1.0.12`。
 - **iOS 端**：[SwiftUI 源码与构建说明](./iosApp/README.md) 已更新至 `v1.3.2`。本版完善 WeatherKit 天气与 MapKit 地点推荐、桌面证书校验和七语界面。端侧神经语音需本地构建框架。各渠道可下载的版本以发布页为准。
 - **开源协议**：本仓库公开代码采用 [AGPL-3.0](./LICENSE) 协议，可查阅 [构建说明](./docs/BUILDING.md) 与 [Android 源码目录](./app/src/main)；正式签名密钥与桌面伴侣插件构建单独维护。
 

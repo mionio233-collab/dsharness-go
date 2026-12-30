@@ -29,7 +29,7 @@
 
 <br>
 
-<h3 align="center">Download DSHarness Go (iOS v1.3.2 / Android v1.1.0)</h3>
+<h3 align="center">Download DSHarness Go (iOS v1.3.2 / Android v1.3.1)</h3>
 
 <p align="center">
   <a href="https://testflight.apple.com/join/v1gJrgH4"><img alt="Join iOS TestFlight Beta" src="https://img.shields.io/badge/iOS%20TestFlight-Public%20Beta-007AFF?style=for-the-badge&logo=apple&logoColor=white&labelColor=1E293B"></a>&emsp;<a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="Download on GitHub Releases" src="https://img.shields.io/badge/GitHub%20Releases-Android%20APK%20%2F%20iOS%20IPA-0EA5E9?style=for-the-badge&logo=github&logoColor=white&labelColor=1E293B"></a>&emsp;<a href="https://dsharnessgo.top/en.html"><img alt="Official Website" src="https://img.shields.io/badge/dsharnessgo.top-Official%20Site-2563EB?style=for-the-badge&labelColor=1E293B"></a>
@@ -52,7 +52,7 @@
 
 WeatherKit forecasts require a signed entitlement. MapKit place cards, desktop certificate validation and seven-language UI coverage have been updated. Build native voice frameworks locally using the [iOS guide](./iosApp/README.md).
 
-The signed Android APK is **v1.1.0**. The public Android source is **1.0.12**. Available iOS binaries vary by channel.
+The signed Android APK is **v1.3.1**. The public Android source is **1.0.12**. Available iOS binaries vary by channel.
 
 ## Highlights in v1.3.1 (iOS)
 
