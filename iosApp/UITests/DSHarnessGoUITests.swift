@@ -336,4 +336,586 @@ final class DSHarnessGoUITests: XCTestCase {
         sleep(1)
         snap("ios18_05_seeking_status")
     }
+
+    // MARK: - Temporary 7-Language Real-Device README Screenshot Capture
+
+    private struct ReadmeLangConfig {
+        let code: String
+        let appleLocale: String
+        let close: String
+        let done: String
+        let cancel: String
+        let openWorkbench: String
+        let quickTab: String
+        let terminalTab: String
+        let createShareCard: String
+        let otherLan: String
+        let localModels: String
+        let liveVoiceSettings: String
+        let skillsRow: String
+        let themeRow: String
+        let flashBoost: String
+        let confirmFormula: String
+        let autoSpeak: String
+        let liveKeyboard: String
+        let weatherPrompt: String
+        let placesPrompt: String
+    }
+
+    private static let readmeLangConfigs: [String: ReadmeLangConfig] = [
+        "zh-Hans": ReadmeLangConfig(
+            code: "zh-Hans", appleLocale: "zh_CN",
+            close: "关闭", done: "完成", cancel: "取消",
+            openWorkbench: "打开工作台", quickTab: "快捷", terminalTab: "终端",
+            createShareCard: "生成分享快照卡",
+            otherLan: "其他方式：局域网扫码 / 粘贴配对密钥",
+            localModels: "本地模型", liveVoiceSettings: "实时语音与音色",
+            skillsRow: "手机能力、权限与 AI 技能", themeRow: "主题与液态玻璃",
+            flashBoost: "闪电加速", confirmFormula: "确认公式",
+            autoSpeak: "自动朗读回复", liveKeyboard: "键盘实时输入",
+            weatherPrompt: "厦门今天天气怎么样？",
+            placesPrompt: "上海外滩附近有哪些咖啡馆？"
+        ),
+        "zh-Hant": ReadmeLangConfig(
+            code: "zh-Hant", appleLocale: "zh_TW",
+            close: "關閉", done: "完成", cancel: "取消",
+            openWorkbench: "開啟工作台", quickTab: "快捷", terminalTab: "終端機",
+            createShareCard: "生成分享快照卡",
+            otherLan: "其他方式：區網掃碼 / 貼上配對金鑰",
+            localModels: "本機模型", liveVoiceSettings: "即時語音與音色",
+            skillsRow: "手機能力、權限與 AI 技能", themeRow: "主題與液態玻璃",
+            flashBoost: "閃電加速", confirmFormula: "確認公式",
+            autoSpeak: "自動朗讀回覆", liveKeyboard: "鍵盤即時輸入",
+            weatherPrompt: "台北今天天氣怎麼樣？",
+            placesPrompt: "上海外灘附近有哪些咖啡館？"
+        ),
+        "en": ReadmeLangConfig(
+            code: "en", appleLocale: "en_US",
+            close: "Close", done: "Done", cancel: "Cancel",
+            openWorkbench: "Open Workbench", quickTab: "Quick", terminalTab: "Terminal",
+            createShareCard: "Create share card",
+            otherLan: "Other: LAN QR scan or paste pairing key",
+            localModels: "Local Models", liveVoiceSettings: "Live Voice & Voices",
+            skillsRow: "Capabilities, Permissions & Skills", themeRow: "Theme & Liquid Glass",
+            flashBoost: "Flash Boost", confirmFormula: "Confirm formula",
+            autoSpeak: "Auto-speak replies", liveKeyboard: "Live keyboard input",
+            weatherPrompt: "What's the weather in Xiamen today?",
+            placesPrompt: "Best cafes near Shanghai"
+        ),
+        "ja": ReadmeLangConfig(
+            code: "ja", appleLocale: "ja_JP",
+            close: "閉じる", done: "完了", cancel: "キャンセル",
+            openWorkbench: "ワークベンチを開く", quickTab: "クイック", terminalTab: "ターミナル",
+            createShareCard: "共有カードを作成",
+            otherLan: "その他：LAN QR スキャン／ペアリングキー",
+            localModels: "ローカルモデル", liveVoiceSettings: "ライブ音声・ボイス",
+            skillsRow: "機能、権限、AIスキル", themeRow: "テーマとLiquid Glass",
+            flashBoost: "高速モード", confirmFormula: "数式を確定",
+            autoSpeak: "返信を自動で読み上げ", liveKeyboard: "キーボードでライブ入力",
+            weatherPrompt: "上海の今日の天気は？",
+            placesPrompt: "上海のおすすめカフェは？"
+        ),
+        "ko": ReadmeLangConfig(
+            code: "ko", appleLocale: "ko_KR",
+            close: "닫기", done: "완료", cancel: "취소",
+            openWorkbench: "워크벤치 열기", quickTab: "빠른 실행", terminalTab: "터미널",
+            createShareCard: "공유 카드 만들기",
+            otherLan: "기타: LAN QR 스캔 / 페어링 키 붙여넣기",
+            localModels: "로컬 모델", liveVoiceSettings: "실시간 음성 및 보이스",
+            skillsRow: "기능, 권한 및 AI 스킬", themeRow: "테마 및 Liquid Glass",
+            flashBoost: "고속 가속", confirmFormula: "수식 확인",
+            autoSpeak: "응답 자동 음성 읽기", liveKeyboard: "키보드 실시간 입력",
+            weatherPrompt: "오늘 날씨 어때?",
+            placesPrompt: "Shanghai 근처 카페 추천해줘"
+        ),
+        "es": ReadmeLangConfig(
+            code: "es", appleLocale: "es_ES",
+            close: "Cerrar", done: "Listo", cancel: "Cancelar",
+            openWorkbench: "Abrir banco de trabajo", quickTab: "Rápido", terminalTab: "Terminal",
+            createShareCard: "Crear tarjeta",
+            otherLan: "Otro: escanear QR LAN o pegar clave",
+            localModels: "Modelos locales", liveVoiceSettings: "Voz en vivo y timbres",
+            skillsRow: "Capacidades, permisos y habilidades IA", themeRow: "Tema y Liquid Glass",
+            flashBoost: "Modo relámpago", confirmFormula: "Confirmar fórmula",
+            autoSpeak: "Leer respuestas automáticamente", liveKeyboard: "Entrada de teclado en directo",
+            weatherPrompt: "Weather in Madrid today?",
+            placesPrompt: "¿Cafeterías en Shanghai?"
+        ),
+        "fr": ReadmeLangConfig(
+            code: "fr", appleLocale: "fr_FR",
+            close: "Fermer", done: "Terminé", cancel: "Annuler",
+            openWorkbench: "Ouvrir l'établi", quickTab: "Rapide", terminalTab: "Terminal",
+            createShareCard: "Créer une carte à partager",
+            otherLan: "Autre : QR LAN ou coller la clé",
+            localModels: "Modèles locaux", liveVoiceSettings: "Voix en direct et timbres",
+            skillsRow: "Capacités, autorisations et compétences IA", themeRow: "Thème et Liquid Glass",
+            flashBoost: "Accélération éclair", confirmFormula: "Valider la formule",
+            autoSpeak: "Lecture auto des réponses", liveKeyboard: "Saisie clavier en direct",
+            weatherPrompt: "Weather in Paris today?",
+            placesPrompt: "Bonjour, meilleurs coffee shops à Shanghai aujourd'hui ?"
+        ),
+    ]
+
+    @MainActor
+    private func scrollDownGentle(_ app: XCUIApplication, dy: CGFloat = 0.42) {
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72 - dy))
+        start.press(forDuration: 0.03, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.08)
+        usleep(700_000)
+    }
+
+    @MainActor
+    private func tapFirstTextOrButton(_ app: XCUIApplication, label: String, timeout: TimeInterval = 4) -> Bool {
+        let btn = app.buttons[label].firstMatch
+        if btn.waitForExistence(timeout: timeout) {
+            btn.tap()
+            return true
+        }
+        let txt = app.staticTexts[label].firstMatch
+        if txt.waitForExistence(timeout: 1.5) {
+            txt.tap()
+            return true
+        }
+        let pred = NSPredicate(format: "label CONTAINS %@", label)
+        let anyBtn = app.buttons.matching(pred).firstMatch
+        if anyBtn.exists {
+            anyBtn.tap()
+            return true
+        }
+        let anyTxt = app.staticTexts.matching(pred).firstMatch
+        if anyTxt.exists {
+            anyTxt.tap()
+            return true
+        }
+        return false
+    }
+
+    @MainActor
+    private func ensureChatMode(_ app: XCUIApplication) {
+        let picker = app.segmentedControls["picker_mode_chat_task"]
+        if picker.waitForExistence(timeout: 3) {
+            let chatSeg = picker.buttons.element(boundBy: 0)
+            if chatSeg.exists {
+                chatSeg.tap()
+                sleep(1)
+                return
+            }
+        }
+        if app.buttons["btn_mode_chat"].exists {
+            app.buttons["btn_mode_chat"].tap()
+            sleep(1)
+        }
+    }
+
+    @MainActor
+    private func runReadmeCapture(for langCode: String) throws {
+        guard let cfg = Self.readmeLangConfigs[langCode] else {
+            XCTFail("Unknown language \(langCode)")
+            return
+        }
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-dsh.ios.language", cfg.code,
+            "-AppleLanguages", "(\(cfg.code))",
+            "-AppleLocale", cfg.appleLocale,
+        ]
+        app.launch()
+        XCTAssertTrue(app.buttons["btn_drawer"].waitForExistence(timeout: 10))
+        sleep(1)
+
+        // Ensure we are on a clean empty Chat home screen (tap top new-chat button if on an existing thread)
+        if app.buttons["btn_top_new_chat"].exists {
+            app.buttons["btn_top_new_chat"].tap()
+            sleep(1)
+        }
+        ensureChatMode(app)
+        snap("\(langCode)__home")
+
+        // 2. Temporary chat (wait for toast to fade cleanly)
+        if app.buttons["btn_temporary_chat"].waitForExistence(timeout: 3) {
+            app.buttons["btn_temporary_chat"].tap()
+            sleep(3)
+            snap("\(langCode)__temporary")
+        }
+
+        // 3. Model popover menu
+        if app.buttons["btn_model_picker"].waitForExistence(timeout: 4) {
+            app.buttons["btn_model_picker"].tap()
+            _ = app.buttons["btn_popover_thinking_level"].waitForExistence(timeout: 4)
+            sleep(1)
+            snap("\(langCode)__models")
+
+            // 4. ModelPickerSheet: standard (boost off) & stars (boost on)
+            if app.buttons["btn_popover_thinking_level"].exists {
+                app.buttons["btn_popover_thinking_level"].tap()
+                sleep(1)
+                snap("\(langCode)__standard")
+
+                let boostBtn = app.buttons[cfg.flashBoost].firstMatch
+                if boostBtn.waitForExistence(timeout: 3) {
+                    boostBtn.tap()
+                    sleep(1)
+                    snap("\(langCode)__stars")
+                    // Restore boost state back to OFF
+                    boostBtn.tap()
+                    usleep(500_000)
+                }
+                // Dismiss ModelPickerSheet (tap top-right xmark or swipe down)
+                let xBtn = app.buttons["xmark"].firstMatch
+                if xBtn.exists {
+                    xBtn.tap()
+                } else {
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.51)).tap()
+                }
+                sleep(1)
+                if app.buttons[cfg.flashBoost].exists {
+                    app.swipeDown(velocity: .fast)
+                    sleep(1)
+                }
+            } else {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.42)).tap()
+                sleep(1)
+            }
+        }
+
+        // 5. Math live preview + confirmed formula attachment (inside Temporary Chat!)
+        let composer = app.textViews.firstMatch.waitForExistence(timeout: 3) ? app.textViews.firstMatch : app.textFields.firstMatch
+        if composer.exists {
+            composer.tap()
+            _ = app.keyboards.firstMatch.waitForExistence(timeout: 4)
+            usleep(600_000)
+            composer.typeText("$$\\int_0^\\infty e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}$$")
+            sleep(1)
+            snap("\(langCode)__math_preview")
+
+            var confirmed = false
+            if app.buttons["btn_confirm_composer_formula"].exists {
+                app.buttons["btn_confirm_composer_formula"].tap()
+                confirmed = true
+            } else if tapFirstTextOrButton(app, label: cfg.confirmFormula, timeout: 2) {
+                confirmed = true
+            } else {
+                // Fallback tap directly on the Confirm Formula pill coordinates
+                let anyConfirm = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'btn_confirm_composer_formula' OR label CONTAINS %@", cfg.confirmFormula)).firstMatch
+                if anyConfirm.exists {
+                    anyConfirm.tap()
+                    confirmed = true
+                }
+            }
+            if confirmed {
+                sleep(1)
+                snap("\(langCode)__math_attached")
+            }
+            // Dismiss keyboard
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+            sleep(1)
+        }
+
+        // Exit temporary chat so composer is fresh
+        if app.buttons["btn_temporary_chat"].exists {
+            app.buttons["btn_temporary_chat"].tap()
+            sleep(1)
+        }
+
+        // 6. Chat '+' actions sheet
+        if app.buttons["btn_composer_plus"].waitForExistence(timeout: 4) {
+            app.buttons["btn_composer_plus"].tap()
+            sleep(1)
+            snap("\(langCode)__ios-actions")
+
+            // 7. Right Workbench Inspector -> Quick tab
+            if tapFirstTextOrButton(app, label: cfg.openWorkbench, timeout: 3) {
+                _ = app.buttons["btn_close_inspector"].waitForExistence(timeout: 4)
+                sleep(1)
+                snap("\(langCode)__bench")
+
+                // 8. Right Workbench Inspector -> Terminal tab
+                if tapFirstTextOrButton(app, label: cfg.terminalTab, timeout: 3) {
+                    sleep(1)
+                    snap("\(langCode)__terminal")
+                }
+
+                // 9. Share Snapshot Card (switch back to Quick tab)
+                if tapFirstTextOrButton(app, label: cfg.quickTab, timeout: 3) {
+                    usleep(600_000)
+                    if tapFirstTextOrButton(app, label: cfg.createShareCard, timeout: 3) {
+                        sleep(1)
+                        snap("\(langCode)__share")
+                        _ = tapFirstTextOrButton(app, label: cfg.done, timeout: 3)
+                        sleep(1)
+                    }
+                }
+                if app.buttons["btn_close_inspector"].exists {
+                    app.buttons["btn_close_inspector"].tap()
+                    sleep(1)
+                }
+            } else {
+                app.swipeDown(velocity: .fast)
+                sleep(1)
+            }
+        }
+
+        // 10. Automation -> New Scheduled Task sheet
+        app.buttons["btn_drawer"].tap()
+        if app.buttons["btn_drawer_automation"].waitForExistence(timeout: 4) {
+            app.buttons["btn_drawer_automation"].tap()
+            sleep(1)
+            let navBtns = app.navigationBars.buttons
+            if navBtns.count >= 2 {
+                navBtns.element(boundBy: navBtns.count - 1).tap()
+                sleep(1)
+                snap("\(langCode)__schedule")
+                _ = tapFirstTextOrButton(app, label: cfg.cancel, timeout: 3)
+                sleep(1)
+            }
+            _ = tapFirstTextOrButton(app, label: cfg.close, timeout: 3)
+            sleep(1)
+        }
+
+        // 11. Plugin Hub
+        app.buttons["btn_drawer"].tap()
+        if app.buttons["btn_drawer_plugins"].waitForExistence(timeout: 4) {
+            app.buttons["btn_drawer_plugins"].tap()
+            sleep(2)
+            snap("\(langCode)__plugins")
+            _ = tapFirstTextOrButton(app, label: cfg.close, timeout: 3)
+            sleep(1)
+        }
+
+        // 12. Multimodal Settings
+        app.buttons["btn_drawer"].tap()
+        if app.buttons["btn_drawer_multimodal"].waitForExistence(timeout: 4) {
+            app.buttons["btn_drawer_multimodal"].tap()
+            sleep(1)
+            snap("\(langCode)__media")
+            _ = tapFirstTextOrButton(app, label: cfg.close, timeout: 3)
+            sleep(1)
+        }
+
+        // 13. Desktop Connect -> expand LAN QR / Pairing Key section
+        app.buttons["btn_drawer"].tap()
+        if app.buttons["btn_drawer_desktop"].waitForExistence(timeout: 4) {
+            app.buttons["btn_drawer_desktop"].tap()
+            sleep(1)
+            if tapFirstTextOrButton(app, label: cfg.otherLan, timeout: 4) {
+                sleep(1)
+                scrollDownGentle(app, dy: 0.35)
+                snap("\(langCode)__desktop_pair")
+            }
+            _ = tapFirstTextOrButton(app, label: cfg.done, timeout: 3)
+            sleep(1)
+        }
+
+        // 14. Settings subpages: Local Models, Live Voice (voices/tones1/tones2), Skills, Theme (theme/appearance)
+        app.buttons["btn_drawer"].tap()
+        if app.buttons["btn_settings"].waitForExistence(timeout: 4) {
+            app.buttons["btn_settings"].tap()
+            sleep(1)
+
+            // 14a. Local Models
+            if tapFirstTextOrButton(app, label: cfg.localModels, timeout: 4) {
+                sleep(1)
+                snap("\(langCode)__local")
+                tapBack(app)
+            }
+
+            // 14b. Live Voice & Voices (3 vertical stops: voices, tones1, tones2)
+            if tapFirstTextOrButton(app, label: cfg.liveVoiceSettings, timeout: 4) {
+                sleep(1)
+                snap("\(langCode)__voices")
+                scrollDownGentle(app, dy: 0.43)
+                snap("\(langCode)__tones1")
+                scrollDownGentle(app, dy: 0.44)
+                snap("\(langCode)__tones2")
+                tapBack(app)
+            }
+
+            // Scroll settings down to Capabilities & Theme
+            scrollDownGentle(app, dy: 0.45)
+
+            // 14c. Phone Capabilities & AI Skills
+            if tapFirstTextOrButton(app, label: cfg.skillsRow, timeout: 4) {
+                sleep(1)
+                snap("\(langCode)__skills")
+                tapBack(app)
+            }
+
+            // 14d. Theme & Liquid Glass (2 vertical stops: theme, appearance)
+            if tapFirstTextOrButton(app, label: cfg.themeRow, timeout: 4) {
+                sleep(1)
+                snap("\(langCode)__theme")
+                scrollDownGentle(app, dy: 0.42)
+                snap("\(langCode)__appearance")
+                tapBack(app)
+            }
+
+            _ = tapFirstTextOrButton(app, label: cfg.close, timeout: 3)
+            sleep(1)
+        }
+    }
+
+    @MainActor
+    private func runLiveCardsCapture(for langCode: String) throws {
+        guard let cfg = Self.readmeLangConfigs[langCode] else {
+            XCTFail("Unknown language \(langCode)")
+            return
+        }
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-dsh.ios.language", cfg.code,
+            "-AppleLanguages", "(\(cfg.code))",
+            "-AppleLocale", cfg.appleLocale,
+        ]
+        app.launch()
+        XCTAssertTrue(app.buttons["btn_drawer"].waitForExistence(timeout: 10))
+        sleep(1)
+
+        if app.buttons["btn_top_new_chat"].exists {
+            app.buttons["btn_top_new_chat"].tap()
+            sleep(1)
+        }
+        ensureChatMode(app)
+        // Always use Temporary Chat so nothing pollutes history
+        if app.buttons["btn_temporary_chat"].waitForExistence(timeout: 4) {
+            app.buttons["btn_temporary_chat"].tap()
+            sleep(1)
+        }
+        guard app.buttons["btn_live_voice"].waitForExistence(timeout: 5) else {
+            XCTFail("btn_live_voice not found for \(langCode)")
+            return
+        }
+        app.buttons["btn_live_voice"].tap()
+        XCTAssertTrue(app.buttons["btn_live_close"].waitForExistence(timeout: 6))
+        sleep(1)
+
+        // Mute mic via bottom capsule mic button (left of btn_live_close)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.77, dy: 0.912)).tap()
+        usleep(700_000)
+
+        // Turn off auto-speak via top-right ellipsis menu so phone stays quiet
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.088)).tap()
+        usleep(700_000)
+        _ = tapFirstTextOrButton(app, label: cfg.autoSpeak, timeout: 3)
+        usleep(700_000)
+
+        // Helper to send a live text prompt via keyboard input (with reliable focus check)
+        func sendLivePrompt(_ text: String) {
+            if !app.textFields.firstMatch.exists {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.088)).tap()
+                usleep(800_000)
+                _ = tapFirstTextOrButton(app, label: cfg.liveKeyboard, timeout: 3)
+                usleep(800_000)
+            }
+            let tf = app.textFields.firstMatch
+            if tf.waitForExistence(timeout: 4) {
+                tf.tap()
+                if !app.keyboards.firstMatch.waitForExistence(timeout: 2) {
+                    tf.tap()
+                    _ = app.keyboards.firstMatch.waitForExistence(timeout: 3)
+                }
+                usleep(400_000)
+                tf.typeText(text + "\n")
+            }
+        }
+
+        // 1. Live Weather card
+        sendLivePrompt(cfg.weatherPrompt)
+        sleep(9)
+        snap("\(langCode)__live-weather")
+
+        // 2. Live Places cards
+        sendLivePrompt(cfg.placesPrompt)
+        sleep(13)
+        snap("\(langCode)__live-places")
+
+        // 3. Tap first place card to open address & map options dialog
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.42)).tap()
+        sleep(2)
+        snap("\(langCode)__live-address")
+
+        // Dismiss dialog + close live voice
+        _ = tapFirstTextOrButton(app, label: cfg.cancel, timeout: 2)
+        usleep(500_000)
+        if app.buttons["btn_live_close"].exists {
+            app.buttons["btn_live_close"].tap()
+            sleep(1)
+        }
+    }
+
+    @MainActor
+    private func runChatPatchCapture(for langCode: String) throws {
+        guard let cfg = Self.readmeLangConfigs[langCode] else { return }
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-dsh.ios.language", cfg.code,
+            "-AppleLanguages", "(\(cfg.code))",
+            "-AppleLocale", cfg.appleLocale,
+        ]
+        app.launch()
+        XCTAssertTrue(app.buttons["btn_drawer"].waitForExistence(timeout: 10))
+        sleep(1)
+        if app.buttons["btn_top_new_chat"].exists {
+            app.buttons["btn_top_new_chat"].tap()
+            sleep(1)
+        }
+        ensureChatMode(app)
+        snap("\(langCode)__home")
+
+        // Temporary chat
+        XCTAssertTrue(app.buttons["btn_temporary_chat"].waitForExistence(timeout: 4))
+        app.buttons["btn_temporary_chat"].tap()
+        sleep(3)
+        snap("\(langCode)__temporary")
+
+        // Math preview & attached in Chat temporary mode
+        let composer = app.textViews.firstMatch.waitForExistence(timeout: 3) ? app.textViews.firstMatch : app.textFields.firstMatch
+        if composer.exists {
+            composer.tap()
+            _ = app.keyboards.firstMatch.waitForExistence(timeout: 4)
+            usleep(600_000)
+            composer.typeText("$$\\int_0^\\infty e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}$$")
+            sleep(1)
+            snap("\(langCode)__math_preview")
+            if app.buttons["btn_confirm_composer_formula"].exists {
+                app.buttons["btn_confirm_composer_formula"].tap()
+            } else {
+                _ = tapFirstTextOrButton(app, label: cfg.confirmFormula, timeout: 2)
+            }
+            sleep(1)
+            snap("\(langCode)__math_attached")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+            sleep(1)
+        }
+        app.buttons["btn_temporary_chat"].tap()
+        sleep(1)
+
+        // Chat '+' actions sheet
+        if app.buttons["btn_composer_plus"].waitForExistence(timeout: 4) {
+            app.buttons["btn_composer_plus"].tap()
+            sleep(1)
+            snap("\(langCode)__ios-actions")
+            app.swipeDown(velocity: .fast)
+            sleep(1)
+        }
+    }
+
+    @MainActor func testChatPatch_zhHans() throws { try runChatPatchCapture(for: "zh-Hans") }
+    @MainActor func testChatPatch_zhHant() throws { try runChatPatchCapture(for: "zh-Hant") }
+    @MainActor func testChatPatch_ja() throws { try runChatPatchCapture(for: "ja") }
+
+    @MainActor func testCaptureReadme_zhHans() throws { try runReadmeCapture(for: "zh-Hans") }
+    @MainActor func testCaptureReadme_zhHant() throws { try runReadmeCapture(for: "zh-Hant") }
+    @MainActor func testCaptureReadme_en() throws { try runReadmeCapture(for: "en") }
+    @MainActor func testCaptureReadme_ja() throws { try runReadmeCapture(for: "ja") }
+    @MainActor func testCaptureReadme_ko() throws { try runReadmeCapture(for: "ko") }
+    @MainActor func testCaptureReadme_es() throws { try runReadmeCapture(for: "es") }
+    @MainActor func testCaptureReadme_fr() throws { try runReadmeCapture(for: "fr") }
+
+    @MainActor func testCaptureLiveCards_zhHans() throws { try runLiveCardsCapture(for: "zh-Hans") }
+    @MainActor func testCaptureLiveCards_zhHant() throws { try runLiveCardsCapture(for: "zh-Hant") }
+    @MainActor func testCaptureLiveCards_en() throws { try runLiveCardsCapture(for: "en") }
+    @MainActor func testCaptureLiveCards_ja() throws { try runLiveCardsCapture(for: "ja") }
+    @MainActor func testCaptureLiveCards_ko() throws { try runLiveCardsCapture(for: "ko") }
+    @MainActor func testCaptureLiveCards_es() throws { try runLiveCardsCapture(for: "es") }
+    @MainActor func testCaptureLiveCards_fr() throws { try runLiveCardsCapture(for: "fr") }
 }
