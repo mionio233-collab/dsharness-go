@@ -125,7 +125,7 @@ struct ThemeSettingsView: View {
                                     .strokeBorder(store.accentId == DshAccent.customId ? accentColor : .clear, lineWidth: 2)
                                     .padding(-3)
                             )
-                        Text("自定义")
+                        Text(store.t("自定义"))
                             .font(.system(size: 11, weight: store.accentId == DshAccent.customId ? .semibold : .regular))
                             .foregroundStyle(.primary)
                     }
@@ -137,7 +137,7 @@ struct ThemeSettingsView: View {
             if showHueSlider {
                 VStack(spacing: 10) {
                     HStack {
-                        Text("OKLCH 色相微调")
+                        Text(store.t("OKLCH 色相微调"))
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -329,7 +329,7 @@ struct ThemeSettingsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(store.t("极简开发模式 · Slim Mode"))
                     .font(.subheadline.weight(.semibold))
-                Text("隐藏桌宠、快捷胶囊与装饰元素，聚焦代码与省电")
+                Text(store.t("隐藏桌宠、快捷胶囊与装饰元素，聚焦代码与省电"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

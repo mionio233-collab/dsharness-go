@@ -207,3 +207,150 @@ public enum AutomationValidator {
         }
     }
 }
+
+/// Evaluates whether a scheduled automation task is actually due at `now`, honoring `.once` date+time,
+/// `.daily` wallTime, `.weekly` ISO weekdays+wallTime, and `.interval` cadence without premature or duplicate runs.
+public enum AutomationScheduleEvaluator {
+    public static func parseWallTime(_ wallTime: String) -> (hour: Int, minute: Int) {
+        let parts = wallTime.split(separator: ":").compactMap { Int($0) }
+        let h = parts.first.map { min(max($0, 0), 23) } ?? 9
+        let m = parts.count > 1 ? min(max(parts[1], 0), 59) : 0
+        return (h, m)
+    }
+
+    public static func isDue(
+        _ task: AutomationTaskItem,
+        lastRunAt: Date?,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Bool {
+        guard task.enabled else { return false }
+        switch task.schedule {
+        case .manual:
+            return false
+
+        case .interval:
+            let intervalSec = TimeInterval(max(15, task.intervalMinutes) * 60)
+            guard let lastRunAt else {
+                return now.timeIntervalSince(task.createdAt) >= intervalSec
+            }
+            return now.timeIntervalSince(lastRunAt) >= intervalSec
+
+        case .once:
+            // One-shot tasks run at most once and never before their exact scheduled date + wallTime.
+            guard lastRunAt == nil else { return false }
+            guard let scheduled = scheduledOnceDate(for: task, calendar: calendar) else { return false }
+            return now >= scheduled
+
+        case .daily:
+            guard let slot = mostRecentDailySlot(for: task, atOrBefore: now, calendar: calendar) else { return false }
+            // Never fire retroactively for a slot that occurred before the task was created.
+            guard slot >= task.createdAt else { return false }
+            if let lastRunAt, lastRunAt >= slot { return false }
+            return true
+
+        case .weekly:
+            guard let slot = mostRecentWeeklySlot(for: task, atOrBefore: now, calendar: calendar) else { return false }
+            guard slot >= task.createdAt else { return false }
+            if let lastRunAt, lastRunAt >= slot { return false }
+            return true
+        }
+    }
+
+    public static func nextScheduledDate(
+        for task: AutomationTaskItem,
+        lastRunAt: Date?,
+        after now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Date? {
+        guard task.enabled else { return nil }
+        switch task.schedule {
+        case .manual:
+            return nil
+
+        case .interval:
+            let intervalSec = TimeInterval(max(15, task.intervalMinutes) * 60)
+            let anchor = lastRunAt ?? task.createdAt
+            let candidate = anchor.addingTimeInterval(intervalSec)
+            return max(candidate, now)
+
+        case .once:
+            guard lastRunAt == nil, let scheduled = scheduledOnceDate(for: task, calendar: calendar) else { return nil }
+            return max(scheduled, now)
+
+        case .daily:
+            let (hour, minute) = parseWallTime(task.wallTime)
+            var dc = calendar.dateComponents([.year, .month, .day], from: now)
+            dc.hour = hour
+            dc.minute = minute
+            dc.second = 0
+            guard let todaySlot = calendar.date(from: dc) else { return nil }
+            if todaySlot > now {
+                return todaySlot
+            }
+            return calendar.date(byAdding: .day, value: 1, to: todaySlot)
+
+        case .weekly:
+            let (hour, minute) = parseWallTime(task.wallTime)
+            let isoSet = Set(task.weekdays.filter { (1...7).contains($0) })
+            let effectiveISO = isoSet.isEmpty ? Set([1]) : isoSet
+            for dayOffset in 0...7 {
+                guard let dayDate = calendar.date(byAdding: .day, value: dayOffset, to: now) else { continue }
+                let calWeekday = calendar.component(.weekday, from: dayDate) // 1=Sun, 2=Mon...7=Sat
+                let isoWeekday = (calWeekday == 1) ? 7 : (calWeekday - 1)
+                guard effectiveISO.contains(isoWeekday) else { continue }
+                var dc = calendar.dateComponents([.year, .month, .day], from: dayDate)
+                dc.hour = hour
+                dc.minute = minute
+                dc.second = 0
+                if let slot = calendar.date(from: dc), slot > now {
+                    return slot
+                }
+            }
+            return nil
+        }
+    }
+
+    public static func scheduledOnceDate(for task: AutomationTaskItem, calendar: Calendar = .current) -> Date? {
+        let baseDate = task.onceDate ?? task.createdAt
+        let (hour, minute) = parseWallTime(task.wallTime)
+        var dc = calendar.dateComponents([.year, .month, .day], from: baseDate)
+        dc.hour = hour
+        dc.minute = minute
+        dc.second = 0
+        return calendar.date(from: dc)
+    }
+
+    private static func mostRecentDailySlot(for task: AutomationTaskItem, atOrBefore now: Date, calendar: Calendar) -> Date? {
+        let (hour, minute) = parseWallTime(task.wallTime)
+        var dc = calendar.dateComponents([.year, .month, .day], from: now)
+        dc.hour = hour
+        dc.minute = minute
+        dc.second = 0
+        guard let todaySlot = calendar.date(from: dc) else { return nil }
+        if todaySlot <= now {
+            return todaySlot
+        }
+        return calendar.date(byAdding: .day, value: -1, to: todaySlot)
+    }
+
+    private static func mostRecentWeeklySlot(for task: AutomationTaskItem, atOrBefore now: Date, calendar: Calendar) -> Date? {
+        let (hour, minute) = parseWallTime(task.wallTime)
+        let isoSet = Set(task.weekdays.filter { (1...7).contains($0) })
+        let effectiveISO = isoSet.isEmpty ? Set([1]) : isoSet
+        for dayOffset in 0...7 {
+            guard let dayDate = calendar.date(byAdding: .day, value: -dayOffset, to: now) else { continue }
+            let calWeekday = calendar.component(.weekday, from: dayDate)
+            let isoWeekday = (calWeekday == 1) ? 7 : (calWeekday - 1)
+            guard effectiveISO.contains(isoWeekday) else { continue }
+            var dc = calendar.dateComponents([.year, .month, .day], from: dayDate)
+            dc.hour = hour
+            dc.minute = minute
+            dc.second = 0
+            if let slot = calendar.date(from: dc), slot <= now {
+                return slot
+            }
+        }
+        return nil
+    }
+}

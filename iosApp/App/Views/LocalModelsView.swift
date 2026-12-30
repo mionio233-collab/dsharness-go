@@ -34,7 +34,7 @@ struct LocalModelsView: View {
                         Button {
                             showImportGGUF = true
                         } label: {
-                            Label("导入本地 GGUF", systemImage: "square.and.arrow.down")
+                            Label(store.t("导入本地 GGUF"), systemImage: "square.and.arrow.down")
                                 .font(.subheadline.weight(.medium))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 10)
@@ -62,7 +62,7 @@ struct LocalModelsView: View {
                             Text("本地权重管理（本机 \(store.deviceMemoryGB)GB · 可用约 \(String(format: "%.1f", store.availableAppMemoryGB))GB）")
                                 .font(.subheadline.weight(.bold))
                         }
-                        Text("支持 GGUF 权重多源断点下载、本地导入与存储空间管理（可一键清理缓存或导出配合电脑端使用）；手机端日常对话请使用云端 API 供应商或连接电脑端工作区。")
+                        Text(store.t("支持 GGUF 权重多源断点下载、本地导入与存储空间管理（可一键清理缓存或导出配合电脑端使用）；手机端日常对话请使用云端 API 供应商或连接电脑端工作区。"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Divider()
@@ -83,7 +83,7 @@ struct LocalModelsView: View {
                     // Custom Imported GGUF Files Section
                     if !customImportedKeys.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("已导入的自定义 GGUF 模型")
+                            Text(store.t("已导入的自定义 GGUF 模型"))
                                 .font(.footnote.weight(.semibold))
                                 .foregroundStyle(.secondary)
                             ForEach(customImportedKeys, id: \.self) { key in
@@ -113,7 +113,7 @@ struct LocalModelsView: View {
 
                     // Mirror Source Switcher: 魔搭 / HF 镜像 / HF 官方
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("首选下载源（失败时自动按序回退其他源）")
+                        Text(store.t("首选下载源（失败时自动按序回退其他源）"))
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(.secondary)
                         Picker("下载源", selection: Binding(get: { store.localModelSource }, set: { store.setLocalModelSource($0) })) {
@@ -204,9 +204,10 @@ struct LocalModelsView: View {
             storageAndTasksSheet(accentColor: accentColor)
         }
         .fileImporter(isPresented: $showImportGGUF, allowedContentTypes: [.data]) { result in
-            if case let .success(url) = result, url.startAccessingSecurityScopedResource() {
-                defer { url.stopAccessingSecurityScopedResource() }
-                store.importLocalGGUF(url: url)
+            if case let .success(url) = result {
+                Task {
+                    await store.importLocalGGUFAsync(url: url)
+                }
             }
         }
     }
@@ -224,7 +225,7 @@ struct LocalModelsView: View {
                         Text(model.name)
                             .font(.subheadline.weight(.semibold))
                         if exceedsMemory {
-                            Text("超出本机内存")
+                            Text(store.t("超出本机内存"))
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(.red)
                                 .padding(.horizontal, 6)
@@ -250,7 +251,7 @@ struct LocalModelsView: View {
                         Text("\(Int(progress.fraction * 100))%")
                             .font(.caption.monospacedDigit().weight(.bold))
                             .foregroundStyle(accentColor)
-                        Button("暂停") { store.cancelDownloadLocalModel(model.id) }
+                        Button(store.t("暂停")) { store.cancelDownloadLocalModel(model.id) }
                             .font(.caption2)
                             .foregroundStyle(.orange)
                     }
@@ -273,7 +274,7 @@ struct LocalModelsView: View {
                         .controlSize(.small)
                     }
                 } else {
-                    Button("下载") {
+                    Button(store.t("下载")) {
                         store.startDownloadLocalModel(model)
                     }
                     .buttonStyle(.bordered)
@@ -293,18 +294,18 @@ struct LocalModelsView: View {
         let stats = store.localModelStorageSummary()
         return NavigationStack {
             List {
-                Section("存储空间统计") {
+                Section(store.t("存储空间统计")) {
                     LabeledContent("已下载模型占用", value: ByteCountFormatter.string(fromByteCount: stats.modelsBytes, countStyle: .file))
                     LabeledContent("未完成断点缓存 (.part)", value: ByteCountFormatter.string(fromByteCount: stats.cacheBytes, countStyle: .file))
                     LabeledContent("设备剩余可用空间", value: ByteCountFormatter.string(fromByteCount: stats.freeBytes, countStyle: .file))
-                    Button("清理未完成断点缓存", role: .destructive) {
+                    Button(store.t("清理未完成断点缓存"), role: .destructive) {
                         store.clearIncompleteModelCaches()
                     }
                     .disabled(stats.cacheBytes == 0)
                 }
                 Section("活跃下载任务（\(store.activeDownloads.count)）") {
                     if store.activeDownloads.isEmpty {
-                        Text("当前没有正在下载的任务").foregroundStyle(.secondary)
+                        Text(store.t("当前没有正在下载的任务")).foregroundStyle(.secondary)
                     } else {
                         ForEach(Array(store.activeDownloads.values), id: \.modelId) { prog in
                             VStack(alignment: .leading, spacing: 6) {
@@ -312,7 +313,7 @@ struct LocalModelsView: View {
                                     Text(selectedName(prog.modelId)).font(.subheadline.weight(.semibold))
                                     Spacer()
                                     Text("\(Int(prog.fraction * 100))%").font(.caption.monospacedDigit())
-                                    Button("暂停") { store.cancelDownloadLocalModel(prog.modelId) }
+                                    Button(store.t("暂停")) { store.cancelDownloadLocalModel(prog.modelId) }
                                         .font(.caption)
                                         .foregroundStyle(.orange)
                                 }
@@ -322,10 +323,10 @@ struct LocalModelsView: View {
                     }
                 }
             }
-            .navigationTitle("下载任务与存储")
+            .navigationTitle(store.t("下载任务与存储"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button("完成") { showStorageSheet = false } }
+                ToolbarItem(placement: .topBarTrailing) { Button(store.t("完成")) { showStorageSheet = false } }
             }
         }
         .presentationDetents([.medium, .large])

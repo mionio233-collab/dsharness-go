@@ -70,11 +70,13 @@ public enum DeliveredFileKind: String, Codable, Sendable {
         if lower.hasSuffix(".zip") || lower.hasSuffix(".tar") || lower.hasSuffix(".gz") || lower.hasSuffix(".tgz") || mime.contains("zip") {
             return .archive
         }
-        let officeExts = [".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pages", ".numbers", ".key", ".rtf"]
-        if officeExts.contains(where: { lower.hasSuffix($0) }) { return .office }
-        if lower.hasSuffix(".png") || lower.hasSuffix(".jpg") || lower.hasSuffix(".jpeg") ||
-           lower.hasSuffix(".webp") || lower.hasSuffix(".gif") || lower.hasSuffix(".heic") ||
-           mime.hasPrefix("image/") { return .image }
+        let officeExts = [".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pages", ".numbers", ".key", ".rtf", ".odt", ".ods", ".odp", ".wps", ".et", ".dps", ".epub"]
+        if officeExts.contains(where: { lower.hasSuffix($0) }) ||
+           mime.contains("openxmlformats") || mime.contains("msword") || mime.contains("vnd.ms-") || mime.contains("epub") {
+            return .office
+        }
+        let imageExts = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".heif", ".bmp", ".tif", ".tiff", ".ico", ".avif"]
+        if imageExts.contains(where: { lower.hasSuffix($0) }) || mime.hasPrefix("image/") { return .image }
         if lower.hasSuffix(".mp4") || lower.hasSuffix(".mov") || lower.hasSuffix(".m4v") ||
            lower.hasSuffix(".webm") || mime.hasPrefix("video/") { return .video }
         if lower.hasSuffix(".mp3") || lower.hasSuffix(".m4a") || lower.hasSuffix(".wav") ||
@@ -82,8 +84,8 @@ public enum DeliveredFileKind: String, Codable, Sendable {
            mime.hasPrefix("audio/") { return .audio }
         if lower.hasSuffix(".md") || lower.hasSuffix(".markdown") { return .markdown }
         if lower.hasSuffix(".csv") || lower.hasSuffix(".tsv") { return .csv }
-        let codeExts = [".swift", ".kt", ".ts", ".tsx", ".js", ".jsx", ".py", ".go", ".rs", ".json", ".yaml", ".yml", ".css", ".sh", ".sql", ".xml", ".c", ".cpp", ".h", ".java", ".rb"]
-        if codeExts.contains(where: { lower.hasSuffix($0) }) { return .code }
+        let codeExts = [".swift", ".kt", ".kts", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rs", ".json", ".yaml", ".yml", ".toml", ".ini", ".conf", ".env", ".plist", ".css", ".scss", ".sh", ".zsh", ".sql", ".xml", ".c", ".cpp", ".cc", ".h", ".hpp", ".m", ".mm", ".java", ".rb", ".php", ".dart", ".lua", ".vue", ".svelte", ".gradle"]
+        if codeExts.contains(where: { lower.hasSuffix($0) }) || mime.contains("application/json") || mime.contains("application/xml") { return .code }
         if lower.hasSuffix(".txt") || lower.hasSuffix(".log") || mime.hasPrefix("text/") { return .text }
         return .binary
     }
@@ -104,6 +106,76 @@ public enum DeliveredFileKind: String, Codable, Sendable {
         case .text: return "文本文件"
         case .binary: return "交付文件"
         }
+    }
+}
+
+/// Re-bases persisted iOS sandbox paths across App Store / TestFlight / Xcode container UUID rotations,
+/// ensuring image thumbnails, chat attachments, and delivered files NEVER break after app updates.
+public enum SandboxPathResolver {
+    private static let containerAnchors = [
+        "/Documents/",
+        "/Library/Application Support/",
+        "/Library/Caches/",
+    ]
+
+    /// Converts an absolute path inside the current app container into a stable container-relative path
+    /// (e.g. `"Documents/default-workspace/.attachments/abc-photo.jpg"`). Leaves external paths unchanged.
+    public static func makeRelativeIfInSandbox(_ absolutePath: String) -> String {
+        for anchor in containerAnchors {
+            if let range = absolutePath.range(of: anchor) {
+                return String(absolutePath[absolutePath.index(after: range.lowerBound)...])
+            }
+        }
+        return absolutePath
+    }
+
+    /// Resolves a stored path (container-relative OR stale old-UUID absolute path) to the live file path on disk.
+    public static func resolvePath(_ storedPath: String) -> String {
+        guard !storedPath.isEmpty else { return storedPath }
+        let fm = FileManager.default
+        if fm.fileExists(atPath: storedPath) {
+            return storedPath
+        }
+        let home = NSHomeDirectory()
+        // 1. Relative path under container home ("Documents/...")
+        if !storedPath.hasPrefix("/") {
+            let candidate = (home as NSString).appendingPathComponent(storedPath)
+            if fm.fileExists(atPath: candidate) {
+                return candidate
+            }
+        }
+        // 2. Re-base stale absolute path containing a previous iOS container UUID
+        for anchor in containerAnchors {
+            if let range = storedPath.range(of: anchor) {
+                let rel = String(storedPath[storedPath.index(after: range.lowerBound)...])
+                let rebased = (home as NSString).appendingPathComponent(rel)
+                if fm.fileExists(atPath: rebased) {
+                    return rebased
+                }
+            }
+        }
+        // 3. Last-resort lookup by basename inside current Documents/DSHWorkspace/.attachments/
+        let basename = (storedPath as NSString).lastPathComponent
+        if !basename.isEmpty {
+            let fallback = (home as NSString).appendingPathComponent("Documents/DSHWorkspace/.attachments/\(basename)")
+            if fm.fileExists(atPath: fallback) {
+                return fallback
+            }
+        }
+        return storedPath
+    }
+
+    /// Resolves a persisted `file://` URL string across iOS container UUID rotations while preserving custom schemes.
+    public static func resolveFileURL(from urlString: String?) -> URL? {
+        guard let urlString, !urlString.isEmpty else { return nil }
+        guard let url = URL(string: urlString) else {
+            let resolved = resolvePath(urlString)
+            return FileManager.default.fileExists(atPath: resolved) ? URL(fileURLWithPath: resolved) : nil
+        }
+        if url.isFileURL {
+            return URL(fileURLWithPath: resolvePath(url.path))
+        }
+        return url
     }
 }
 
@@ -134,10 +206,26 @@ public struct DeliveredFile: Identifiable, Codable, Sendable, Equatable, Hashabl
         self.inlineContent = inlineContent
     }
 
+    /// Live file URL automatically re-based across iOS container UUID updates.
+    public var resolvedLocalURL: URL? {
+        SandboxPathResolver.resolveFileURL(from: localURLString)
+    }
+
     public var formattedSize: String {
         if sizeBytes < 1024 { return "\(sizeBytes) B" }
         if sizeBytes < 1024 * 1024 { return String(format: "%.1f KB", Double(sizeBytes) / 1024.0) }
         return String(format: "%.1f MB", Double(sizeBytes) / (1024.0 * 1024.0))
+    }
+}
+
+/// A user-confirmed LaTeX formula attached to a composer draft or user message (photo-attachment style).
+public struct AttachedFormula: Identifiable, Codable, Sendable, Equatable, Hashable {
+    public let id: String
+    public let latex: String
+
+    public init(id: String = UUID().uuidString, latex: String) {
+        self.id = id
+        self.latex = latex
     }
 }
 
@@ -154,7 +242,9 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
     public var cachedTokens: Int?
     public var errorBanner: String?
     public var deliveredFiles: [DeliveredFile]
+    public var deliveredPlaces: [PlaceCardItem]
     public var attachments: [ChatAttachment]
+    public var attachedFormulas: [AttachedFormula]
     public var toolCalls: [ToolCallRecord]
     public var feedback: Int // -1 = down, 0 = none, 1 = up
     public let createdAt: Date
@@ -173,7 +263,9 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
         cachedTokens: Int? = nil,
         errorBanner: String? = nil,
         deliveredFiles: [DeliveredFile] = [],
+        deliveredPlaces: [PlaceCardItem] = [],
         attachments: [ChatAttachment] = [],
+        attachedFormulas: [AttachedFormula] = [],
         toolCalls: [ToolCallRecord] = [],
         feedback: Int = 0,
         createdAt: Date = Date(),
@@ -191,7 +283,9 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
         self.cachedTokens = cachedTokens
         self.errorBanner = errorBanner
         self.deliveredFiles = deliveredFiles
+        self.deliveredPlaces = deliveredPlaces
         self.attachments = attachments
+        self.attachedFormulas = attachedFormulas
         self.toolCalls = toolCalls
         self.feedback = feedback
         self.createdAt = createdAt
@@ -212,7 +306,9 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
         cachedTokens = try c.decodeIfPresent(Int.self, forKey: .cachedTokens)
         errorBanner = try c.decodeIfPresent(String.self, forKey: .errorBanner)
         deliveredFiles = try c.decodeIfPresent([DeliveredFile].self, forKey: .deliveredFiles) ?? []
+        deliveredPlaces = try c.decodeIfPresent([PlaceCardItem].self, forKey: .deliveredPlaces) ?? []
         attachments = try c.decodeIfPresent([ChatAttachment].self, forKey: .attachments) ?? []
+        attachedFormulas = try c.decodeIfPresent([AttachedFormula].self, forKey: .attachedFormulas) ?? []
         toolCalls = try c.decodeIfPresent([ToolCallRecord].self, forKey: .toolCalls) ?? []
         feedback = try c.decodeIfPresent(Int.self, forKey: .feedback) ?? 0
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
@@ -220,24 +316,68 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
     }
 }
 
+public enum WorkspaceFolderSourceKind: String, Codable, Sendable, Equatable, Hashable {
+    /// Isolated folder inside the app's own sandbox (`Documents/DSHWorkspace/Folders/<id>`).
+    case sandbox
+    /// Real user-selected folder from iOS Files ("On My iPhone" / "iCloud Drive") authorized via Security-Scoped Bookmark.
+    case externalBookmark
+}
+
 public struct WorkspaceFolder: Identifiable, Codable, Sendable, Equatable, Hashable {
     public let id: String
     public var name: String
     public var isPinned: Bool
     public let createdAt: Date
+    public var sourceKind: WorkspaceFolderSourceKind
+    public var bookmarkData: Data?
+    public var displayPath: String?
 
-    public init(id: String = UUID().uuidString, name: String, isPinned: Bool = false, createdAt: Date = Date()) {
+    enum CodingKeys: String, CodingKey {
+        case id, name, isPinned, createdAt, sourceKind, bookmarkData, displayPath
+    }
+
+    public init(
+        id: String = UUID().uuidString,
+        name: String,
+        isPinned: Bool = false,
+        createdAt: Date = Date(),
+        sourceKind: WorkspaceFolderSourceKind = .sandbox,
+        bookmarkData: Data? = nil,
+        displayPath: String? = nil
+    ) {
         self.id = id
         self.name = name
         self.isPinned = isPinned
         self.createdAt = createdAt
+        self.sourceKind = sourceKind
+        self.bookmarkData = bookmarkData
+        self.displayPath = displayPath
     }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        sourceKind = try c.decodeIfPresent(WorkspaceFolderSourceKind.self, forKey: .sourceKind) ?? .sandbox
+        bookmarkData = try c.decodeIfPresent(Data.self, forKey: .bookmarkData)
+        displayPath = try c.decodeIfPresent(String.self, forKey: .displayPath)
+    }
+
+    public var isExternal: Bool { sourceKind == .externalBookmark }
 }
 
 public struct ChatConversation: Identifiable, Codable, Sendable, Equatable {
+    public static let defaultSandboxBindingId = "__dsh_default_sandbox__"
+
     public let id: String
     public var title: String
     public var folderId: String?
+    /// Explicit local directory binding for Task mode (`WorkspaceFolder.id` or `defaultSandboxBindingId`).
+    public var boundFolderId: String?
+    /// Per-conversation task mode so Task conversations never leak into Chat or newly created conversations.
+    public var taskMode: ChatTaskMode
     public var isRemote: Bool
     public var remoteSessionId: String?
     public var isPinned: Bool
@@ -245,10 +385,16 @@ public struct ChatConversation: Identifiable, Codable, Sendable, Equatable {
     public var messages: [ChatMessage]
     public var updatedAt: Date
 
+    enum CodingKeys: String, CodingKey {
+        case id, title, folderId, boundFolderId, taskMode, isRemote, remoteSessionId, isPinned, isArchived, messages, updatedAt
+    }
+
     public init(
         id: String = UUID().uuidString,
         title: String = "新会话",
         folderId: String? = nil,
+        boundFolderId: String? = nil,
+        taskMode: ChatTaskMode = .chat,
         isRemote: Bool = false,
         remoteSessionId: String? = nil,
         isPinned: Bool = false,
@@ -259,6 +405,8 @@ public struct ChatConversation: Identifiable, Codable, Sendable, Equatable {
         self.id = id
         self.title = title
         self.folderId = folderId
+        self.boundFolderId = boundFolderId ?? folderId
+        self.taskMode = taskMode
         self.isRemote = isRemote
         self.remoteSessionId = remoteSessionId
         self.isPinned = isPinned
@@ -272,6 +420,9 @@ public struct ChatConversation: Identifiable, Codable, Sendable, Equatable {
         id = try c.decode(String.self, forKey: .id)
         title = try c.decode(String.self, forKey: .title)
         folderId = try c.decodeIfPresent(String.self, forKey: .folderId)
+        let decodedBound = try c.decodeIfPresent(String.self, forKey: .boundFolderId)
+        boundFolderId = decodedBound
+        taskMode = try c.decodeIfPresent(ChatTaskMode.self, forKey: .taskMode) ?? (decodedBound != nil ? .smart : .chat)
         isRemote = try c.decodeIfPresent(Bool.self, forKey: .isRemote) ?? false
         remoteSessionId = try c.decodeIfPresent(String.self, forKey: .remoteSessionId)
         isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
@@ -281,16 +432,54 @@ public struct ChatConversation: Identifiable, Codable, Sendable, Equatable {
     }
 }
 
+/// Per-conversation composer state so drafts, pending attachments, confirmed formulas, and edit sessions
+/// stay strictly scoped to the conversation they belong to and never bleed across conversations or into new chats.
+public struct ConversationComposerState: Equatable, Sendable {
+    public var text: String
+    public var attachments: [ChatAttachment]
+    public var attachedFormulas: [AttachedFormula]
+    public var editingMessageId: String?
+    public var editingOriginalDraft: String
+
+    public init(
+        text: String = "",
+        attachments: [ChatAttachment] = [],
+        attachedFormulas: [AttachedFormula] = [],
+        editingMessageId: String? = nil,
+        editingOriginalDraft: String = ""
+    ) {
+        self.text = text
+        self.attachments = attachments
+        self.attachedFormulas = attachedFormulas
+        self.editingMessageId = editingMessageId
+        self.editingOriginalDraft = editingOriginalDraft
+    }
+
+    public var isEditing: Bool { editingMessageId != nil }
+
+    public var isEmpty: Bool {
+        text.isEmpty && attachments.isEmpty && attachedFormulas.isEmpty && editingMessageId == nil && editingOriginalDraft.isEmpty
+    }
+}
+
 public struct QueuedPrompt: Identifiable, Codable, Sendable, Equatable {
     public let id: String
     public let text: String
     public let attachments: [ChatAttachment]
+    public let attachedFormulas: [AttachedFormula]
     public let createdAt: Date
 
-    public init(id: String = UUID().uuidString, text: String, attachments: [ChatAttachment] = [], createdAt: Date = Date()) {
+    public init(
+        id: String = UUID().uuidString,
+        text: String,
+        attachments: [ChatAttachment] = [],
+        attachedFormulas: [AttachedFormula] = [],
+        createdAt: Date = Date()
+    ) {
         self.id = id
         self.text = text
         self.attachments = attachments
+        self.attachedFormulas = attachedFormulas
         self.createdAt = createdAt
     }
 
@@ -299,6 +488,7 @@ public struct QueuedPrompt: Identifiable, Codable, Sendable, Equatable {
         id = try c.decode(String.self, forKey: .id)
         text = try c.decode(String.self, forKey: .text)
         attachments = try c.decodeIfPresent([ChatAttachment].self, forKey: .attachments) ?? []
+        attachedFormulas = try c.decodeIfPresent([AttachedFormula].self, forKey: .attachedFormulas) ?? []
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
     }
 }
@@ -337,25 +527,82 @@ public struct ExecutionTimelineSnapshot: Sendable, Equatable {
     public static let idle = ExecutionTimelineSnapshot(phase: .idle, statusLabel: "")
 }
 
+public enum LocalToolApprovalKind: String, Sendable, Equatable {
+    case createFile
+    case modifyFile
+    case deleteFile
+    case createOfficeDocument
+    case saveMedia
+    case network
+    case systemAction
+    case other
+}
+
 public struct LocalToolApprovalRequest: Identifiable, Sendable, Equatable {
     public let id: String
     public let toolName: String
+    public let title: String
     public let summary: String
     public let detail: String
+    public let targetPath: String?
+    public let workspaceName: String?
+    public let kind: LocalToolApprovalKind
     public let isHighRisk: Bool
 
     public init(
         id: String = UUID().uuidString,
         toolName: String,
+        title: String? = nil,
         summary: String,
         detail: String,
+        targetPath: String? = nil,
+        workspaceName: String? = nil,
+        kind: LocalToolApprovalKind = .other,
         isHighRisk: Bool = false
     ) {
         self.id = id
         self.toolName = toolName
+        self.title = title ?? summary
         self.summary = summary
         self.detail = detail
+        self.targetPath = targetPath
+        self.workspaceName = workspaceName
+        self.kind = kind
         self.isHighRisk = isHighRisk
+    }
+}
+
+/// Decides when the 6-icon assistant message action bar (`copy/share/speak/like/dislike/more`) may render.
+/// Prevents premature mid-turn toolbars while a multi-step Desktop or Local agent turn is still running,
+/// and avoids cluttering intermediate assistant steps before the final reply of a turn.
+public enum ChatMessageActionBarPolicy {
+    public static func shouldShowActionBar(
+        messages: [ChatMessage],
+        at index: Int,
+        isCurrentlyStreaming: Bool
+    ) -> Bool {
+        guard messages.indices.contains(index) else { return false }
+        let message = messages[index]
+        guard message.role == .assistant else { return false }
+        guard !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+
+        // While the active turn is still running (Local streaming OR Desktop session running/streaming),
+        // NEVER show the action bar on ANY assistant message belonging to the currently active turn
+        // (i.e. anything after the latest user message, or all messages if no user message exists).
+        if isCurrentlyStreaming {
+            let lastUserIdx = messages.lastIndex(where: { $0.role == .user })
+            if lastUserIdx == nil || index > lastUserIdx! {
+                return false
+            }
+        }
+
+        // In multi-step turns where multiple consecutive assistant messages exist before the next user message,
+        // only attach the action bar to the final assistant message of that turn.
+        if index + 1 < messages.count && messages[index + 1].role == .assistant {
+            return false
+        }
+
+        return true
     }
 }
 

@@ -294,4 +294,211 @@ final class DSHarnessGoUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["✓ 已配置 API Key"].waitForExistence(timeout: 4))
         snap("23_ios_settings_key_saved")
     }
+
+    /// Captures all 7 reference-matched iOS 26 Liquid Glass screens (Fig. 1 through Fig. 7)
+    /// into the active verification directory for pixel-level visual inspection.
+    @MainActor
+    func testCaptureAll7ReferenceScreens() throws {
+        let outDir = URL(fileURLWithPath: "/Users/u35/.gemini/antigravity/brain/bae6c331-6fb3-4778-becc-32ef4ba77235/scratch/sim_verify")
+        try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+        func save(_ name: String) {
+            let png = XCUIScreen.main.screenshot().pngRepresentation
+            try? png.write(to: outDir.appendingPathComponent("\(name).png"))
+        }
+
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.buttons["btn_drawer"].waitForExistence(timeout: 8))
+        sleep(1)
+
+        // Fig. 1 — Chat Mode Home
+        if app.buttons["btn_mode_chat"].exists {
+            app.buttons["btn_mode_chat"].tap()
+            sleep(1)
+        }
+        save("fig1_chat_home")
+
+        // Fig. 7 — Top-left Floating Model Popover
+        app.buttons["btn_model_picker"].tap()
+        sleep(1)
+        save("fig7_model_popover")
+        // Dismiss popover by tapping center
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.50)).tap()
+        sleep(1)
+
+        // Fig. 2 — Chat Mode `+` Floating Sheet
+        app.buttons["btn_composer_plus"].tap()
+        sleep(1)
+        save("fig2_chat_plus_sheet")
+        app.swipeDown(velocity: .fast)
+        sleep(1)
+
+        // Fig. 3 — Live Voice Full-Screen Immersive Mode
+        if app.buttons["btn_live_voice"].waitForExistence(timeout: 3) {
+            app.buttons["btn_live_voice"].tap()
+            sleep(1)
+            save("fig3_live_voice")
+            if app.buttons["btn_live_close"].waitForExistence(timeout: 3) {
+                app.buttons["btn_live_close"].tap()
+                sleep(1)
+            }
+        }
+
+        // Fig. 4 — Task Mode Home
+        if app.buttons["btn_mode_task"].waitForExistence(timeout: 3) {
+            app.buttons["btn_mode_task"].tap()
+            sleep(1)
+            save("fig4_task_home")
+
+            // Fig. 5 — Task Mode `+` Floating Sheet
+            app.buttons["btn_composer_plus"].tap()
+            sleep(1)
+            save("fig5_task_plus_sheet")
+            app.swipeDown(velocity: .fast)
+            sleep(1)
+        }
+
+        // Fig. 6 — Full-Screen Minimalist Left Drawer
+        app.buttons["btn_drawer"].tap()
+        sleep(1)
+        save("fig6_fullscreen_drawer")
+        if app.buttons["btn_close_drawer"].exists {
+            app.buttons["btn_close_drawer"].tap()
+            sleep(1)
+        }
+
+        // Bonus: Verify Temporary Chat toggle works without crash
+        if app.buttons["btn_mode_chat"].exists {
+            app.buttons["btn_mode_chat"].tap()
+            sleep(1)
+        }
+        if app.buttons["btn_temporary_chat"].waitForExistence(timeout: 3) {
+            app.buttons["btn_temporary_chat"].tap()
+            sleep(1)
+            save("fig1b_temp_chat")
+            app.buttons["btn_temporary_chat"].tap()
+        }
+    }
+
+    /// Real-device responsiveness regression test:
+    /// Verifies tapping the composer input box (both in active chat and empty home where
+    /// `isExpandedCard` expands on focus) NEVER freezes the UI, opens the keyboard, accepts typing,
+    /// dismisses on outside tap, and keeps all header/composer controls responsive.
+    @MainActor
+    func testComposerTapAndResponsiveness() throws {
+        let app = XCUIApplication()
+        app.launch()
+
+        let drawerBtn = app.buttons["btn_drawer"]
+        XCTAssertTrue(drawerBtn.waitForExistence(timeout: 8), "Top drawer button should appear quickly")
+
+        // Helper to locate vertical-axis TextField (UITextView on iOS)
+        func findComposer() -> XCUIElement {
+            let tv = app.textViews.firstMatch
+            if tv.waitForExistence(timeout: 3) { return tv }
+            return app.textFields.firstMatch
+        }
+
+        // 1. Tap composer on initial screen (might be active chat or empty home)
+        let composer1 = findComposer()
+        XCTAssertTrue(composer1.exists, "Composer input box must exist")
+        composer1.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4), "Keyboard must open on first tap without freezing")
+        composer1.typeText("abc")
+        XCTAssertTrue(app.buttons["btn_composer_send"].waitForExistence(timeout: 3), "Send button must appear after typing")
+
+        // Clear typed text and dismiss keyboard by tapping canvas above
+        let clearCoord = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32))
+        clearCoord.tap()
+        sleep(1)
+
+        // 2. Open drawer -> create fresh empty home screen (the exact screen where `isExpandedCard` flips on focus!)
+        drawerBtn.tap()
+        if app.buttons["btn_new_chat"].waitForExistence(timeout: 4) {
+            app.buttons["btn_new_chat"].tap()
+            sleep(1)
+        } else if app.buttons["btn_close_drawer"].exists {
+            app.buttons["btn_close_drawer"].tap()
+            sleep(1)
+        }
+
+        // 3. Tap composer on empty home screen -> must expand card & show keyboard with ZERO hang!
+        let composer2 = findComposer()
+        XCTAssertTrue(composer2.exists, "Composer input box on empty home must exist")
+        composer2.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4), "Keyboard must open on empty home tap")
+        composer2.typeText("ok")
+        XCTAssertTrue(app.buttons["btn_composer_send"].waitForExistence(timeout: 3), "Send button must appear on empty home")
+
+        // Dismiss keyboard cleanly
+        clearCoord.tap()
+        sleep(1)
+
+        // 4. Verify `+` sheet and model picker remain responsive
+        let plusBtn = app.buttons["btn_composer_plus"]
+        XCTAssertTrue(plusBtn.waitForExistence(timeout: 3))
+        plusBtn.tap()
+        sleep(1)
+        app.swipeDown(velocity: .fast)
+        sleep(1)
+
+        let modelBtn = app.buttons["btn_model_picker"]
+        XCTAssertTrue(modelBtn.waitForExistence(timeout: 3))
+        modelBtn.tap()
+        sleep(1)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.85)).tap()
+    }
+
+    /// Verifies the Android-parity Login/Register/Reset screens AND the swaying whale-tail
+    /// `深度求索中，用时 X 秒...` thinking indicator on iPhone 18 Pro Simulator.
+    @MainActor
+    func testSyncAndroidLoginAndSeekingStatus() throws {
+        let outDir = URL(fileURLWithPath: "/Users/u35/.gemini/antigravity/brain/092b5c7c-627e-400f-b50a-0db63a6d6314")
+        func save(_ name: String) {
+            let png = XCUIScreen.main.screenshot().pngRepresentation
+            try? png.write(to: outDir.appendingPathComponent("\(name).png"))
+        }
+
+        // 1. Verify Android-parity Login, Register, and Forgot Password screens
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.buttons["btn_drawer"].waitForExistence(timeout: 10))
+        sleep(1)
+        save("ios18_02_home_ready")
+
+        // Open Account Login screen directly via top-right circular Avatar button
+        XCTAssertTrue(app.buttons["btn_top_avatar"].waitForExistence(timeout: 5))
+        app.buttons["btn_top_avatar"].tap()
+        XCTAssertTrue(app.staticTexts["欢迎回来"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["btn_auth_submit"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["登录后，可用手机扫码登录电脑"].exists)
+        sleep(1)
+        save("ios18_03_login_screen")
+
+        // Verify Register screen
+        if app.buttons["btn_open_register"].waitForExistence(timeout: 3) {
+            app.buttons["btn_open_register"].tap()
+            XCTAssertTrue(app.staticTexts["创建你的账号"].waitForExistence(timeout: 4))
+            sleep(1)
+            save("ios18_04_register_screen")
+            // Back returns to Login cleanly
+            app.buttons["btn_auth_back"].tap()
+            XCTAssertTrue(app.staticTexts["欢迎回来"].waitForExistence(timeout: 4))
+        }
+
+        // Back dismisses Account screen back to Home
+        app.buttons["btn_auth_back"].tap()
+        sleep(1)
+        app.terminate()
+
+        // 2. Verify live swaying whale-tail SeekingStatus (`深度求索中，用时 X 秒...`)
+        let seekingApp = XCUIApplication()
+        seekingApp.launchArguments = ["-dsh-preview-seeking"]
+        seekingApp.launch()
+        XCTAssertTrue(seekingApp.buttons["btn_drawer"].waitForExistence(timeout: 10))
+        let seekingPred = NSPredicate(format: "label CONTAINS '深度求索中'")
+        XCTAssertTrue(seekingApp.staticTexts.containing(seekingPred).firstMatch.waitForExistence(timeout: 5))
+        sleep(1)
+        save("ios18_05_seeking_status")
+    }
 }

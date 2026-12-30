@@ -118,6 +118,49 @@ public struct GoThinkingStatus: Codable, Sendable, Equatable {
     public let frameDurations: [Int]
     public let labelTemplate: String
     public let sizeDp: Int?
+
+    public init(
+        imageBase64: String,
+        columns: Int,
+        rows: Int,
+        frameDurations: [Int],
+        labelTemplate: String,
+        sizeDp: Int? = 80
+    ) {
+        self.imageBase64 = imageBase64
+        self.columns = columns
+        self.rows = rows
+        self.frameDurations = frameDurations
+        self.labelTemplate = labelTemplate
+        self.sizeDp = sizeDp
+    }
+
+    public var effectiveSizeDp: Int {
+        sizeDp ?? 80
+    }
+
+    public var totalDurationMillis: Int {
+        max(1, frameDurations.reduce(0) { $0 + max(16, $1) })
+    }
+
+    public func label(duration: String) -> String {
+        labelTemplate
+            .replacingOccurrences(of: "{duration}", with: duration)
+            .replacingOccurrences(of: "{elapsed}", with: duration)
+    }
+
+    /// Exact Android-parity (`GoThinkingStatus.frameAt`) frame resolver for smooth variable-FPS playback.
+    public func frameAt(elapsedMillis: Int) -> Int {
+        guard !frameDurations.isEmpty else { return 0 }
+        let total = totalDurationMillis
+        var remaining = ((elapsedMillis % total) + total) % total
+        for (index, rawDuration) in frameDurations.enumerated() {
+            let duration = max(16, rawDuration)
+            if remaining < duration { return index }
+            remaining -= duration
+        }
+        return 0
+    }
 }
 
 /// Fail-closed portable plugin contract (`schemaVersion` 1–2) matching Android `GoPlugin.kt` & `dsh-go-plugins`.
@@ -229,6 +272,26 @@ public enum GoPluginCodec {
         }
         guard !plugin.capabilities.isEmpty else {
             throw GoPluginValidationError.message("插件必须包含至少一种扩展能力")
+        }
+        if let thinking = plugin.thinking {
+            let maxGridSide = (plugin.minAppVersion ?? 10011) >= 10011 ? 16 : 8
+            let minFrameMillis = (plugin.minAppVersion ?? 10011) >= 10011 ? 30 : 60
+            guard (1...maxGridSide).contains(thinking.columns),
+                  (1...maxGridSide).contains(thinking.rows),
+                  (2...(thinking.columns * thinking.rows)).contains(thinking.frameDurations.count),
+                  thinking.frameDurations.allSatisfy({ (minFrameMillis...2000).contains($0) }),
+                  (48...120).contains(thinking.effectiveSizeDp) else {
+                throw GoPluginValidationError.message("思考动画网格、帧时长或尺寸无效")
+            }
+            guard !thinking.imageBase64.isEmpty, thinking.imageBase64.count <= 3 * 1024 * 1024 else {
+                throw GoPluginValidationError.message("思考动画图片编码需为 1–3 MB")
+            }
+            let tmpl = thinking.labelTemplate
+            let placeholderCount = tmpl.components(separatedBy: "{duration}").count - 1
+            let hasControl = tmpl.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+            guard (1...120).contains(tmpl.count), placeholderCount == 1, !hasControl else {
+                throw GoPluginValidationError.message("思考文案需包含一次 {duration}，且不含控制字符")
+            }
         }
         if let theme = plugin.theme {
             guard matches(colorRegex, theme.lightAccent), matches(colorRegex, theme.darkAccent) else {

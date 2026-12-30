@@ -32,6 +32,16 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
+               BlueprintIdentifier = "F226B3F513F739BF864C3A30"
+               BuildableName = "DSHarnessGoTests.xctest"
+               BlueprintName = "DSHarnessGoTests"
+               ReferencedContainer = "container:DSHarnessGo.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
                BlueprintIdentifier = "880C33089258F120BFAA0A57"
                BuildableName = "DSHarnessGoUITests.xctest"
                BlueprintName = "DSHarnessGoUITests"

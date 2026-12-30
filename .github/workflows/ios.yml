@@ -25,6 +25,7 @@ jobs:
       - name: Verify iOS arm64 Release Build (App Store Config)
         working-directory: iosApp
         run: |
+          python3 scripts/generate_xcodeproj.py
           xcodebuild \
             -project DSHarnessGo.xcodeproj \
             -scheme DSHarnessGo \

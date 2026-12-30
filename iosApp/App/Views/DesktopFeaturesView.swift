@@ -21,13 +21,13 @@ struct DesktopFeaturesView: View {
                     Image(systemName: "desktopcomputer.trianglebadge.exclamationmark")
                         .font(.system(size: 42))
                         .foregroundStyle(.secondary)
-                    Text("尚未连接电脑端 Harness")
+                    Text(store.t("尚未连接电脑端 Harness"))
                         .font(.headline)
-                    Text("连接电脑后可直接在手机端管理桌面插件、查看与控制定时任务以及远程工作区。")
+                    Text(store.t("连接电脑后可直接在手机端管理桌面插件、查看与控制定时任务以及远程工作区。"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                    Button("前往连接电脑端") { showConnect = true }
+                    Button(store.t("前往连接电脑端")) { showConnect = true }
                         .buttonStyle(.borderedProminent)
                 }
                 .padding(28)
@@ -53,7 +53,7 @@ struct DesktopFeaturesView: View {
                         HStack {
                             Text(errorMsg).font(.caption).foregroundStyle(.red)
                             Spacer()
-                            Button("重试") { Task { await refreshAll() } }.font(.caption.bold())
+                            Button(store.t("重试")) { Task { await refreshAll() } }.font(.caption.bold())
                         }
                         .padding(10)
                         .dshGlassCard(cornerRadius: 12, theme: store.visualTheme)
@@ -110,14 +110,14 @@ struct DesktopFeaturesView: View {
                                         if tab == 1 {
                                             HStack(spacing: 8) {
                                                 if let sid = item.sessionId, !sid.isEmpty {
-                                                    Button("打开关联会话") {
+                                                    Button(store.t("打开关联会话")) {
                                                         store.openRemoteSession(RemoteSessionSummary(id: sid, title: item.name))
                                                         dismiss()
                                                     }
                                                     .buttonStyle(.bordered)
                                                     .controlSize(.mini)
                                                 }
-                                                Button("立即运行") {
+                                                Button(store.t("立即运行")) {
                                                     Task {
                                                         try? await store.desktopClient.performDesktopExtensionAction(kind: "automations", id: item.id, action: "run")
                                                         store.showToast("已触发电脑端任务「\(item.name)」")
@@ -158,8 +158,8 @@ struct DesktopFeaturesView: View {
             DesktopConnectSheet().environment(store)
         }
         .alert("删除电脑端自动化任务", isPresented: Binding(get: { pendingDeleteItem != nil }, set: { if !$0 { pendingDeleteItem = nil } })) {
-            Button("取消", role: .cancel) { pendingDeleteItem = nil }
-            Button("删除", role: .destructive) {
+            Button(store.t("取消"), role: .cancel) { pendingDeleteItem = nil }
+            Button(store.t("删除"), role: .destructive) {
                 if let item = pendingDeleteItem {
                     pendingDeleteItem = nil
                     Task {

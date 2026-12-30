@@ -272,6 +272,7 @@ public enum OpenAIStreamParser {
 
 public enum ChatClientError: Error, LocalizedError {
     case missingApiKey(providerName: String)
+    case missingModel(providerName: String)
     case invalidEndpoint
     case httpStatus(Int, String)
 
@@ -279,6 +280,8 @@ public enum ChatClientError: Error, LocalizedError {
         switch self {
         case let .missingApiKey(name):
             return "当前供应商「\(name)」尚未配置 API Key，请前往「设置 → 模型 → \(name)」填写并保存 API Key。"
+        case let .missingModel(name):
+            return "当前供应商「\(name)」尚未选择可用模型，请前往「设置 → 模型 → \(name)」自动拉取或手动添加模型。"
         case .invalidEndpoint: return "API 地址格式无效，请检查 Base URL。"
         case let .httpStatus(code, body): return "API 请求失败（HTTP \(code)）：\(body.prefix(180))"
         }
@@ -325,7 +328,8 @@ public actor OpenAIChatClient {
         toolsJSONData: Data? = nil,
         systemPrompt: String?,
         effort: ReasoningEffort,
-        fastBoost: Bool
+        fastBoost: Bool,
+        maxTokensOverride: Int? = nil
     ) -> AsyncThrowingStream<StreamDelta, Error> {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let toolsData = toolsJSONData
@@ -335,6 +339,9 @@ public actor OpenAIChatClient {
                     guard !trimmedKey.isEmpty else {
                         let host = URL(string: provider.baseURL)?.host ?? provider.baseURL
                         throw ChatClientError.missingApiKey(providerName: "\(provider.name) (\(host))")
+                    }
+                    guard !provider.selectedModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        throw ChatClientError.missingModel(providerName: provider.name)
                     }
                     let root = OpenAIStreamParser.normalizeApiRoot(provider.baseURL)
                     let endpointPath = provider.protocolKind == .anthropic ? "/messages" : "/chat/completions"
@@ -353,9 +360,18 @@ public actor OpenAIChatClient {
                     }
 
                     func enrichUserText(_ msg: ChatMessage) -> String {
-                        var text = msg.content
+                        var parts: [String] = []
+                        if !msg.attachedFormulas.isEmpty {
+                            let formulaBlocks = msg.attachedFormulas.map { "$$\n\($0.latex)\n$$" }.joined(separator: "\n\n")
+                            parts.append(formulaBlocks)
+                        }
+                        let trimmedBody = msg.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmedBody.isEmpty {
+                            parts.append(msg.content)
+                        }
+                        var text = parts.joined(separator: "\n\n")
                         for att in msg.attachments where !att.isImage {
-                            if let docText = try? String(contentsOfFile: att.localPath, encoding: .utf8) {
+                            if let docText = try? String(contentsOfFile: att.resolvedLocalPath, encoding: .utf8) {
                                 text += "\n\n[附加文件: \(att.name)]\n\(String(docText.prefix(8000)))"
                             }
                         }
@@ -383,7 +399,7 @@ public actor OpenAIChatClient {
                                     } else {
                                         var blocks: [[String: Any]] = [["type": "text", "text": enriched]]
                                         for att in images {
-                                            if let data = try? Data(contentsOf: URL(fileURLWithPath: att.localPath)) {
+                                            if let data = try? Data(contentsOf: att.resolvedLocalURL) {
                                                 blocks.append([
                                                     "type": "image",
                                                     "source": [
@@ -422,7 +438,7 @@ public actor OpenAIChatClient {
 
                             var payload: [String: Any] = [
                                 "model": provider.selectedModel,
-                                "max_tokens": fastBoost ? 4096 : 8192,
+                                "max_tokens": maxTokensOverride ?? (fastBoost ? 4096 : 8192),
                                 "stream": true,
                                 "messages": anthropicMsgs
                             ]
@@ -468,7 +484,7 @@ public actor OpenAIChatClient {
                                     if !imageAttachments.isEmpty {
                                         var parts: [[String: Any]] = [["type": "text", "text": enriched]]
                                         for att in imageAttachments {
-                                            if let data = try? Data(contentsOf: URL(fileURLWithPath: att.localPath)) {
+                                            if let data = try? Data(contentsOf: att.resolvedLocalURL) {
                                                 let b64 = data.base64EncodedString()
                                                 parts.append([
                                                     "type": "image_url",
@@ -521,22 +537,49 @@ public actor OpenAIChatClient {
                                 payload["tool_choice"] = "auto"
                             }
                             if includeOptionalFields {
-                                payload["stream_options"] = ["include_usage": true]
+                                if !fastBoost {
+                                    payload["stream_options"] = ["include_usage": true]
+                                }
+                                if let maxTokensOverride, maxTokensOverride > 0 {
+                                    payload["max_tokens"] = maxTokensOverride
+                                }
                                 let modelLower = provider.selectedModel.lowercased()
                                 let isDeepSeekOfficial = provider.baseURL.lowercased().contains("api.deepseek.com")
-                                if isDeepSeekOfficial {
-                                    if effort == .off {
+                                let supportsThinkingToggle = isDeepSeekOfficial
+                                    || modelLower.contains("deepseek")
+                                    || modelLower.contains("v4")
+                                    || modelLower.contains("glm-4.5")
+                                    || modelLower.contains("glm-5")
+                                    || modelLower.contains("doubao")
+                                    || modelLower.contains("seed")
+                                if effort == .off {
+                                    if supportsThinkingToggle {
                                         payload["thinking"] = ["type": "disabled"]
-                                    } else if modelLower.contains("reasoner") || modelLower.contains("v4") || modelLower.contains("r1") {
+                                    }
+                                    if modelLower.contains("qwen") {
+                                        payload["enable_thinking"] = false
+                                    }
+                                    if modelLower.contains("gemini-2.5")
+                                        || modelLower.contains("gemini-3")
+                                        || modelLower.contains("v4.1")
+                                        || modelLower.contains("glm-5")
+                                        || modelLower.contains("gpt-5") {
+                                        payload["reasoning_effort"] = "none"
+                                    }
+                                } else {
+                                    if isDeepSeekOfficial && (modelLower.contains("reasoner") || modelLower.contains("v4") || modelLower.contains("r1")) {
                                         payload["thinking"] = ["type": "enabled"]
                                     }
-                                }
-                                if effort != .off && (modelLower.contains("o1") || modelLower.contains("o3") || modelLower.contains("o4") || modelLower.contains("gpt-5") || modelLower.contains("reasoner") || modelLower.contains("v4.1") || modelLower.contains("glm-5")) {
-                                    payload["reasoning_effort"] = effort == .xhigh ? "high" : effort.rawValue
+                                    if modelLower.contains("o1") || modelLower.contains("o3") || modelLower.contains("o4") || modelLower.contains("gpt-5") || modelLower.contains("reasoner") || modelLower.contains("v4.1") || modelLower.contains("glm-5") {
+                                        payload["reasoning_effort"] = effort == .xhigh ? "high" : effort.rawValue
+                                    }
                                 }
                                 if fastBoost {
                                     payload["temperature"] = 0.35
                                 }
+                            } else if let maxTokensOverride, maxTokensOverride > 0 {
+                                // Preserve compact max_tokens even on proxy compatibility fallback so Live Voice stays snappy.
+                                payload["max_tokens"] = maxTokensOverride
                             }
                             request.httpBody = try JSONSerialization.data(withJSONObject: payload)
                         }

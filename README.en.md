@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B%20(arm64)-0EA5E9?style=flat-square&logo=android&logoColor=white&labelColor=1E293B"></a>
   <a href="./iosApp"><img alt="iOS 18+ SwiftUI" src="https://img.shields.io/badge/iOS-18%2B%20SwiftUI%20Liquid%20Glass-6366F1?style=flat-square&logo=apple&logoColor=white&labelColor=1E293B"></a>
-  <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="Latest v1.2.0" src="https://img.shields.io/badge/Release-v1.2.0-2563EB?style=flat-square&labelColor=1E293B"></a>
+  <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="Latest v1.3.1" src="https://img.shields.io/badge/Release-v1.3.1%20(iOS)-2563EB?style=flat-square&labelColor=1E293B"></a>
   <a href="https://github.com/mionio233-collab/dsh-go-plugins"><img alt="Plugin Hub" src="https://img.shields.io/badge/Plugins-Schema%20v2%20Liquid%20Glass-0284C7?style=flat-square&labelColor=1E293B"></a>
   <a href="https://github.com/Xiamen-Menggenda-Technology-Co-Ltd/DSH-Go-workspace-site/releases/tag/plugin-v0.6.4-desktop.16"><img alt="Desktop Plugin" src="https://img.shields.io/badge/Desktop%20Plugin-0.6.4--desktop.16-0F766E?style=flat-square&labelColor=1E293B"></a>
 </p>
@@ -29,7 +29,7 @@
 
 <br>
 
-<h3 align="center">Download DSHarness Go v1.2.0 (Android &amp; iOS)</h3>
+<h3 align="center">Download DSHarness Go (iOS v1.3.1 / Android v1.1.0)</h3>
 
 <p align="center">
   <a href="https://testflight.apple.com/join/v1gJrgH4"><img alt="Join iOS TestFlight Beta" src="https://img.shields.io/badge/iOS%20TestFlight-Public%20Beta-007AFF?style=for-the-badge&logo=apple&logoColor=white&labelColor=1E293B"></a>&emsp;<a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="Download on GitHub Releases" src="https://img.shields.io/badge/GitHub%20Releases-Android%20APK%20%2F%20iOS%20IPA-0EA5E9?style=for-the-badge&logo=github&logoColor=white&labelColor=1E293B"></a>&emsp;<a href="https://dsharnessgo.top/en.html"><img alt="Official Website" src="https://img.shields.io/badge/dsharnessgo.top-Official%20Site-2563EB?style=for-the-badge&labelColor=1E293B"></a>
@@ -47,6 +47,12 @@
 </p>
 
 ---
+
+## Highlights in v1.3.1 (iOS)
+
+- **Native Offline LaTeX Math & Photo-Style Formula Confirmation**: Synchronous CoreText/CoreGraphics math engine across assistant replies, composer preview, user bubbles, and Markdown tables; multi-line bare LaTeX renders as one crisp horizontally scrollable equation; one-tap **"Confirm Formula"** converts pasted LaTeX into a photo-style capsule chip and clears the input box so you can ask follow-up questions freely.
+- **Ultra-Low-Latency Full-Duplex Live Voice**: On-device OmniVoice Metal GPU, Sherpa-ONNX Kokoro INT8, and 5-language SenseVoice ASR with interactive weather & multi-map place cards; peak-adaptive VAD endpointing (`0.52s` / `0.34s` on punctuation), silent Metal pipeline warmup, and Task-mode Live Voice hiding.
+- **120Hz ProMotion Plugin Hub & Data-Safety Overhaul**: Background SHA-256 image hashing & pre-baking, Metal-cached aurora/gradient layers, body-before-index `ConversationDiskStore` with v3 deletion tombstones, atomic file/model importers, and monotonic `accountTokenVersion` guards against concurrent token regression.
 
 ## Highlights in v1.2.0
 

@@ -19,11 +19,15 @@ struct PetOverlayView: View {
     @State private var isSleeping = false
     @State private var showCompanionPopover = false
     @State private var lastActiveAt = Date()
+    #if canImport(UIKit)
+    @State private var cachedBase64PetImage: UIImage?
+    @State private var cachedBase64Source: String?
+    #endif
 
     private var activeSpriteName: String {
         if tapped || celebrating { return "happy" }
-        if !store.pendingQuestions.isEmpty || !store.pendingApprovals.isEmpty || store.pendingLocalApproval != nil { return "notification" }
-        if store.isStreaming { return "typing" }
+        if store.hasAnyPendingApproval { return "notification" }
+        if store.isAnyConversationStreaming { return "typing" }
         if isSleeping { return "sleep" }
         return "idle"
     }
@@ -89,7 +93,7 @@ struct PetOverlayView: View {
                     offset = CGSize(width: savedX, height: savedY)
                     dragStart = offset
                 }
-                .onChange(of: store.isStreaming) { oldVal, newVal in
+                .onChange(of: store.isAnyConversationStreaming) { oldVal, newVal in
                     lastActiveAt = Date()
                     isSleeping = false
                     if oldVal && !newVal {
@@ -103,12 +107,26 @@ struct PetOverlayView: View {
                 .task {
                     while !Task.isCancelled {
                         try? await Task.sleep(for: .seconds(15))
-                        if !store.isStreaming && Date().timeIntervalSince(lastActiveAt) >= 90 {
+                        if !store.isAnyConversationStreaming && Date().timeIntervalSince(lastActiveAt) >= 90 {
                             isSleeping = true
                         }
                     }
                 }
                 .accessibilityLabel("桌宠伴侣")
+                #if canImport(UIKit)
+                .task(id: pet.imageBase64) {
+                    guard pet.imageBase64 != cachedBase64Source else { return }
+                    cachedBase64Source = pet.imageBase64
+                    guard let b64 = pet.imageBase64, !b64.isEmpty else {
+                        cachedBase64PetImage = nil
+                        return
+                    }
+                    cachedBase64PetImage = await Task.detached(priority: .utility) {
+                        guard let data = Data(base64Encoded: b64) else { return nil }
+                        return UIImage(data: data)
+                    }.value
+                }
+                #endif
             }
         }
     }
@@ -121,7 +139,7 @@ struct PetOverlayView: View {
                 .padding(4)
         } else {
             #if canImport(UIKit)
-            if let b64 = pet.imageBase64, let data = Data(base64Encoded: b64), let uiImg = UIImage(data: data) {
+            if let uiImg = cachedBase64PetImage {
                 Image(uiImage: uiImg)
                     .resizable()
                     .interpolation(.none)
@@ -157,7 +175,7 @@ struct PetOverlayView: View {
                         .foregroundStyle(.secondary)
                 }
             } else {
-                Text(isSleeping ? "呼呼大睡中…" : (store.isStreaming ? "全力思考干活中…" : "摸摸头！随时待命"))
+                Text(isSleeping ? "呼呼大睡中…" : (store.isAnyConversationStreaming ? "全力思考干活中…" : "摸摸头！随时待命"))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }

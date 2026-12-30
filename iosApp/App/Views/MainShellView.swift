@@ -8,9 +8,20 @@ import UIKit
 struct MainShellView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var showLeftDrawer = false
+    @State private var keepDrawerMounted = false
+    @State private var drawerDragOffset: CGFloat? = nil
+    @State private var drawerDragMode: DrawerDragMode = .none
+    @State private var drawerUnmountTask: Task<Void, Never>?
     @State private var showRightInspector = false
+
+    private enum DrawerDragMode {
+        case none
+        case opening
+        case closing
+    }
     @State private var inspectorTab = 0 // 0=快捷, 1=终端, 2=时间线, 3=插件
     @State private var terminalInput = ""
     @State private var historyCursor: Int = -1
@@ -21,6 +32,10 @@ struct MainShellView: View {
     @State private var searchQuery = ""
     @State private var sortByTitle = false
     @State private var showArchived = false
+    @State private var selectedFolderFilterId: String?
+    @State private var expandedRemoteWorkspaceIds: Set<String> = []
+    @State private var showAllRemoteWorkspaceIds: Set<String> = []
+    @State private var expandedPhoneFolderIds: Set<String> = []
     @State private var showNewFolderAlert = false
     @State private var newFolderName = ""
     @State private var renamingConv: ChatConversation?
@@ -28,6 +43,12 @@ struct MainShellView: View {
     @State private var renamingFolder: WorkspaceFolder?
     @State private var renameFolderText = ""
     @State private var pendingDeleteConv: ChatConversation?
+    @State private var renamingRemoteSession: RemoteSessionSummary?
+    @State private var renameRemoteSessionText = ""
+    @State private var renamingRemoteWorkspace: RemoteChatWorkspace?
+    @State private var renameRemoteWorkspaceText = ""
+    @State private var pendingArchiveRemoteSession: RemoteSessionSummary?
+    @State private var pendingDeleteRemoteWorkspace: RemoteChatWorkspace?
 
     enum ShellDestination: Identifiable {
         case settings
@@ -36,6 +57,8 @@ struct MainShellView: View {
         case automation
         case theme
         case account
+        case multimodal
+        case desktopFeatures
 
         var id: Int {
             switch self {
@@ -45,71 +68,201 @@ struct MainShellView: View {
             case .automation: return 3
             case .theme: return 4
             case .account: return 5
+            case .multimodal: return 6
+            case .desktopFeatures: return 7
             }
         }
     }
 
     private var shouldBlurMainCanvas: Bool {
-        showLeftDrawer || showRightInspector || store.isModalOverlayActive || activeDestination != nil
+        showRightInspector || store.isModalOverlayActive
+    }
+
+    private func drawerProgress(screenWidth: CGFloat) -> CGFloat {
+        let w = max(1, screenWidth)
+        if let drag = drawerDragOffset {
+            switch drawerDragMode {
+            case .opening:
+                return min(1, max(0, drag / w))
+            case .closing:
+                return min(1, max(0, 1 + drag / w))
+            case .none:
+                break
+            }
+        }
+        return showLeftDrawer ? 1 : 0
     }
 
     var body: some View {
-        ZStack {
-            ChatView(showDrawer: $showLeftDrawer, showInspector: $showRightInspector)
-                .blur(radius: shouldBlurMainCanvas ? 12 : 0)
-                .scaleEffect(shouldBlurMainCanvas ? 0.985 : 1.0)
-                .animation(.easeOut(duration: 0.22), value: shouldBlurMainCanvas)
+        GeometryReader { geo in
+            let screenW = max(1, geo.size.width)
+            let progress = drawerProgress(screenWidth: screenW)
+            let isScrubbing = drawerDragOffset != nil
+            let drawerActive = keepDrawerMounted || showLeftDrawer || progress > 0.001
+            let cardCornerRadius: CGFloat = reduceMotion ? 0 : (progress > 0.002 ? min(44, progress * 180) : 0)
+            let mainOffsetX: CGFloat = reduceMotion ? 0 : (screenW * progress)
+            let drawerParallaxX: CGFloat = reduceMotion ? 0 : (-26 * (1 - progress))
+            let drawerDimOpacity: Double = reduceMotion ? 0 : (0.16 * Double(1 - progress))
+            let drawerSpring: Animation = .spring(response: 0.38, dampingFraction: 0.88)
 
-            // Full-frame draggable & edge-snapping companion pet overlay (respects slimMode & pluginSafeMode)
-            PetOverlayView()
-                .allowsHitTesting(!showLeftDrawer && !showRightInspector)
+            ZStack {
+                // Underlay Layer: Full-Screen Drawer sitting behind the rounded Main Chat Card (Gemini 00:01.6 / 00:04.5)
+                if drawerActive {
+                    leftDrawerContent
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .offset(x: drawerParallaxX)
+                        .overlay(
+                            Color.black.opacity(drawerDimOpacity)
+                                .ignoresSafeArea()
+                                .allowsHitTesting(false)
+                        )
+                        .animation(isScrubbing ? nil : drawerSpring, value: progress)
+                        .allowsHitTesting(showLeftDrawer && !isScrubbing)
+                        .zIndex(0)
+                }
 
-            if showLeftDrawer || showRightInspector {
-                Color.black.opacity(0.24)
-                    .ignoresSafeArea()
-                    .onTapGesture {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
-                            showLeftDrawer = false
-                            showRightInspector = false
+                // Foreground Layer: Main Chat Canvas sliding as a full-bleed 44pt rounded iOS card with ambient drop shadow
+                ZStack {
+                    ChatView(
+                        showDrawer: $showLeftDrawer,
+                        showInspector: $showRightInspector,
+                        onOpenAccount: { activeDestination = .account },
+                        onOpenDesktopConnect: { showDesktopConnect = true },
+                        onOpenAutomation: { activeDestination = .automation },
+                        onOpenPlugins: { activeDestination = .plugins }
+                    )
+                    .blur(radius: shouldBlurMainCanvas ? 12 : 0)
+                    .scaleEffect(shouldBlurMainCanvas ? 0.985 : 1.0)
+                    .animation(.easeOut(duration: 0.22), value: shouldBlurMainCanvas)
+
+                    // Full-frame draggable & edge-snapping companion pet overlay (respects slimMode & pluginSafeMode)
+                    PetOverlayView()
+                        .allowsHitTesting(!showLeftDrawer && !showRightInspector)
+                }
+                .background((colorScheme == .dark ? Color.black : Color.white).ignoresSafeArea())
+                .modifier(DshConditionalDrawerCardChrome(cornerRadius: cardCornerRadius, isDark: colorScheme == .dark))
+                .offset(x: mainOffsetX)
+                .opacity(reduceMotion && showLeftDrawer ? 0 : 1)
+                .allowsHitTesting(!showLeftDrawer && !isScrubbing)
+                .animation(isScrubbing ? nil : drawerSpring, value: progress)
+                .zIndex(10)
+
+                if showRightInspector {
+                    Color.black.opacity(0.24)
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                                showRightInspector = false
+                            }
+                        }
+                        .transition(.opacity)
+                        .zIndex(18)
+                }
+
+                if showRightInspector {
+                    HStack(spacing: 0) {
+                        Spacer()
+                        rightInspectorContent
+                            .frame(width: 316)
+                            .padding(.vertical, 10)
+                            .padding(.trailing, 10)
+                    }
+                    .transition(.move(edge: .trailing))
+                    .zIndex(21)
+                }
+
+                if let toast = store.bannerToast {
+                    VStack {
+                        Text(toast)
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .dshGlassCapsule(spec: DswGlassTokens.floating, theme: store.visualTheme, intensity: store.glassIntensity)
+                            .padding(.top, 58)
+                        Spacer()
+                    }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .zIndex(30)
+                }
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 16, coordinateSpace: .local)
+                    .onChanged { value in
+                        guard !showRightInspector, !store.isModalOverlayActive, activeDestination == nil else { return }
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+
+                        if drawerDragMode == .none {
+                            guard abs(dx) > abs(dy) * 1.25 else { return }
+                            if !showLeftDrawer && value.startLocation.x <= 36 && dx > 10 {
+                                drawerDragMode = .opening
+                                drawerUnmountTask?.cancel()
+                                keepDrawerMounted = true
+                                DshKeyboardDismiss.dismiss()
+                                #if canImport(UIKit)
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                #endif
+                            } else if showLeftDrawer && dx < -10 {
+                                drawerDragMode = .closing
+                                drawerUnmountTask?.cancel()
+                                keepDrawerMounted = true
+                            } else {
+                                return
+                            }
+                        }
+
+                        if drawerDragMode == .opening {
+                            drawerDragOffset = max(0, dx)
+                        } else if drawerDragMode == .closing {
+                            drawerDragOffset = min(0, dx)
                         }
                     }
-                    .transition(.opacity)
-            }
+                    .onEnded { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        let predictedDx = value.predictedEndTranslation.width
 
-            if showLeftDrawer {
-                HStack(spacing: 0) {
-                    leftDrawerContent
-                        .frame(width: 310)
-                        .padding(.vertical, 10)
-                        .padding(.leading, 10)
-                    Spacer()
-                }
-                .transition(.move(edge: .leading))
-            }
+                        if drawerDragMode != .none {
+                            let mode = drawerDragMode
+                            let projectedProgress: CGFloat = mode == .opening
+                                ? min(1, max(0, predictedDx / screenW))
+                                : min(1, max(0, 1 + predictedDx / screenW))
+                            let shouldOpen = mode == .opening ? (projectedProgress > 0.28) : (projectedProgress > 0.68)
+                            #if canImport(UIKit)
+                            if shouldOpen != showLeftDrawer {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            }
+                            #endif
+                            withAnimation(drawerSpring) {
+                                drawerDragMode = .none
+                                drawerDragOffset = nil
+                                showLeftDrawer = shouldOpen
+                            }
+                            if !shouldOpen {
+                                scheduleDrawerUnmount()
+                            }
+                            return
+                        }
 
-            if showRightInspector {
-                HStack(spacing: 0) {
-                    Spacer()
-                    rightInspectorContent
-                        .frame(width: 316)
-                        .padding(.vertical, 10)
-                        .padding(.trailing, 10)
-                }
-                .transition(.move(edge: .trailing))
-            }
-
-            if let toast = store.bannerToast {
-                VStack {
-                    Text(toast)
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .dshGlassCapsule(spec: DswGlassTokens.floating, theme: store.visualTheme, intensity: store.glassIntensity)
-                        .padding(.top, 58)
-                    Spacer()
-                }
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
+                        // Right-edge Inspector swipe (unchanged)
+                        guard abs(dx) > 56, abs(dx) > abs(dy) * 1.4 else { return }
+                        if showRightInspector && dx > 56 {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                                showRightInspector = false
+                            }
+                            return
+                        }
+                        guard !showLeftDrawer, !showRightInspector, !store.isModalOverlayActive, activeDestination == nil else { return }
+                        if value.startLocation.x >= screenW - 34 && dx < -56 {
+                            #if canImport(UIKit)
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            #endif
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
+                                showRightInspector = true
+                            }
+                        }
+                    }
+            )
         }
         .sheet(item: $activeDestination) { dest in
             NavigationStack {
@@ -121,6 +274,8 @@ struct MainShellView: View {
                     case .automation: AutomationTasksView()
                     case .theme: ThemeSettingsView()
                     case .account: AccountView()
+                    case .multimodal: MultimodalSettingsView()
+                    case .desktopFeatures: DesktopFeaturesView()
                     }
                 }
                 .environment(store)
@@ -151,56 +306,147 @@ struct MainShellView: View {
                 AppUpdateGlassSheet(release: rel).environment(store)
             }
         }
-        .fileImporter(isPresented: $showDeepSeekImporter, allowedContentTypes: [.json]) { result in
-            if case let .success(url) = result, url.startAccessingSecurityScopedResource() {
-                defer { url.stopAccessingSecurityScopedResource() }
-                if let data = try? Data(contentsOf: url) {
-                    store.importDeepSeekExport(data: data)
-                }
+        .background(phoneAlertsHost)
+        .background(desktopAlertsHost)
+        .background(drawerSyncObserversHost)
+        #if canImport(UIKit)
+        .background(
+            DshKeyboardDismissWindowInstaller()
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+        )
+        #endif
+    }
+
+    private func scheduleDrawerUnmount() {
+        drawerUnmountTask?.cancel()
+        drawerUnmountTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(440))
+            guard !Task.isCancelled else { return }
+            if !showLeftDrawer && drawerDragOffset == nil {
+                keepDrawerMounted = false
             }
-        }
-        .alert("新建工作区文件夹", isPresented: $showNewFolderAlert) {
-            TextField("文件夹名称", text: $newFolderName)
-            Button("创建") {
-                store.createFolder(name: newFolderName)
-                newFolderName = ""
-            }
-            Button("取消", role: .cancel) { newFolderName = "" }
-        }
-        .alert("重命名会话", isPresented: Binding(get: { renamingConv != nil }, set: { if !$0 { renamingConv = nil } })) {
-            TextField("新标题", text: $renameText)
-            Button("保存") {
-                if let c = renamingConv { store.renameConversation(c.id, title: renameText) }
-                renamingConv = nil
-            }
-            Button("取消", role: .cancel) { renamingConv = nil }
-        }
-        .alert("重命名工作区", isPresented: Binding(get: { renamingFolder != nil }, set: { if !$0 { renamingFolder = nil } })) {
-            TextField("工作区名称", text: $renameFolderText)
-            Button("保存") {
-                if let f = renamingFolder { store.renameFolder(f.id, name: renameFolderText) }
-                renamingFolder = nil
-            }
-            Button("取消", role: .cancel) { renamingFolder = nil }
-        }
-        .alert("删除会话", isPresented: Binding(get: { pendingDeleteConv != nil }, set: { if !$0 { pendingDeleteConv = nil } })) {
-            Button("取消", role: .cancel) { pendingDeleteConv = nil }
-            Button("删除", role: .destructive) {
-                if let c = pendingDeleteConv { store.deleteConversation(c.id) }
-                pendingDeleteConv = nil
-            }
-        } message: {
-            if let c = pendingDeleteConv { Text("确定要删除「\(c.title)」吗？此操作无法撤销。") }
         }
     }
 
-    // MARK: - Left Frosted Porcelain Drawer (1:1 Android Parity: collapsible search, sort, visible ⋮ menu, streaming ring)
+    private var drawerSyncObserversHost: some View {
+        Color.clear
+            .onChange(of: showLeftDrawer) { _, opened in
+                if opened {
+                    drawerUnmountTask?.cancel()
+                    keepDrawerMounted = true
+                    DshKeyboardDismiss.dismiss()
+                } else {
+                    scheduleDrawerUnmount()
+                }
+                if opened && store.isDesktopMode {
+                    syncDefaultExpandedDesktopWorkspace()
+                    Task {
+                        await store.refreshRemoteSessions()
+                        syncDefaultExpandedDesktopWorkspace()
+                    }
+                }
+            }
+            .onChange(of: store.activeRemoteSessionId) { _, _ in
+                syncDefaultExpandedDesktopWorkspace()
+            }
+            .onChange(of: store.remoteWorkspaces.count) { _, _ in
+                syncDefaultExpandedDesktopWorkspace()
+            }
+            .fileImporter(isPresented: $showDeepSeekImporter, allowedContentTypes: [.json]) { result in
+                if case let .success(url) = result, url.startAccessingSecurityScopedResource() {
+                    defer { url.stopAccessingSecurityScopedResource() }
+                    if let data = try? Data(contentsOf: url) {
+                        store.importDeepSeekExport(data: data)
+                    }
+                }
+            }
+    }
+
+    private var phoneAlertsHost: some View {
+        Color.clear
+            .alert("新建工作区文件夹", isPresented: $showNewFolderAlert) {
+                TextField("文件夹名称", text: $newFolderName)
+                Button(store.t("创建")) {
+                    store.createFolder(name: newFolderName)
+                    newFolderName = ""
+                }
+                Button(store.t("取消"), role: .cancel) { newFolderName = "" }
+            }
+            .alert("重命名会话", isPresented: Binding(get: { renamingConv != nil }, set: { if !$0 { renamingConv = nil } })) {
+                TextField("新标题", text: $renameText)
+                Button(store.t("保存")) {
+                    if let c = renamingConv { store.renameConversation(c.id, title: renameText) }
+                    renamingConv = nil
+                }
+                Button(store.t("取消"), role: .cancel) { renamingConv = nil }
+            }
+            .alert("重命名工作区", isPresented: Binding(get: { renamingFolder != nil }, set: { if !$0 { renamingFolder = nil } })) {
+                TextField("工作区名称", text: $renameFolderText)
+                Button(store.t("保存")) {
+                    if let f = renamingFolder { store.renameFolder(f.id, name: renameFolderText) }
+                    renamingFolder = nil
+                }
+                Button(store.t("取消"), role: .cancel) { renamingFolder = nil }
+            }
+            .alert("删除会话", isPresented: Binding(get: { pendingDeleteConv != nil }, set: { if !$0 { pendingDeleteConv = nil } })) {
+                Button(store.t("取消"), role: .cancel) { pendingDeleteConv = nil }
+                Button(store.t("删除"), role: .destructive) {
+                    if let c = pendingDeleteConv { store.deleteConversation(c.id) }
+                    pendingDeleteConv = nil
+                }
+            } message: {
+                if let c = pendingDeleteConv { Text("确定要删除「\(c.title)」吗？此操作无法撤销。") }
+            }
+    }
+
+    private var desktopAlertsHost: some View {
+        Color.clear
+            .alert("重命名桌面会话", isPresented: Binding(get: { renamingRemoteSession != nil }, set: { if !$0 { renamingRemoteSession = nil } })) {
+                TextField("新标题", text: $renameRemoteSessionText)
+                Button(store.t("保存")) {
+                    if let s = renamingRemoteSession { store.renameRemoteSession(s.id, title: renameRemoteSessionText) }
+                    renamingRemoteSession = nil
+                }
+                Button(store.t("取消"), role: .cancel) { renamingRemoteSession = nil }
+            }
+            .alert("重命名电脑工作区", isPresented: Binding(get: { renamingRemoteWorkspace != nil }, set: { if !$0 { renamingRemoteWorkspace = nil } })) {
+                TextField("工作区名称", text: $renameRemoteWorkspaceText)
+                Button(store.t("保存")) {
+                    if let w = renamingRemoteWorkspace { store.renameRemoteWorkspace(w.id, title: renameRemoteWorkspaceText) }
+                    renamingRemoteWorkspace = nil
+                }
+                Button(store.t("取消"), role: .cancel) { renamingRemoteWorkspace = nil }
+            }
+            .alert("归档桌面会话", isPresented: Binding(get: { pendingArchiveRemoteSession != nil }, set: { if !$0 { pendingArchiveRemoteSession = nil } })) {
+                Button(store.t("取消"), role: .cancel) { pendingArchiveRemoteSession = nil }
+                Button(store.t("归档"), role: .destructive) {
+                    if let s = pendingArchiveRemoteSession { store.archiveRemoteSession(s.id) }
+                    pendingArchiveRemoteSession = nil
+                }
+            } message: {
+                if let s = pendingArchiveRemoteSession { Text("确定要归档电脑端会话「\(s.title)」吗？") }
+            }
+            .alert("移除电脑工作区", isPresented: Binding(get: { pendingDeleteRemoteWorkspace != nil }, set: { if !$0 { pendingDeleteRemoteWorkspace = nil } })) {
+                Button(store.t("取消"), role: .cancel) { pendingDeleteRemoteWorkspace = nil }
+                Button(store.t("删除"), role: .destructive) {
+                    if let w = pendingDeleteRemoteWorkspace { store.deleteRemoteWorkspace(w.id) }
+                    pendingDeleteRemoteWorkspace = nil
+                }
+            } message: {
+                if let w = pendingDeleteRemoteWorkspace { Text("仅从工作区列表移除「\(w.title)」，不会删除电脑磁盘文件。") }
+            }
+    }
+
+    // MARK: - Full-Screen Minimalist Left Drawer (Fig. 6: Pure OLED Dark / Light + Merged 🔍|✕ Capsule + Floating Bottom Bar)
 
     private var leftDrawerContent: some View {
         let dark = colorScheme == .dark
         let accentColor = Color(dsh: store.resolvedAccent(dark: dark).seedColor(dark: dark))
-        let baseConvs = store.conversations.filter { conv in
+        let surfaceBg = dark ? Color.black : Color.white
+        let baseConvs = store.historyConversations.filter { conv in
             (showArchived ? true : !conv.isArchived) &&
+            (selectedFolderFilterId == nil || conv.folderId == selectedFolderFilterId) &&
             (searchQuery.isEmpty || conv.title.localizedCaseInsensitiveContains(searchQuery))
         }
         let filtered = baseConvs.sorted { a, b in
@@ -213,344 +459,1016 @@ struct MainShellView: View {
             if a.isPinned != b.isPinned { return a.isPinned }
             return a.createdAt < b.createdAt
         }
+        let activeFolderName = sortedFolders.first(where: { $0.id == selectedFolderFilterId })?.name
 
-        return VStack(alignment: .leading, spacing: 12) {
-            // Brand Header + Settings Gear
-            HStack(spacing: 10) {
-                Image("BrandLogo")
-                    .resizable()
-                    .scaledToFit()
-                    .foregroundStyle(.primary)
-                    .frame(width: 28, height: 28)
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 5) {
-                        Text("DSHarness").font(.headline.weight(.bold))
+        return ZStack(alignment: .bottom) {
+            surfaceBg.ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                // Top Bar: Brand Logo + Bold DSHarness [GO] left + Merged 2-Button Liquid Glass Capsule (🔍 | ✕) right
+                HStack(alignment: .center) {
+                    HStack(spacing: 8) {
+                        Image("BrandLogo")
+                            .resizable()
+                            .scaledToFit()
+                            .foregroundStyle(.primary)
+                            .frame(width: 24, height: 24)
+                        Text("DSHarness")
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle(.primary)
                         Text("GO")
-                            .font(.caption2.weight(.black))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(RoundedRectangle(cornerRadius: 5).fill(dark ? accentColor : Color(hex: 0x111827)))
+                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                            .tracking(0.5)
+                            .foregroundStyle(dark ? Color(hex: 0x0B1120) : .white)
+                            .padding(.horizontal, 7.5)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(dark ? Color.white : Color(hex: 0x111827))
+                            )
                     }
-                    HStack(spacing: 4) {
-                        Circle().fill(store.desktopCredential != nil ? Color.green : accentColor).frame(width: 6, height: 6)
-                        Text(store.desktopCredential != nil ? store.t("电脑端已连接") : store.t("本地 API 模式"))
-                            .font(.caption2)
+
+                    Spacer()
+
+                    HStack(spacing: 0) {
+                        Button {
+                            withAnimation(.snappy(duration: 0.22)) {
+                                showSearchField.toggle()
+                                if !showSearchField { searchQuery = "" }
+                            }
+                        } label: {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 16.5, weight: .regular))
+                                .foregroundStyle(showSearchField ? accentColor : .primary)
+                                .frame(width: 46, height: 42)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(store.t("搜索会话..."))
+
+                        Button {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                                showLeftDrawer = false
+                            }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 15.5, weight: .regular))
+                                .foregroundStyle(.primary)
+                                .frame(width: 46, height: 42)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("btn_close_drawer")
+                    }
+                    .dshGlassCapsule(spec: DswGlassTokens.floating, theme: store.visualTheme, intensity: store.glassIntensity)
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 10)
+                .padding(.bottom, 10)
+
+                // Clean Desktop status strip (no toggle pill; automatically enters Desktop UI when connected)
+                if store.isDesktopMode {
+                    desktopStatusStrip(dark: dark)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 10)
+                }
+
+                if showSearchField {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
+                        TextField(store.t("搜索会话..."), text: $searchQuery)
+                            .font(.subheadline)
+                            .textInputAutocapitalization(.never)
+                        if !searchQuery.isEmpty {
+                            Button { searchQuery = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
-                }
-                Spacer()
-                DshGlassCircleButton(systemImage: "gearshape", theme: store.visualTheme, size: 36) {
-                    showLeftDrawer = false
-                    activeDestination = .settings
-                }
-                .accessibilityIdentifier("btn_settings")
-            }
-
-            // New Chat Button
-            Button {
-                store.createNewConversation()
-                withAnimation(.snappy) { showLeftDrawer = false }
-            } label: {
-                Label(store.t("新建会话"), systemImage: "plus")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(accentColor)
-                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    .dshGlassCapsule(theme: store.visualTheme, intensity: store.glassIntensity, tint: accentColor)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color.primary.opacity(dark ? 0.08 : 0.05))
+                    )
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 10)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+
+                // Scrollable Minimalist Navigation + Workspaces + All Conversations (STRICTLY separated by Phone vs Desktop!)
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if store.isDesktopMode {
+                            desktopDrawerBody(accentColor: accentColor, dark: dark)
+                        } else {
+                            phoneDrawerBody(
+                                filtered: filtered,
+                                sortedFolders: sortedFolders,
+                                activeFolderName: activeFolderName,
+                                accentColor: accentColor,
+                                dark: dark
+                            )
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 108)
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("btn_new_chat")
 
-            // Exact 3 Android Drawer Tiles: 文件 / 插件 / 自动化 (adapts to FeatureTileIconStyle!)
-            HStack(spacing: 8) {
-                drawerTile(icon: "folder", label: store.t("文件"), tint: .blue) {
-                    showLeftDrawer = false
-                    activeDestination = .files
+            // Bottom Soft Fade Scrim + Floating Thumb Bar (Left ⚙️ Glass Circle + Right Primary Capsule)
+            VStack(spacing: 0) {
+                LinearGradient(
+                    colors: [surfaceBg.opacity(0), surfaceBg.opacity(0.86), surfaceBg],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 36)
+                .allowsHitTesting(false)
+
+                HStack(alignment: .center) {
+                    DshGlassCircleButton(systemImage: "gearshape", theme: store.visualTheme, size: 48) {
+                        showLeftDrawer = false
+                        activeDestination = .settings
+                    }
+                    .accessibilityIdentifier("btn_settings")
+
+                    Spacer()
+
+                    Button {
+                        if store.isDesktopMode {
+                            store.startNewDesktopSession(workspaceId: store.selectedRemoteWorkspaceId)
+                        } else {
+                            store.createNewConversation(folderId: selectedFolderFilterId, taskMode: .chat)
+                        }
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                            showLeftDrawer = false
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: store.isDesktopMode ? "desktopcomputer" : "square.and.pencil")
+                                .font(.system(size: 16, weight: .semibold))
+                            Text(store.isDesktopMode ? store.t("新桌面会话") : store.t("聊天"))
+                                .font(.system(size: 16.5, weight: .semibold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 22)
+                        .frame(height: 48)
+                        .background(
+                            Capsule()
+                                .fill(
+                                    LinearGradient(
+                                        colors: store.isDesktopMode
+                                            ? [Color(hex: 0x10B981), Color(hex: 0x059669)]
+                                            : [Color(hex: 0x398DFF), Color(hex: 0x2472F5)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(
+                                    LinearGradient(
+                                        colors: [Color.white.opacity(0.45), Color.white.opacity(0.08)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    ),
+                                    lineWidth: 0.7
+                                )
+                        )
+                        .shadow(color: (store.isDesktopMode ? Color(hex: 0x059669) : Color(hex: 0x2472F5)).opacity(dark ? 0.42 : 0.28), radius: 14, y: 6)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("btn_new_chat")
                 }
-                .accessibilityIdentifier("btn_drawer_files")
-                drawerTile(icon: "puzzlepiece.extension", label: store.t("插件"), tint: .indigo) {
-                    showLeftDrawer = false
-                    activeDestination = .plugins
-                }
-                .accessibilityIdentifier("btn_drawer_plugins")
-                drawerTile(icon: "clock", label: store.t("自动化"), tint: .orange) {
-                    showLeftDrawer = false
-                    activeDestination = .automation
-                }
-                .accessibilityIdentifier("btn_drawer_automation")
+                .padding(.horizontal, 20)
+                .padding(.bottom, 12)
+                .background(surfaceBg.ignoresSafeArea(edges: .bottom))
             }
+        }
+    }
 
-            // Workspace Header with Collapsible Search Icon + Sort Menu + New Folder (matching Android 85b_audit_left_sidebar)
-            HStack(spacing: 12) {
-                Text(store.t("工作区")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                Spacer()
-                Button {
-                    withAnimation(.snappy) {
-                        showSearchField.toggle()
-                        if !showSearchField { searchQuery = "" }
-                    }
-                } label: {
-                    Image(systemName: showSearchField ? "xmark.circle.fill" : "magnifyingglass")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(showSearchField ? accentColor : .secondary)
+    private func desktopStatusStrip(dark: Bool) -> some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(store.desktopEventsConnected ? Color(hex: 0x22C55E) : Color.orange)
+                .frame(width: 7, height: 7)
+            Image(systemName: "desktopcomputer")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color(hex: 0x10B981))
+            Text(store.desktopDisplayName)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Text(store.desktopEventsConnected ? "· \(store.t("实时在线"))" : "· \(store.t("连接中"))")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button {
+                Task {
+                    await store.refreshRemoteSessions()
+                    await store.refreshDesktopCatalogs()
                 }
-                .buttonStyle(.plain)
-
-                Menu {
-                    Button { sortByTitle = false } label: {
-                        Label("按最近活跃排序", systemImage: sortByTitle ? "" : "checkmark")
-                    }
-                    Button { sortByTitle = true } label: {
-                        Label("按会话标题排序", systemImage: sortByTitle ? "checkmark" : "")
-                    }
-                    Divider()
-                    Button { showArchived.toggle() } label: {
-                        Label(showArchived ? "隐藏已归档会话" : "显示已归档会话", systemImage: "archivebox")
-                    }
-                } label: {
-                    Image(systemName: "line.3.horizontal.decrease")
+            } label: {
+                if store.isRefreshingDesktopSessions {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "arrow.clockwise")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
-
-                Button { showNewFolderAlert = true } label: {
-                    Image(systemName: "folder.badge.plus").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
             }
+            .buttonStyle(.plain)
+            .disabled(store.isRefreshingDesktopSessions)
 
-            if showSearchField {
-                TextField(store.t("搜索会话..."), text: $searchQuery)
-                    .font(.caption)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.06)))
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+            Button {
+                showLeftDrawer = false
+                showDesktopConnect = true
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
             }
-
-            // Folders + Conversations
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 6) {
-                    ForEach(sortedFolders) { folder in
-                        let folderConvs = filtered.filter { $0.folderId == folder.id }
-                        HStack(spacing: 6) {
-                            Image(systemName: "folder").font(.caption2).foregroundStyle(.secondary)
-                            Text(folder.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                            Spacer()
-                            Button { store.togglePinFolder(folder.id) } label: {
-                                Image(systemName: folder.isPinned ? "pin.fill" : "pin")
-                                    .font(.caption2)
-                                    .foregroundStyle(folder.isPinned ? AnyShapeStyle(accentColor) : AnyShapeStyle(.tertiary))
-                            }
-                            .buttonStyle(.plain)
-                            Button {
-                                renameFolderText = folder.name
-                                renamingFolder = folder
-                            } label: {
-                                Image(systemName: "pencil").font(.caption2).foregroundStyle(.tertiary)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .padding(.top, 4)
-                        .contextMenu {
-                            Button("重命名工作区") {
-                                renameFolderText = folder.name
-                                renamingFolder = folder
-                            }
-                            Button(folder.isPinned ? "取消置顶" : "置顶工作区") { store.togglePinFolder(folder.id) }
-                            Button("删除工作区", role: .destructive) { store.deleteFolder(folder.id) }
-                        }
-                        ForEach(folderConvs) { conv in
-                            conversationRow(conv, accentColor: accentColor, dark: dark)
-                        }
-                    }
-
-                    let ungrouped = filtered.filter { $0.folderId == nil }
-                    if !ungrouped.isEmpty {
-                        HStack(spacing: 6) {
-                            Image(systemName: "tray").font(.caption2).foregroundStyle(.secondary)
-                            Text(store.t("未分组")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        }
-                        .padding(.top, 2)
-                        ForEach(ungrouped) { conv in
-                            conversationRow(conv, accentColor: accentColor, dark: dark)
-                        }
-                    }
-                }
-            }
-
-            // Bottom Card: 只有登录账号后才展示「连接电脑端 / 切回本地 API 模式」
-            VStack(spacing: 0) {
-                if store.accountCredential != nil {
-                    if store.desktopCredential != nil {
-                        Button {
-                            store.disconnectDesktop()
-                            store.showToast("已切回手机本地 API 模式")
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "iphone.radiowaves.left.and.right").foregroundStyle(accentColor)
-                                Text(store.t("切回本地 API 模式"))
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                Spacer()
-                            }
-                            .padding(11)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        Divider().padding(.horizontal, 10)
-                    }
-
-                    Button {
-                        showLeftDrawer = false
-                        showDesktopConnect = true
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "link").foregroundStyle(store.desktopCredential != nil ? .green : accentColor)
-                            Text(store.desktopCredential != nil ? store.t("电脑端已连接") : store.t("连接电脑端"))
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(.primary)
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                        }
-                        .padding(11)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-
-                    Divider().padding(.horizontal, 10)
-                }
-
-                Button {
-                    showLeftDrawer = false
-                    activeDestination = .account
-                } label: {
-                    HStack(spacing: 10) {
-                        #if canImport(UIKit)
-                        if let data = store.accountAvatarData, let img = UIImage(data: data) {
-                            Image(uiImage: img).resizable().scaledToFill().frame(width: 24, height: 24).clipShape(Circle())
-                        } else {
-                            Image(systemName: "person.circle.fill")
-                                .font(.body)
-                                .foregroundStyle(store.accountCredential != nil ? accentColor : .secondary)
-                        }
-                        #endif
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(store.accountCredential?.user?.nickname ?? store.accountCredential?.username ?? store.t("登录 / 注册"))
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            if store.accountCredential == nil {
-                                Text("登录后可连接电脑端")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                    }
-                    .padding(11)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("btn_drawer_account")
-            }
-            .dshGlassCard(cornerRadius: 16, theme: store.visualTheme, intensity: store.glassIntensity, interactive: false)
+            .buttonStyle(.plain)
         }
-        .padding(16)
-        .dshDrawerSurface(theme: store.visualTheme, cornerRadius: 28)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color(hex: 0x10B981).opacity(dark ? 0.14 : 0.10))
+        )
     }
 
-    private func conversationRow(_ conv: ChatConversation, accentColor: Color, dark: Bool) -> some View {
-        let selected = conv.id == store.activeConversation.id
-        let isRunning = store.isStreaming && store.streamingConversationId == conv.id
-        return HStack(spacing: 4) {
-            Button {
-                store.selectConversation(conv.id)
-                withAnimation(.snappy) { showLeftDrawer = false }
-            } label: {
-                HStack(spacing: 8) {
-                    if isRunning {
-                        ProgressView().controlSize(.mini).tint(accentColor)
-                    } else if conv.isPinned {
-                        Image(systemName: "pin.fill").font(.caption2).foregroundStyle(accentColor)
-                    } else {
-                        Image(systemName: conv.isRemote ? "desktopcomputer" : "bubble.left")
-                            .font(.caption)
-                            .foregroundStyle(selected ? accentColor : .secondary)
+    private func syncDefaultExpandedDesktopWorkspace() {
+        if let activeWsId = store.activeRemoteSession?.workspaceId, !activeWsId.isEmpty {
+            expandedRemoteWorkspaceIds.insert(activeWsId)
+            return
+        }
+        if let selectedId = store.selectedRemoteWorkspaceId, !selectedId.isEmpty {
+            expandedRemoteWorkspaceIds.insert(selectedId)
+            return
+        }
+        if expandedRemoteWorkspaceIds.isEmpty,
+           let firstNonEmpty = store.remoteWorkspaces.first(where: { ws in
+               store.visibleRemoteSessions.contains { $0.workspaceId == ws.id }
+           }) ?? store.remoteWorkspaces.first {
+            expandedRemoteWorkspaceIds.insert(firstNonEmpty.id)
+        }
+    }
+
+    @ViewBuilder
+    private func desktopDrawerBody(accentColor: Color, dark: Bool) -> some View {
+        let desktopAccent = Color(hex: 0x10B981)
+        let workspaces = store.remoteWorkspaces
+        let workspaceIds = Set(workspaces.map(\.id))
+        let isSearching = !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let allVisible = store.visibleRemoteSessions
+        let sortSessions: ([RemoteSessionSummary]) -> [RemoteSessionSummary] = { list in
+            sortByTitle
+                ? list.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+                : list.sorted { $0.updatedAtMs > $1.updatedAtMs }
+        }
+        let matchesQuery: (RemoteSessionSummary) -> Bool = { s in
+            !isSearching ||
+            s.title.localizedCaseInsensitiveContains(searchQuery) ||
+            (s.workspaceTitle ?? "").localizedCaseInsensitiveContains(searchQuery)
+        }
+        let ungroupedSessions = sortSessions(
+            allVisible.filter { s in
+                (s.workspaceId == nil || !workspaceIds.contains(s.workspaceId!)) && matchesQuery(s)
+            }
+        )
+
+        // Desktop-specific Quick Rows (with clean 1-tap "切回手机端")
+        VStack(spacing: 2) {
+            drawerNavRow(icon: "folder", label: store.t("电脑端文件")) {
+                showLeftDrawer = false
+                activeDestination = .files
+            }
+            .accessibilityIdentifier("btn_drawer_desktop_files")
+
+            drawerNavRow(icon: "puzzlepiece.extension", label: store.t("电脑端插件与任务")) {
+                showLeftDrawer = false
+                activeDestination = .desktopFeatures
+            }
+            .accessibilityIdentifier("btn_drawer_desktop_features")
+
+            drawerNavRow(icon: "desktopcomputer", label: store.t("切换或管理电脑连接"), statusDot: store.desktopEventsConnected ? Color(hex: 0x22C55E) : .orange) {
+                showLeftDrawer = false
+                showDesktopConnect = true
+            }
+            .accessibilityIdentifier("btn_drawer_desktop_manage")
+
+            drawerNavRow(icon: "iphone", label: store.t("切回手机端")) {
+                withAnimation(.snappy(duration: 0.22)) {
+                    store.switchWorkspaceEnvironment(.phone)
+                }
+            }
+            .accessibilityIdentifier("btn_switch_to_phone")
+        }
+        .padding(.top, 4)
+
+        if let err = store.desktopSyncError {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                Text(err)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .lineLimit(3)
+                Spacer()
+                Button(store.t("重试")) {
+                    Task { await store.refreshRemoteSessions() }
+                }
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color.orange.opacity(0.12)))
+            .padding(.top, 10)
+        }
+
+        // Desktop Workspaces Nested Tree (sessions expand directly under their parent workspace folder!)
+        HStack {
+            HStack(spacing: 6) {
+                Text(store.t("电脑工作区"))
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.secondary)
+                if !workspaces.isEmpty {
+                    Text("\(workspaces.count)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            Spacer()
+            Menu {
+                Button { sortByTitle = false } label: {
+                    Label(store.t("按最近活跃排序"), systemImage: sortByTitle ? "" : "checkmark")
+                }
+                Button { sortByTitle = true } label: {
+                    Label(store.t("按会话标题排序"), systemImage: sortByTitle ? "checkmark" : "")
+                }
+                Divider()
+                Button(store.t("全部展开")) {
+                    withAnimation(.snappy(duration: 0.2)) {
+                        expandedRemoteWorkspaceIds = Set(workspaces.map(\.id))
                     }
-                    Text(conv.title)
-                        .font(.subheadline.weight(selected ? .semibold : .regular))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
+                }
+                Button(store.t("全部折叠")) {
+                    withAnimation(.snappy(duration: 0.2)) {
+                        expandedRemoteWorkspaceIds.removeAll()
+                    }
+                }
+            } label: {
+                DshFunnelIcon()
+                    .frame(width: 16, height: 16)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 30, height: 30)
+                    .contentShape(Rectangle())
+            }
+            .tint(.secondary)
+            .buttonStyle(.plain)
+
+            Button {
+                Task { await store.refreshRemoteSessions() }
+            } label: {
+                if store.isRefreshingDesktopSessions {
+                    ProgressView().controlSize(.mini).frame(width: 30, height: 30)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 14, weight: .regular))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                }
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.top, 18)
+        .padding(.bottom, 6)
+
+        if workspaces.isEmpty && store.isRefreshingDesktopSessions {
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text(store.t("正在同步电脑端会话…"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 14)
+        } else if workspaces.isEmpty && ungroupedSessions.isEmpty {
+            Text(store.t("暂未同步到电脑工作区，请在电脑端 DeepSeek Harness 打开目录后点刷新。"))
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .padding(.vertical, 6)
+        } else {
+            LazyVStack(alignment: .leading, spacing: 4) {
+                ForEach(workspaces) { ws in
+                    let wsAllSessions = sortSessions(allVisible.filter { $0.workspaceId == ws.id })
+                    let wsFilteredSessions = wsAllSessions.filter(matchesQuery)
+                    let wsTitleMatches = isSearching && ws.title.localizedCaseInsensitiveContains(searchQuery)
+                    let shouldShowWorkspace = !isSearching || wsTitleMatches || !wsFilteredSessions.isEmpty
+
+                    if shouldShowWorkspace {
+                        let displayedSessions = isSearching ? (wsTitleMatches && wsFilteredSessions.isEmpty ? wsAllSessions : wsFilteredSessions) : wsAllSessions
+                        let isExpanded = isSearching ? true : expandedRemoteWorkspaceIds.contains(ws.id)
+                        let hasActiveSession = displayedSessions.contains { $0.id == store.activeRemoteSessionId }
+                        let isSelectedFolder = store.selectedRemoteWorkspaceId == ws.id || hasActiveSession
+                        let limit = 8
+                        let showAll = isSearching || showAllRemoteWorkspaceIds.contains(ws.id)
+                        let visibleSlice = showAll ? displayedSessions : Array(displayedSessions.prefix(limit))
+                        let hiddenCount = max(0, displayedSessions.count - visibleSlice.count)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 4) {
+                                Button {
+                                    withAnimation(.snappy(duration: 0.22)) {
+                                        if expandedRemoteWorkspaceIds.contains(ws.id) {
+                                            expandedRemoteWorkspaceIds.remove(ws.id)
+                                        } else {
+                                            expandedRemoteWorkspaceIds.insert(ws.id)
+                                        }
+                                        store.selectedRemoteWorkspaceId = ws.id
+                                    }
+                                } label: {
+                                    HStack(spacing: 9) {
+                                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 14, alignment: .center)
+                                        Image(systemName: isExpanded ? "folder.fill" : "folder")
+                                            .font(.system(size: 15.5, weight: .regular))
+                                            .foregroundStyle(isSelectedFolder ? desktopAccent : .primary.opacity(0.85))
+                                            .frame(width: 20, alignment: .center)
+                                        Text(ws.title)
+                                            .font(.system(size: 15.5, weight: isSelectedFolder || isExpanded ? .semibold : .regular))
+                                            .foregroundStyle(isSelectedFolder ? desktopAccent : .primary)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        if wsAllSessions.count > 0 {
+                                            Text("\(wsAllSessions.count)")
+                                                .font(.caption2.monospacedDigit())
+                                                .foregroundStyle(isSelectedFolder ? desktopAccent : .secondary)
+                                        }
+                                    }
+                                    .padding(.vertical, 9)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    store.selectedRemoteWorkspaceId = ws.id
+                                    expandedRemoteWorkspaceIds.insert(ws.id)
+                                    store.startNewDesktopSession(workspaceId: ws.id)
+                                    withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) { showLeftDrawer = false }
+                                } label: {
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(.secondary.opacity(0.7))
+                                        .frame(width: 26, height: 28)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(store.t("在此工作区新建会话"))
+                            }
+                            .padding(.horizontal, 8)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(isSelectedFolder ? desktopAccent.opacity(dark ? 0.14 : 0.09) : .clear)
+                            )
+                            .contextMenu {
+                                Button(store.t("在此工作区新建会话"), systemImage: "plus.bubble") {
+                                    store.startNewDesktopSession(workspaceId: ws.id)
+                                    withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) { showLeftDrawer = false }
+                                }
+                                Button(store.t("重命名工作区"), systemImage: "pencil") {
+                                    renameRemoteWorkspaceText = ws.title
+                                    renamingRemoteWorkspace = ws
+                                }
+                                Button(store.t("删除工作区"), systemImage: "trash", role: .destructive) {
+                                    pendingDeleteRemoteWorkspace = ws
+                                }
+                            }
+
+                            if isExpanded {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    if visibleSlice.isEmpty {
+                                        Text(store.t("暂无会话，点右侧 + 新建"))
+                                            .font(.caption)
+                                            .foregroundStyle(.tertiary)
+                                            .padding(.vertical, 6)
+                                            .padding(.leading, 10)
+                                    } else {
+                                        ForEach(visibleSlice) { session in
+                                            remoteSessionRow(
+                                                session,
+                                                showWorkspaceSubtitle: false,
+                                                desktopAccent: desktopAccent,
+                                                dark: dark
+                                            )
+                                        }
+                                        if hiddenCount > 0 {
+                                            Button {
+                                                withAnimation(.snappy(duration: 0.2)) {
+                                                    showAllRemoteWorkspaceIds.insert(ws.id)
+                                                }
+                                            } label: {
+                                                Text("展开其余 \(hiddenCount) 个会话")
+                                                    .font(.caption.weight(.medium))
+                                                    .foregroundStyle(.secondary)
+                                                    .padding(.horizontal, 10)
+                                                    .padding(.vertical, 6)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+                                .padding(.leading, 16)
+                                .overlay(alignment: .leading) {
+                                    Rectangle()
+                                        .fill(Color.primary.opacity(dark ? 0.12 : 0.08))
+                                        .frame(width: 1)
+                                        .padding(.leading, 15)
+                                        .padding(.vertical, 4)
+                                }
+                                .transition(.opacity.combined(with: .move(edge: .top)))
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, -8)
+
+            if !ungroupedSessions.isEmpty {
+                HStack {
+                    Text(store.t("其他会话"))
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.secondary)
                     Spacer()
                 }
-                .padding(.vertical, 8)
+                .padding(.top, 16)
+                .padding(.bottom, 6)
+
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(ungroupedSessions) { session in
+                        remoteSessionRow(
+                            session,
+                            showWorkspaceSubtitle: false,
+                            desktopAccent: desktopAccent,
+                            dark: dark
+                        )
+                    }
+                }
+                .padding(.horizontal, -10)
+            }
+        }
+    }
+
+    private func remoteSessionRow(
+        _ session: RemoteSessionSummary,
+        showWorkspaceSubtitle: Bool,
+        desktopAccent: Color,
+        dark: Bool
+    ) -> some View {
+        let selected = session.id == store.activeRemoteSessionId
+        let wsName = session.workspaceTitle
+            ?? store.remoteWorkspaces.first(where: { $0.id == session.workspaceId })?.title
+
+        return HStack(spacing: 6) {
+            Button {
+                store.selectRemoteSession(session.id)
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) { showLeftDrawer = false }
+            } label: {
+                HStack(spacing: 8) {
+                    if session.running {
+                        ProgressView().controlSize(.mini).tint(desktopAccent)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(session.title)
+                            .font(.system(size: 15.5, weight: selected ? .semibold : .regular))
+                            .foregroundStyle(.primary.opacity(selected ? 1.0 : 0.92))
+                            .lineLimit(1)
+                        if showWorkspaceSubtitle, let wsName, !wsName.isEmpty {
+                            Text(wsName)
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer()
+                    if session.pendingInteraction != nil {
+                        Circle()
+                            .fill(Color.orange)
+                            .frame(width: 7, height: 7)
+                    }
+                }
+                .padding(.vertical, 10)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
-            // Visible ⋮ action menu matching Android 85b_audit_left_sidebar
             Menu {
-                Button(conv.isPinned ? "取消置顶" : "置顶会话", systemImage: "pin") { store.togglePinConversation(conv.id) }
-                Button("重命名", systemImage: "pencil") {
+                Button(store.t("重命名"), systemImage: "pencil") {
+                    renameRemoteSessionText = session.title
+                    renamingRemoteSession = session
+                }
+                Button(store.t("创建分支"), systemImage: "arrow.triangle.branch") {
+                    store.forkRemoteSession(session.id)
+                }
+                Divider()
+                Button(store.t("归档"), systemImage: "archivebox", role: .destructive) {
+                    pendingArchiveRemoteSession = session
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary.opacity(selected ? 0.85 : 0.35))
+                    .frame(width: 28, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .tint(.secondary)
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(selected ? desktopAccent.opacity(dark ? 0.16 : 0.10) : .clear)
+        )
+        .contextMenu {
+            Button(store.t("重命名"), systemImage: "pencil") {
+                renameRemoteSessionText = session.title
+                renamingRemoteSession = session
+            }
+            Button(store.t("创建分支"), systemImage: "arrow.triangle.branch") {
+                store.forkRemoteSession(session.id)
+            }
+            Divider()
+            Button(store.t("归档"), systemImage: "archivebox", role: .destructive) {
+                pendingArchiveRemoteSession = session
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func phoneDrawerBody(
+        filtered: [ChatConversation],
+        sortedFolders: [WorkspaceFolder],
+        activeFolderName: String?,
+        accentColor: Color,
+        dark: Bool
+    ) -> some View {
+        // Top 4 Clean Monochrome Rows (matching Fig. 6: 文件库 / 已排定 / 插件广场 / 多模态)
+        VStack(spacing: 2) {
+            drawerNavRow(icon: "square.grid.2x2", label: store.t("文件库")) {
+                showLeftDrawer = false
+                activeDestination = .files
+            }
+            .accessibilityIdentifier("btn_drawer_files")
+
+            drawerNavRow(icon: "clock", label: store.t("已排定")) {
+                showLeftDrawer = false
+                activeDestination = .automation
+            }
+            .accessibilityIdentifier("btn_drawer_automation")
+
+            drawerNavRow(icon: "puzzlepiece.extension", label: store.t("插件广场")) {
+                showLeftDrawer = false
+                activeDestination = .plugins
+            }
+            .accessibilityIdentifier("btn_drawer_plugins")
+
+            drawerNavRow(icon: "movieclapper", label: store.t("多模态")) {
+                showLeftDrawer = false
+                activeDestination = .multimodal
+            }
+            .accessibilityIdentifier("btn_drawer_multimodal")
+
+            if store.hasActiveDesktopConnection {
+                drawerNavRow(
+                    icon: "desktopcomputer",
+                    label: "\(store.t("回到电脑端")) · \(store.desktopDisplayName)",
+                    statusDot: store.desktopEventsConnected ? Color(hex: 0x22C55E) : .orange
+                ) {
+                    withAnimation(.snappy(duration: 0.22)) {
+                        store.switchWorkspaceEnvironment(.desktop)
+                    }
+                }
+                .accessibilityIdentifier("btn_return_to_desktop")
+            } else if store.hasUsableAccountSession {
+                drawerNavRow(
+                    icon: "desktopcomputer",
+                    label: store.t("连接电脑端")
+                ) {
+                    showLeftDrawer = false
+                    showDesktopConnect = true
+                }
+                .accessibilityIdentifier("btn_drawer_desktop")
+            }
+        }
+        .padding(.top, 6)
+
+        // Phone Local Workspaces Section (Nested accordion: folder's sessions expand directly beneath it!)
+        let isSearchingPhone = !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let allPhoneConvs = store.historyConversations
+            .filter { conv in
+                (showArchived ? true : !conv.isArchived) &&
+                (!isSearchingPhone || conv.title.localizedCaseInsensitiveContains(searchQuery))
+            }
+            .sorted { a, b in
+                if a.isPinned != b.isPinned { return a.isPinned }
+                return sortByTitle
+                    ? a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
+                    : a.updatedAt > b.updatedAt
+            }
+        let folderIds = Set(sortedFolders.map(\.id))
+        let ungroupedPhoneConvs = allPhoneConvs.filter { $0.folderId == nil || !folderIds.contains($0.folderId!) }
+
+        HStack {
+            Text(store.hasActiveDesktopConnection ? store.t("手机工作区") : store.t("工作区"))
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button { showNewFolderAlert = true } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 18, weight: .light))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.top, 20)
+        .padding(.bottom, 6)
+
+        if !sortedFolders.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(sortedFolders) { folder in
+                    let folderConvs = allPhoneConvs.filter { $0.folderId == folder.id }
+                    let isExpanded = isSearchingPhone ? !folderConvs.isEmpty : expandedPhoneFolderIds.contains(folder.id)
+                    let isSelectedFolder = selectedFolderFilterId == folder.id || folderConvs.contains { $0.id == store.activeConversation.id }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 4) {
+                            Button {
+                                withAnimation(.snappy(duration: 0.22)) {
+                                    if expandedPhoneFolderIds.contains(folder.id) {
+                                        expandedPhoneFolderIds.remove(folder.id)
+                                        if selectedFolderFilterId == folder.id { selectedFolderFilterId = nil }
+                                    } else {
+                                        expandedPhoneFolderIds.insert(folder.id)
+                                        selectedFolderFilterId = folder.id
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 9) {
+                                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 14, alignment: .center)
+                                    Image(systemName: folder.isExternal ? "externaldrive.fill" : (isExpanded ? "folder.fill" : "folder"))
+                                        .font(.system(size: 15.5, weight: .regular))
+                                        .foregroundStyle(folder.isExternal ? Color.blue : (isSelectedFolder ? accentColor : .primary.opacity(0.85)))
+                                        .frame(width: 20, alignment: .center)
+                                    Text(folder.name)
+                                        .font(.system(size: 15.5, weight: isSelectedFolder || isExpanded ? .semibold : .regular))
+                                        .foregroundStyle(isSelectedFolder ? accentColor : .primary)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    if folder.isPinned {
+                                        Image(systemName: "pin.fill")
+                                            .font(.caption2)
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                    if !folderConvs.isEmpty {
+                                        Text("\(folderConvs.count)")
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundStyle(isSelectedFolder ? accentColor : .secondary)
+                                    }
+                                }
+                                .padding(.vertical, 9)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                expandedPhoneFolderIds.insert(folder.id)
+                                selectedFolderFilterId = folder.id
+                                store.createNewConversation(folderId: folder.id, taskMode: .chat)
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) { showLeftDrawer = false }
+                            } label: {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(.secondary.opacity(0.7))
+                                    .frame(width: 26, height: 28)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(isSelectedFolder ? accentColor.opacity(dark ? 0.14 : 0.09) : .clear)
+                        )
+                        .contextMenu {
+                            Button(store.t("在此工作区新建会话"), systemImage: "plus.bubble") {
+                                expandedPhoneFolderIds.insert(folder.id)
+                                store.createNewConversation(folderId: folder.id, taskMode: .chat)
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) { showLeftDrawer = false }
+                            }
+                            Button(store.t("重命名工作区"), systemImage: "pencil") {
+                                renameFolderText = folder.name
+                                renamingFolder = folder
+                            }
+                            Button(folder.isPinned ? store.t("取消置顶") : store.t("置顶工作区"), systemImage: "pin") {
+                                store.togglePinFolder(folder.id)
+                            }
+                            Button(store.t("删除工作区"), systemImage: "trash", role: .destructive) {
+                                if selectedFolderFilterId == folder.id { selectedFolderFilterId = nil }
+                                expandedPhoneFolderIds.remove(folder.id)
+                                store.deleteFolder(folder.id)
+                            }
+                        }
+
+                        if isExpanded {
+                            VStack(alignment: .leading, spacing: 2) {
+                                if folderConvs.isEmpty {
+                                    Text(store.t("暂无会话，点右侧 + 新建"))
+                                        .font(.caption)
+                                        .foregroundStyle(.tertiary)
+                                        .padding(.vertical, 6)
+                                        .padding(.leading, 10)
+                                } else {
+                                    ForEach(folderConvs) { conv in
+                                        conversationRow(conv, accentColor: accentColor, dark: dark)
+                                    }
+                                }
+                            }
+                            .padding(.leading, 16)
+                            .overlay(alignment: .leading) {
+                                Rectangle()
+                                    .fill(Color.primary.opacity(dark ? 0.12 : 0.08))
+                                    .frame(width: 1)
+                                    .padding(.leading, 15)
+                                    .padding(.vertical, 4)
+                            }
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, -8)
+        }
+
+        // Phone Local Unfiled Conversations Section
+        HStack {
+            Text(sortedFolders.isEmpty ? (store.hasActiveDesktopConnection ? store.t("手机端会话") : store.t("全部")) : store.t("未分组"))
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.secondary)
+            Spacer()
+            Menu {
+                Button { sortByTitle = false } label: {
+                    Label(store.t("按最近活跃排序"), systemImage: sortByTitle ? "" : "checkmark")
+                }
+                Button { sortByTitle = true } label: {
+                    Label(store.t("按会话标题排序"), systemImage: sortByTitle ? "checkmark" : "")
+                }
+                Divider()
+                Button { showArchived.toggle() } label: {
+                    Label(showArchived ? store.t("隐藏已归档会话") : store.t("显示已归档会话"), systemImage: "archivebox")
+                }
+            } label: {
+                DshFunnelIcon()
+                    .frame(width: 17, height: 17)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .tint(.secondary)
+            .buttonStyle(.plain)
+        }
+        .padding(.top, 20)
+        .padding(.bottom, 6)
+
+        LazyVStack(alignment: .leading, spacing: 2) {
+            ForEach(ungroupedPhoneConvs) { conv in
+                conversationRow(conv, accentColor: accentColor, dark: dark)
+            }
+        }
+        .padding(.horizontal, -10)
+    }
+
+    private func drawerNavRow(icon: String, label: String, statusDot: Color? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.system(size: 18, weight: .regular))
+                    .foregroundStyle(.primary.opacity(0.9))
+                    .frame(width: 26, alignment: .leading)
+                Text(label)
+                    .font(.system(size: 16.5, weight: .regular))
+                    .foregroundStyle(.primary)
+                Spacer()
+                if let dot = statusDot {
+                    Circle().fill(dot).frame(width: 7, height: 7)
+                }
+            }
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func conversationRow(_ conv: ChatConversation, accentColor: Color, dark: Bool) -> some View {
+        let selected = conv.id == store.activeConversation.id && !store.isTemporaryChat
+        let isRunning = store.isConversationStreaming(conv.id)
+        return HStack(spacing: 6) {
+            Button {
+                store.selectConversation(conv.id)
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) { showLeftDrawer = false }
+            } label: {
+                HStack(spacing: 8) {
+                    if isRunning {
+                        ProgressView().controlSize(.mini).tint(accentColor)
+                    }
+                    Text(conv.title)
+                        .font(.system(size: 16, weight: selected ? .medium : .regular))
+                        .foregroundStyle(.primary.opacity(selected ? 1.0 : 0.92))
+                        .lineLimit(1)
+                    Spacer()
+                    if conv.isPinned {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                    } else if conv.isRemote {
+                        Image(systemName: "desktopcomputer")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .padding(.vertical, 11)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Menu {
+                Button(conv.isPinned ? store.t("取消置顶") : store.t("置顶会话"), systemImage: "pin") { store.togglePinConversation(conv.id) }
+                Button(store.t("重命名"), systemImage: "pencil") {
                     renameText = conv.title
                     renamingConv = conv
                 }
-                Button("创建分支", systemImage: "arrow.triangle.branch") { store.branchConversation(conv.id) }
-                Button(conv.isArchived ? "取消归档" : "归档", systemImage: "archivebox") { store.toggleArchiveConversation(conv.id) }
+                Button(store.t("创建分支"), systemImage: "arrow.triangle.branch") { store.branchConversation(conv.id) }
+                Button(conv.isArchived ? store.t("取消归档") : store.t("归档"), systemImage: "archivebox") { store.toggleArchiveConversation(conv.id) }
                 if !store.folders.isEmpty {
-                    Menu("移动到工作区") {
-                        Button("未分组") { store.moveConversation(conv.id, toFolder: nil) }
+                    Menu(store.t("移动到工作区")) {
+                        Button(store.t("未分组")) { store.moveConversation(conv.id, toFolder: nil) }
                         ForEach(store.folders) { f in
                             Button(f.name) { store.moveConversation(conv.id, toFolder: f.id) }
                         }
                     }
                 }
-                Button("对话回放", systemImage: "play.circle") {
+                Button(store.t("对话回放"), systemImage: "play.circle") {
                     showLeftDrawer = false
                     store.activeReplayConversation = conv
                 }
                 Divider()
-                Button("删除会话", systemImage: "trash", role: .destructive) { pendingDeleteConv = conv }
+                Button(store.t("删除会话"), systemImage: "trash", role: .destructive) { pendingDeleteConv = conv }
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(90))
-                    .frame(width: 26, height: 28)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary.opacity(selected ? 0.85 : 0.35))
+                    .frame(width: 28, height: 32)
                     .contentShape(Rectangle())
             }
+            .tint(.secondary)
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 10)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(selected ? accentColor.opacity(dark ? 0.22 : 0.14) : .clear))
-    }
-
-    private func drawerTile(icon: String, label: String, tint: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 5) {
-                Group {
-                    switch store.featureTileIconStyle {
-                    case .flatDuotone:
-                        Image(systemName: icon).font(.body).foregroundStyle(tint)
-                    case .minimalGeometric:
-                        Image(systemName: icon).font(.body).foregroundStyle(.primary)
-                    case .glassGradient:
-                        Image(systemName: icon)
-                            .font(.body)
-                            .foregroundStyle(LinearGradient(colors: [tint, tint.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    }
-                }
-                Text(label).font(.caption2.weight(.medium))
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(selected ? Color.primary.opacity(dark ? 0.11 : 0.06) : .clear)
+        )
+        .contextMenu {
+            Button(conv.isPinned ? store.t("取消置顶") : store.t("置顶会话"), systemImage: "pin") { store.togglePinConversation(conv.id) }
+            Button(store.t("重命名"), systemImage: "pencil") {
+                renameText = conv.title
+                renamingConv = conv
             }
-            .foregroundStyle(.primary)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
-            .dshGlassCard(cornerRadius: 14, theme: store.visualTheme, intensity: store.glassIntensity, interactive: true)
-            .contentShape(Rectangle())
+            Button(store.t("创建分支"), systemImage: "arrow.triangle.branch") { store.branchConversation(conv.id) }
+            Button(conv.isArchived ? store.t("取消归档") : store.t("归档"), systemImage: "archivebox") { store.toggleArchiveConversation(conv.id) }
+            Button(store.t("对话回放"), systemImage: "play.circle") {
+                showLeftDrawer = false
+                store.activeReplayConversation = conv
+            }
+            Divider()
+            Button(store.t("删除会话"), systemImage: "trash", role: .destructive) { pendingDeleteConv = conv }
         }
-        .buttonStyle(.plain)
     }
 
     // MARK: - 4-Tab Right Workbench Inspector (hides Plugins in Slim Mode, Dark Terminal Console, Per-Conversation Timeline)
@@ -563,7 +1481,7 @@ struct MainShellView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(store.t("工作台")).font(.headline.weight(.bold))
-                    Text(store.desktopCredential != nil ? "电脑端联机工作区" : "本机沙箱工作区")
+                    Text(store.isDesktopMode ? "电脑端联机工作区" : "本机沙箱工作区")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -806,7 +1724,7 @@ struct MainShellView: View {
                     .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.06)))
                     .accessibilityIdentifier("field_terminal_cmd")
                     .onSubmit { runDraftCommand() }
-                Button("执行") { runDraftCommand() }
+                Button(store.t("执行")) { runDraftCommand() }
                     .buttonStyle(.borderedProminent)
                     .tint(accentColor)
                     .controlSize(.small)
@@ -839,7 +1757,7 @@ struct MainShellView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 if msgs.isEmpty {
-                    Text("当前会话尚未开始。发送问题或触发工具后，这里会按当前会话展示真实的提问、思考、工具调用、交付与回复竖轴时间线。")
+                    Text(store.t("当前会话尚未开始。发送问题或触发工具后，这里会按当前会话展示真实的提问、思考、工具调用、交付与回复竖轴时间线。"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(14)
@@ -905,7 +1823,7 @@ struct MainShellView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         VendorIconView(brand: .deepseek, size: 18)
-                        Text("DeepSeek 官方余额").font(.caption.weight(.bold))
+                        Text(store.t("DeepSeek 官方余额")).font(.caption.weight(.bold))
                         Spacer()
                         Button {
                             Task { await store.refreshDeepSeekBalance() }
@@ -928,7 +1846,7 @@ struct MainShellView: View {
                             }
                         }
                     } else {
-                        Text("仅向 api.deepseek.com 官方接口查询（不外泄中转站密钥）")
+                        Text(store.t("仅向 api.deepseek.com 官方接口查询（不外泄中转站密钥）"))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -966,4 +1884,49 @@ struct MainShellView: View {
 
 extension URL: @retroactive Identifiable {
     public var id: String { absoluteString }
+}
+
+/// Crisp outline funnel filter glyph matching iOS 26 Fig. 6 drawer header.
+private struct DshFunnelIcon: View {
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width
+            let h = size.height
+            var path = Path()
+            path.move(to: CGPoint(x: w * 0.10, y: h * 0.14))
+            path.addLine(to: CGPoint(x: w * 0.90, y: h * 0.14))
+            path.addLine(to: CGPoint(x: w * 0.59, y: h * 0.52))
+            path.addLine(to: CGPoint(x: w * 0.59, y: h * 0.86))
+            path.addLine(to: CGPoint(x: w * 0.41, y: h * 0.78))
+            path.addLine(to: CGPoint(x: w * 0.41, y: h * 0.52))
+            path.closeSubpath()
+            ctx.stroke(
+                path,
+                with: .foreground,
+                style: StrokeStyle(lineWidth: 1.45, lineCap: .round, lineJoin: .round)
+            )
+        }
+    }
+}
+
+/// Applies rounded card mask + ambient drop shadow ONLY while the left drawer is dragging/open (`cornerRadius > 0.5`),
+/// avoiding a permanent full-screen offscreen mask+shadow GPU render pass during normal 120 Hz chat scrolling.
+private struct DshConditionalDrawerCardChrome: ViewModifier {
+    let cornerRadius: CGFloat
+    let isDark: Bool
+
+    func body(content: Content) -> some View {
+        if cornerRadius > 0.5 {
+            content
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .shadow(
+                    color: Color.black.opacity(isDark ? 0.42 : 0.16),
+                    radius: 22,
+                    x: -6,
+                    y: 0
+                )
+        } else {
+            content
+        }
+    }
 }

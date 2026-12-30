@@ -12,6 +12,7 @@ def uid(seed: str) -> str:
     return hashlib.sha1(seed.encode()).hexdigest()[:24].upper()
 
 swift_files = sorted(p.relative_to(IOS).as_posix() for p in (IOS / "App").rglob("*.swift"))
+unit_test_files = sorted(p.relative_to(IOS).as_posix() for p in (IOS / "AppTests").rglob("*.swift")) if (IOS / "AppTests").exists() else []
 ui_test_files = sorted(p.relative_to(IOS).as_posix() for p in (IOS / "UITests").rglob("*.swift"))
 
 file_refs = []
@@ -19,6 +20,8 @@ build_files = []
 sources_phase_ids = []
 resources_phase_ids = []
 group_children = []
+unittest_sources_ids = []
+unittest_group_children = []
 uitest_sources_ids = []
 uitest_group_children = []
 
@@ -30,6 +33,15 @@ for rel in swift_files:
     build_files.append(f'\t\t{bfile} /* {name} in Sources */ = {{isa = PBXBuildFile; fileRef = {fref} /* {name} */; }};')
     sources_phase_ids.append(f'\t\t\t\t{bfile} /* {name} in Sources */,')
     group_children.append(f'\t\t\t\t{fref} /* {name} */,')
+
+for rel in unit_test_files:
+    fref = uid(f"fref:{rel}")
+    bfile = uid(f"bfile:{rel}")
+    name = Path(rel).name
+    file_refs.append(f'\t\t{fref} /* {name} */ = {{isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "{rel}"; sourceTree = "<group>"; }};')
+    build_files.append(f'\t\t{bfile} /* {name} in Sources */ = {{isa = PBXBuildFile; fileRef = {fref} /* {name} */; }};')
+    unittest_sources_ids.append(f'\t\t\t\t{bfile} /* {name} in Sources */,')
+    unittest_group_children.append(f'\t\t\t\t{fref} /* {name} */,')
 
 for rel in ui_test_files:
     fref = uid(f"fref:{rel}")
@@ -47,7 +59,9 @@ build_files.append(f'\t\t{assets_bfile} /* Assets.xcassets in Resources */ = {{i
 resources_phase_ids.append(f'\t\t\t\t{assets_bfile} /* Assets.xcassets in Resources */,')
 group_children.append(f'\t\t\t\t{assets_fref} /* Assets.xcassets */,')
 
-for res_rel, res_label in [("App/Resources/Pets", "Pets"), ("App/Resources/Marketplace", "Marketplace")]:
+for res_rel, res_label in [("App/Resources/Pets", "Pets"), ("App/Resources/Marketplace", "Marketplace"), ("App/Resources/Voice", "Voice")]:
+    if not (IOS / res_rel).exists():
+        continue
     fref = uid(f"fref:{res_rel}")
     bfile = uid(f"bfile:{res_rel}")
     file_refs.append(f'\t\t{fref} /* {res_label} */ = {{isa = PBXFileReference; lastKnownFileType = folder; path = "{res_rel}"; sourceTree = "<group>"; }};')
@@ -55,41 +69,127 @@ for res_rel, res_label in [("App/Resources/Pets", "Pets"), ("App/Resources/Marke
     resources_phase_ids.append(f'\t\t\t\t{bfile} /* {res_label} in Resources */,')
     group_children.append(f'\t\t\t\t{fref} /* {res_label} */,')
 
+privacy_rel = "App/PrivacyInfo.xcprivacy"
+if (IOS / privacy_rel).exists():
+    priv_fref = uid(f"fref:{privacy_rel}")
+    priv_bfile = uid(f"bfile:{privacy_rel}")
+    file_refs.append(f'\t\t{priv_fref} /* PrivacyInfo.xcprivacy */ = {{isa = PBXFileReference; lastKnownFileType = text.xml; path = "{privacy_rel}"; sourceTree = "<group>"; }};')
+    build_files.append(f'\t\t{priv_bfile} /* PrivacyInfo.xcprivacy in Resources */ = {{isa = PBXBuildFile; fileRef = {priv_fref} /* PrivacyInfo.xcprivacy */; }};')
+    resources_phase_ids.append(f'\t\t\t\t{priv_bfile} /* PrivacyInfo.xcprivacy in Resources */,')
+    group_children.append(f'\t\t\t\t{priv_fref} /* PrivacyInfo.xcprivacy */,')
+
+# Native on-device neural voice XCFrameworks (auto-linked when present under iosApp/Frameworks/)
+# - XCFrameworks with both device + simulator slices are linked directly in PBXFrameworksBuildPhase.
+# - Device-only XCFrameworks (ios-arm64 only, such as sherpa-onnx & OmniVoice Metal) are linked and
+#   embedded strictly under [sdk=iphoneos*] so both real iPhone hardware AND iOS Simulator build cleanly!
+frameworks_phase_ids = []
+embed_frameworks_ids = []
+frameworks_group_children = []
+device_only_framework_search_paths = []
+device_only_ldflags = []
+device_only_embed_paths = []
+native_xcframeworks = [
+    ("Frameworks/sherpa-onnx.xcframework", "sherpa-onnx.xcframework", False, "SherpaOnnxC"),
+    ("Frameworks/onnxruntime.xcframework", "onnxruntime.xcframework", False, "onnxruntime"),
+    ("Frameworks/OmniVoice.xcframework", "OmniVoice.xcframework", True, "OmniVoice"),
+]
+for fw_rel, fw_name, should_embed, module_name in native_xcframeworks:
+    fw_path = IOS / fw_rel
+    if not fw_path.exists():
+        continue
+    has_simulator_slice = any("simulator" in child.name.lower() for child in fw_path.iterdir() if child.is_dir())
+    fw_fref = uid(f"fref:{fw_rel}")
+    file_refs.append(f'\t\t{fw_fref} /* {fw_name} */ = {{isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = "{fw_rel}"; sourceTree = "<group>"; }};')
+    frameworks_group_children.append(f'\t\t\t\t{fw_fref} /* {fw_name} */,')
+    if has_simulator_slice:
+        fw_link_bfile = uid(f"bfile:link:{fw_rel}")
+        build_files.append(f'\t\t{fw_link_bfile} /* {fw_name} in Frameworks */ = {{isa = PBXBuildFile; fileRef = {fw_fref} /* {fw_name} */; }};')
+        frameworks_phase_ids.append(f'\t\t\t\t{fw_link_bfile} /* {fw_name} in Frameworks */,')
+        if should_embed:
+            fw_embed_bfile = uid(f"bfile:embed:{fw_rel}")
+            build_files.append(f'\t\t{fw_embed_bfile} /* {fw_name} in Embed Frameworks */ = {{isa = PBXBuildFile; fileRef = {fw_fref} /* {fw_name} */; settings = {{ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }}; }};')
+            embed_frameworks_ids.append(f'\t\t\t\t{fw_embed_bfile} /* {fw_name} in Embed Frameworks */,')
+    else:
+        device_only_framework_search_paths.append(f'"$(PROJECT_DIR)/{fw_rel}/ios-arm64"')
+        device_only_ldflags.extend(['"-framework"', module_name])
+        if should_embed:
+            device_only_embed_paths.append(f"{fw_rel}/ios-arm64/{module_name}.framework")
+
 info_fref = uid("fref:App/Info.plist")
 file_refs.append(f'\t\t{info_fref} /* Info.plist */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "App/Info.plist"; sourceTree = "<group>"; }};')
 group_children.append(f'\t\t\t\t{info_fref} /* Info.plist */,')
 
 product_ref = uid("product:DSHarnessGo.app")
+unittest_product_ref = uid("product:DSHarnessGoTests.xctest")
 uitest_product_ref = uid("product:DSHarnessGoUITests.xctest")
 file_refs.append(f'\t\t{product_ref} /* DSHarnessGo.app */ = {{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DSHarnessGo.app; sourceTree = BUILT_PRODUCTS_DIR; }};')
+file_refs.append(f'\t\t{unittest_product_ref} /* DSHarnessGoTests.xctest */ = {{isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DSHarnessGoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; }};')
 file_refs.append(f'\t\t{uitest_product_ref} /* DSHarnessGoUITests.xctest */ = {{isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DSHarnessGoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; }};')
 
 pkg_ref = uid("pkg:local-core")
 pkg_prod = uid("pkgprod:DSHarnessCore")
 pkg_bfile = uid("bfile:DSHarnessCore")
+unittest_pkg_prod = uid("pkgprod:DSHarnessCore:tests")
+unittest_pkg_bfile = uid("bfile:DSHarnessCore:tests")
 build_files.append(f'\t\t{pkg_bfile} /* DSHarnessCore in Frameworks */ = {{isa = PBXBuildFile; productRef = {pkg_prod} /* DSHarnessCore */; }};')
+build_files.append(f'\t\t{unittest_pkg_bfile} /* DSHarnessCore in Frameworks */ = {{isa = PBXBuildFile; productRef = {unittest_pkg_prod} /* DSHarnessCore */; }};')
 
 root_group = uid("group:root")
 app_group = uid("group:App")
+frameworks_group = uid("group:Frameworks")
+unittest_group = uid("group:AppTests")
 uitest_group = uid("group:UITests")
 products_group = uid("group:Products")
 target_id = uid("target:DSHarnessGo")
+unittest_target_id = uid("target:DSHarnessGoTests")
 uitest_target_id = uid("target:DSHarnessGoUITests")
+unittest_dep_id = uid("dep:unittest-app")
+unittest_proxy_id = uid("proxy:unittest-app")
 uitest_dep_id = uid("dep:uitest-app")
 uitest_proxy_id = uid("proxy:uitest-app")
 sources_phase = uid("phase:sources")
 frameworks_phase = uid("phase:frameworks")
 resources_phase = uid("phase:resources")
+embed_frameworks_phase = uid("phase:embed-frameworks")
+device_embed_script_phase = uid("phase:device-embed-frameworks")
+unittest_sources_phase = uid("phase:unittest-sources")
+unittest_frameworks_phase = uid("phase:unittest-frameworks")
 uitest_sources_phase = uid("phase:uitest-sources")
+
+device_embed_shell = ""
+if device_only_embed_paths:
+    copy_lines = []
+    for rel_fw in device_only_embed_paths:
+        fw_base = Path(rel_fw).name
+        copy_lines.append(
+            f'if [ -d "$PROJECT_DIR/{rel_fw}" ]; then rm -rf "$DEST/{fw_base}" && ditto "$PROJECT_DIR/{rel_fw}" "$DEST/{fw_base}" && rm -rf "$DEST/{fw_base}/Headers" "$DEST/{fw_base}/PrivateHeaders" "$DEST/{fw_base}/Modules" && if [ -n "$EXPANDED_CODE_SIGN_IDENTITY" ] && [ "$CODE_SIGNING_ALLOWED" != "NO" ]; then codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --preserve-metadata=identifier,entitlements --timestamp=none "$DEST/{fw_base}"; fi; fi'
+        )
+    device_embed_shell = 'if [ "$PLATFORM_NAME" = "iphoneos" ]; then\\n  DEST="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"\\n  mkdir -p "$DEST"\\n  ' + '\\n  '.join(copy_lines) + '\\nfi\\n'
+    device_embed_shell = device_embed_shell.replace('"', '\\"')
+
+device_sdk_settings_block = ""
+if device_only_framework_search_paths:
+    fsp_entries = ",\n".join(f"\t\t\t\t\t{p}" for p in ['"$(inherited)"', '"$(PROJECT_DIR)/Frameworks"'] + device_only_framework_search_paths)
+    ld_entries = ",\n".join(f"\t\t\t\t\t{f}" for f in ['"$(inherited)"', '"-lc++"', '"-framework"', 'Accelerate', '"-framework"', 'Metal', '"-framework"', 'MetalKit', '"-framework"', 'CoreAudio', '"-framework"', 'AudioToolbox'] + device_only_ldflags)
+    device_sdk_settings_block = f'''\t\t\t\t"FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]" = (
+{fsp_entries},
+\t\t\t\t);
+\t\t\t\t"OTHER_LDFLAGS[sdk=iphoneos*]" = (
+{ld_entries},
+\t\t\t\t);
+'''
 uitest_frameworks_phase = uid("phase:uitest-frameworks")
 proj_id = uid("project:DSHarnessGo")
 proj_cfg_list = uid("cfglist:project")
 target_cfg_list = uid("cfglist:target")
+unittest_cfg_list = uid("cfglist:unittest")
 uitest_cfg_list = uid("cfglist:uitest")
 proj_debug = uid("cfg:proj:debug")
 proj_release = uid("cfg:proj:release")
 tgt_debug = uid("cfg:tgt:debug")
 tgt_release = uid("cfg:tgt:release")
+unittest_debug = uid("cfg:unittest:debug")
+unittest_release = uid("cfg:unittest:release")
 uitest_debug = uid("cfg:uitest:debug")
 uitest_release = uid("cfg:uitest:release")
 
@@ -106,6 +206,13 @@ pbxproj = f"""// !$*UTF8*$!
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		{unittest_proxy_id} /* PBXContainerItemProxy */ = {{
+			isa = PBXContainerItemProxy;
+			containerPortal = {proj_id} /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = {target_id};
+			remoteInfo = DSHarnessGo;
+		}};
 		{uitest_proxy_id} /* PBXContainerItemProxy */ = {{
 			isa = PBXContainerItemProxy;
 			containerPortal = {proj_id} /* Project object */;
@@ -114,6 +221,20 @@ pbxproj = f"""// !$*UTF8*$!
 			remoteInfo = DSHarnessGo;
 		}};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		{embed_frameworks_phase} /* Embed Frameworks */ = {{
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+{chr(10).join(embed_frameworks_ids)}
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		}};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 {chr(10).join(file_refs)}
@@ -125,6 +246,15 @@ pbxproj = f"""// !$*UTF8*$!
 			buildActionMask = 2147483647;
 			files = (
 				{pkg_bfile} /* DSHarnessCore in Frameworks */,
+{chr(10).join(frameworks_phase_ids)}
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		}};
+		{unittest_frameworks_phase} /* Frameworks */ = {{
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				{unittest_pkg_bfile} /* DSHarnessCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		}};
@@ -142,9 +272,19 @@ pbxproj = f"""// !$*UTF8*$!
 			isa = PBXGroup;
 			children = (
 				{app_group} /* App */,
+				{frameworks_group} /* Frameworks */,
+				{unittest_group} /* AppTests */,
 				{uitest_group} /* UITests */,
 				{products_group} /* Products */,
 			);
+			sourceTree = "<group>";
+		}};
+		{frameworks_group} /* Frameworks */ = {{
+			isa = PBXGroup;
+			children = (
+{chr(10).join(frameworks_group_children)}
+			);
+			name = Frameworks;
 			sourceTree = "<group>";
 		}};
 		{app_group} /* App */ = {{
@@ -153,6 +293,14 @@ pbxproj = f"""// !$*UTF8*$!
 {chr(10).join(group_children)}
 			);
 			name = App;
+			sourceTree = "<group>";
+		}};
+		{unittest_group} /* AppTests */ = {{
+			isa = PBXGroup;
+			children = (
+{chr(10).join(unittest_group_children)}
+			);
+			name = AppTests;
 			sourceTree = "<group>";
 		}};
 		{uitest_group} /* UITests */ = {{
@@ -167,6 +315,7 @@ pbxproj = f"""// !$*UTF8*$!
 			isa = PBXGroup;
 			children = (
 				{product_ref} /* DSHarnessGo.app */,
+				{unittest_product_ref} /* DSHarnessGoTests.xctest */,
 				{uitest_product_ref} /* DSHarnessGoUITests.xctest */,
 			);
 			name = Products;
@@ -182,6 +331,8 @@ pbxproj = f"""// !$*UTF8*$!
 				{sources_phase} /* Sources */,
 				{frameworks_phase} /* Frameworks */,
 				{resources_phase} /* Resources */,
+				{embed_frameworks_phase} /* Embed Frameworks */,
+				{device_embed_script_phase} /* Embed Device-Only Frameworks */,
 			);
 			buildRules = (
 			);
@@ -194,6 +345,26 @@ pbxproj = f"""// !$*UTF8*$!
 			productName = DSHarnessGo;
 			productReference = {product_ref} /* DSHarnessGo.app */;
 			productType = "com.apple.product-type.application";
+		}};
+		{unittest_target_id} /* DSHarnessGoTests */ = {{
+			isa = PBXNativeTarget;
+			buildConfigurationList = {unittest_cfg_list} /* Build configuration list for PBXNativeTarget "DSHarnessGoTests" */;
+			buildPhases = (
+				{unittest_sources_phase} /* Sources */,
+				{unittest_frameworks_phase} /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				{unittest_dep_id} /* PBXTargetDependency */,
+			);
+			name = DSHarnessGoTests;
+			packageProductDependencies = (
+				{unittest_pkg_prod} /* DSHarnessCore */,
+			);
+			productName = DSHarnessGoTests;
+			productReference = {unittest_product_ref} /* DSHarnessGoTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
 		}};
 		{uitest_target_id} /* DSHarnessGoUITests */ = {{
 			isa = PBXNativeTarget;
@@ -222,6 +393,9 @@ pbxproj = f"""// !$*UTF8*$!
 				LastSwiftUpdateCheck = 2700;
 				LastUpgradeCheck = 2700;
 				TargetAttributes = {{
+					{unittest_target_id} = {{
+						TestTargetID = {target_id};
+					}};
 					{uitest_target_id} = {{
 						TestTargetID = {target_id};
 					}};
@@ -245,6 +419,7 @@ pbxproj = f"""// !$*UTF8*$!
 			projectRoot = "";
 			targets = (
 				{target_id} /* DSHarnessGo */,
+				{unittest_target_id} /* DSHarnessGoTests */,
 				{uitest_target_id} /* DSHarnessGoUITests */,
 			);
 		}};
@@ -270,6 +445,14 @@ pbxproj = f"""// !$*UTF8*$!
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		}};
+		{unittest_sources_phase} /* Sources */ = {{
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+{chr(10).join(unittest_sources_ids)}
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		}};
 		{uitest_sources_phase} /* Sources */ = {{
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -280,7 +463,30 @@ pbxproj = f"""// !$*UTF8*$!
 		}};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		{device_embed_script_phase} /* Embed Device-Only Frameworks */ = {{
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Embed Device-Only Frameworks";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "{device_embed_shell}";
+		}};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXTargetDependency section */
+		{unittest_dep_id} /* PBXTargetDependency */ = {{
+			isa = PBXTargetDependency;
+			target = {target_id} /* DSHarnessGo */;
+			targetProxy = {unittest_proxy_id} /* PBXContainerItemProxy */;
+		}};
 		{uitest_dep_id} /* PBXTargetDependency */ = {{
 			isa = PBXTargetDependency;
 			target = {target_id} /* DSHarnessGo */;
@@ -328,15 +534,35 @@ pbxproj = f"""// !$*UTF8*$!
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 10100;
-				GENERATE_INFOPLIST_FILE = NO;
+				CURRENT_PROJECT_VERSION = 10301;
+				DEVELOPMENT_TEAM = X942FW8YX4;
+				ENABLE_TESTABILITY = YES;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks",
+				);
+{device_sdk_settings_block}				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1.0;
+				MARKETING_VERSION = 1.3.1;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					Metal,
+					"-framework",
+					MetalKit,
+					"-framework",
+					CoreAudio,
+					"-framework",
+					AudioToolbox,
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = top.dsharnessgo.ios;
 				PRODUCT_NAME = DSHarnessGo;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -353,15 +579,34 @@ pbxproj = f"""// !$*UTF8*$!
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 10100;
-				GENERATE_INFOPLIST_FILE = NO;
+				CURRENT_PROJECT_VERSION = 10301;
+				DEVELOPMENT_TEAM = X942FW8YX4;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks",
+				);
+{device_sdk_settings_block}				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1.0;
+				MARKETING_VERSION = 1.3.1;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					Metal,
+					"-framework",
+					MetalKit,
+					"-framework",
+					CoreAudio,
+					"-framework",
+					AudioToolbox,
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = top.dsharnessgo.ios;
 				PRODUCT_NAME = DSHarnessGo;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -372,14 +617,61 @@ pbxproj = f"""// !$*UTF8*$!
 			}};
 			name = Release;
 		}};
+		{unittest_debug} /* Debug */ = {{
+			isa = XCBuildConfiguration;
+			buildSettings = {{
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = X942FW8YX4;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks",
+				);
+{device_sdk_settings_block}				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 1.3.1;
+				PRODUCT_BUNDLE_IDENTIFIER = top.dsharnessgo.ios.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DSHarnessGo.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/DSHarnessGo";
+			}};
+			name = Debug;
+		}};
+		{unittest_release} /* Release */ = {{
+			isa = XCBuildConfiguration;
+			buildSettings = {{
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = X942FW8YX4;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks",
+				);
+{device_sdk_settings_block}				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 1.3.1;
+				PRODUCT_BUNDLE_IDENTIFIER = top.dsharnessgo.ios.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DSHarnessGo.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/DSHarnessGo";
+			}};
+			name = Release;
+		}};
 		{uitest_debug} /* Debug */ = {{
 			isa = XCBuildConfiguration;
 			buildSettings = {{
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = X942FW8YX4;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = top.dsharnessgo.ios.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -394,9 +686,10 @@ pbxproj = f"""// !$*UTF8*$!
 			buildSettings = {{
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = X942FW8YX4;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = top.dsharnessgo.ios.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -427,6 +720,15 @@ pbxproj = f"""// !$*UTF8*$!
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		}};
+		{unittest_cfg_list} /* Build configuration list for PBXNativeTarget "DSHarnessGoTests" */ = {{
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				{unittest_debug} /* Debug */,
+				{unittest_release} /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		}};
 		{uitest_cfg_list} /* Build configuration list for PBXNativeTarget "DSHarnessGoUITests" */ = {{
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -447,6 +749,11 @@ pbxproj = f"""// !$*UTF8*$!
 
 /* Begin XCSwiftPackageProductDependency section */
 		{pkg_prod} /* DSHarnessCore */ = {{
+			isa = XCSwiftPackageProductDependency;
+			package = {pkg_ref} /* XCLocalSwiftPackageReference "." */;
+			productName = DSHarnessCore;
+		}};
+		{unittest_pkg_prod} /* DSHarnessCore */ = {{
 			isa = XCSwiftPackageProductDependency;
 			package = {pkg_ref} /* XCLocalSwiftPackageReference "." */;
 			productName = DSHarnessCore;
@@ -492,6 +799,16 @@ scheme = f"""<?xml version="1.0" encoding="UTF-8"?>
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
+               BlueprintIdentifier = "{unittest_target_id}"
+               BuildableName = "DSHarnessGoTests.xctest"
+               BlueprintName = "DSHarnessGoTests"
+               ReferencedContainer = "container:DSHarnessGo.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
                BlueprintIdentifier = "{uitest_target_id}"
                BuildableName = "DSHarnessGoUITests.xctest"
                BlueprintName = "DSHarnessGoUITests"
@@ -524,4 +841,4 @@ scheme = f"""<?xml version="1.0" encoding="UTF-8"?>
 </Scheme>
 """
 (PROJ / "xcshareddata" / "xcschemes" / "DSHarnessGo.xcscheme").write_text(scheme, encoding="utf-8")
-print(f"Regenerated {PROJ} with {len(swift_files)} app files + {len(ui_test_files)} UI test files.")
+print(f"Regenerated {PROJ} with {len(swift_files)} app files + {len(unit_test_files)} unit test files + {len(ui_test_files)} UI test files.")

@@ -1,4 +1,13 @@
 import Foundation
+#if canImport(PDFKit)
+import PDFKit
+#endif
+#if canImport(ImageIO)
+import ImageIO
+#endif
+#if canImport(Compression)
+import Compression
+#endif
 
 public struct ToolCallRecord: Identifiable, Codable, Sendable, Equatable {
     public let id: String
@@ -53,10 +62,39 @@ public struct LocalSandboxToolEngine: Sendable {
 
     public func resolveSafePath(_ relative: String) throws -> URL {
         let base = workspaceRoot.resolvingSymlinksInPath().standardizedFileURL
-        let clean = relative.trimmingCharacters(in: .whitespacesAndNewlines)
-        let candidate = (clean.isEmpty || clean == ".")
-            ? base
-            : base.appendingPathComponent(clean).resolvingSymlinksInPath().standardizedFileURL
+        var clean = relative.trimmingCharacters(in: .whitespacesAndNewlines)
+        while clean.hasPrefix("./") { clean = String(clean.dropFirst(2)) }
+        while clean.hasPrefix("/") { clean = String(clean.dropFirst()) }
+        if clean.isEmpty || clean == "." {
+            return base
+        }
+
+        // If the model redundantly prefixes the bound folder name (e.g. "Download" or "Download/file.pdf"
+        // when workspaceRoot is already ".../Download"), gracefully map it to the workspace root unless
+        // an actual nested subfolder with that same name exists inside the root.
+        let rootName = base.lastPathComponent
+        let fm = FileManager.default
+        if !rootName.isEmpty {
+            if clean == rootName, !fm.fileExists(atPath: base.appendingPathComponent(rootName).path) {
+                return base
+            }
+            let prefix = rootName + "/"
+            if clean.hasPrefix(prefix) {
+                let literalTarget = base.appendingPathComponent(clean)
+                let stripped = String(clean.dropFirst(prefix.count))
+                let strippedTarget = base.appendingPathComponent(stripped)
+                if !fm.fileExists(atPath: literalTarget.path)
+                    && (fm.fileExists(atPath: strippedTarget.path) || !fm.fileExists(atPath: base.appendingPathComponent(rootName).path)) {
+                    clean = stripped
+                    if clean.isEmpty || clean == "." { return base }
+                }
+            }
+        }
+
+        // Resolve symlinks through the deepest existing ancestor so creating nested new subdirectories inside
+        // iOS external FileProvider / iCloud Drive folders never trips `/var` vs `/private/var` mismatches.
+        let rawTarget = base.appendingPathComponent(clean).standardizedFileURL
+        let candidate = Self.resolveCanonicalURL(rawTarget)
         let basePath = base.path.hasSuffix("/") ? base.path : base.path + "/"
         guard candidate.path == base.path || candidate.path.hasPrefix(basePath) else {
             throw NSError(domain: "DSHSandbox", code: 403, userInfo: [NSLocalizedDescriptionKey: "path escapes sandbox: \(relative)"])
@@ -64,14 +102,156 @@ public struct LocalSandboxToolEngine: Sendable {
         return candidate
     }
 
+    private func coordinatedContentsOfDirectory(at dir: URL) throws -> [URL] {
+        let keys: [URLResourceKey] = [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey]
+        if let direct = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) {
+            return direct
+        }
+        var coordError: NSError?
+        var innerError: Error?
+        var result: [URL] = []
+        let coordinator = NSFileCoordinator()
+        coordinator.coordinate(readingItemAt: dir, options: [], error: &coordError) { readableURL in
+            do {
+                result = try FileManager.default.contentsOfDirectory(at: readableURL, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])
+            } catch {
+                innerError = error
+            }
+        }
+        if let innerError { throw innerError }
+        if let coordError { throw coordError }
+        return result
+    }
+
+    private func coordinatedReadData(at file: URL) throws -> Data {
+        try? FileManager.default.startDownloadingUbiquitousItem(at: file)
+        if let direct = try? Data(contentsOf: file) {
+            return direct
+        }
+        var coordError: NSError?
+        var innerError: Error?
+        var data = Data()
+        let coordinator = NSFileCoordinator()
+        coordinator.coordinate(readingItemAt: file, options: [], error: &coordError) { readableURL in
+            do {
+                data = try Data(contentsOf: readableURL)
+            } catch {
+                innerError = error
+            }
+        }
+        if let innerError { throw innerError }
+        if let coordError { throw coordError }
+        return data
+    }
+
+    /// Builds a compact live directory manifest (up to depth 2) for system prompt grounding so the AI
+    /// always knows exactly which files live inside the bound workspace directory.
+    public func buildWorkspaceSummary(maxEntries: Int = 60) -> String {
+        var lines: [String] = []
+        collectEntries(dir: workspaceRoot, prefix: "", depth: 0, maxDepth: 2, maxEntries: maxEntries, out: &lines)
+        if lines.isEmpty {
+            return "(directory is currently empty)"
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func collectEntries(
+        dir: URL,
+        prefix: String,
+        depth: Int,
+        maxDepth: Int,
+        maxEntries: Int,
+        out: inout [String]
+    ) {
+        guard out.count < maxEntries else { return }
+        guard let items = try? coordinatedContentsOfDirectory(at: dir) else { return }
+        let sorted = items.sorted { a, b in
+            let ad = (try? a.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            let bd = (try? b.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            if ad != bd { return ad }
+            return a.lastPathComponent.localizedCaseInsensitiveCompare(b.lastPathComponent) == .orderedAscending
+        }
+        for u in sorted {
+            guard out.count < maxEntries else { break }
+            let name = u.lastPathComponent
+            if name.hasPrefix(".") { continue }
+            let rv = try? u.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
+            let isDir = rv?.isDirectory == true
+            let rel = prefix.isEmpty ? name : "\(prefix)/\(name)"
+            if isDir {
+                out.append("[dir]  \(rel)/")
+                if depth < maxDepth {
+                    collectEntries(dir: u, prefix: rel, depth: depth + 1, maxDepth: maxDepth, maxEntries: maxEntries, out: &out)
+                }
+            } else {
+                let size = rv?.fileSize ?? 0
+                out.append("[file] \(rel) (\(Self.formatBytes(Int64(size))))")
+            }
+        }
+    }
+
+    private static func formatBytes(_ bytes: Int64) -> String {
+        if bytes < 1024 { return "\(bytes) B" }
+        if bytes < 1024 * 1024 { return String(format: "%.1f KB", Double(bytes) / 1024.0) }
+        return String(format: "%.1f MB", Double(bytes) / (1024.0 * 1024.0))
+    }
+
+    private static func resolveCanonicalURL(_ url: URL) -> URL {
+        let fm = FileManager.default
+        var existing = url
+        var tail: [String] = []
+        while !fm.fileExists(atPath: existing.path) {
+            let parent = existing.deletingLastPathComponent()
+            if parent.path == existing.path { break }
+            tail.append(existing.lastPathComponent)
+            existing = parent
+        }
+        var resolved = existing.resolvingSymlinksInPath().standardizedFileURL
+        for comp in tail.reversed() {
+            resolved.appendPathComponent(comp)
+        }
+        return resolved.standardizedFileURL
+    }
+
+    /// Strict allowlist of non-mutating, read-only local tools. Every other tool modifies local files,
+    /// writes generated deliverables, performs external network calls, or invokes iOS system actions.
+    public static let readOnlyToolNames: Set<String> = [
+        "list_files",
+        "read_file",
+        "search_files",
+        "search_places",
+    ]
+
+    public static let highRiskToolNames: Set<String> = [
+        "delete_file",
+        "ios_system_action",
+    ]
+
+    public static let workspaceMutatingToolNames: Set<String> = [
+        "write_file",
+        "edit_file",
+        "patch_file",
+        "append_file",
+        "delete_file",
+        "move_file",
+        "rename_file",
+        "mkdir",
+        "create_directory",
+        "create_office_document",
+        "generate_image",
+        "generate_music",
+        "generate_video",
+    ]
+
     public func requiresUserApproval(toolName: String, permission: LocalPermissionMode) -> Bool {
+        let normalized = toolName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         switch permission {
         case .readOnly:
-            return false // blocked outright
+            return false // blocked outright by isBlockedByReadOnly
         case .ask:
-            return toolName == "write_file" || toolName == "delete_file" || toolName == "http_get" || toolName == "ios_system_action"
+            return !Self.readOnlyToolNames.contains(normalized)
         case .auto:
-            return toolName == "delete_file"
+            return Self.highRiskToolNames.contains(normalized)
         case .fullAccess:
             return false
         }
@@ -79,7 +259,21 @@ public struct LocalSandboxToolEngine: Sendable {
 
     public func isBlockedByReadOnly(toolName: String, permission: LocalPermissionMode) -> Bool {
         guard permission == .readOnly else { return false }
-        return toolName == "write_file" || toolName == "delete_file" || toolName == "http_get" || toolName == "ios_system_action"
+        let normalized = toolName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return !Self.readOnlyToolNames.contains(normalized)
+    }
+
+    public static func terminalCommandRequiresApproval(_ commandLine: String, permission: LocalPermissionMode) -> Bool {
+        let cmd = commandLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: { $0.isWhitespace }).first.map { String($0).lowercased() } ?? ""
+        let mutating: Set<String> = ["mkdir", "touch", "write", "rm"]
+        guard mutating.contains(cmd) else { return false }
+        switch permission {
+        case .readOnly: return false
+        case .ask: return true
+        case .auto: return cmd == "rm"
+        case .fullAccess: return false
+        }
     }
 
     public func executeTool(name: String, argumentsJSON: String, permission: LocalPermissionMode) async -> (output: String, deliveredFile: DeliveredFile?, succeeded: Bool) {
@@ -89,14 +283,11 @@ public struct LocalSandboxToolEngine: Sendable {
             do {
                 let rel = (args["path"] as? String) ?? ""
                 let dir = try resolveSafePath(rel)
-                let items = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey], options: [.skipsHiddenFiles])
-                if items.isEmpty { return ("(empty directory)", nil, true) }
-                let lines = items.sorted { $0.lastPathComponent < $1.lastPathComponent }.map { u -> String in
-                    let rv = try? u.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
-                    let isDir = rv?.isDirectory == true
-                    let size = rv?.fileSize ?? 0
-                    return isDir ? "[dir]  \(u.lastPathComponent)/" : "[file] \(u.lastPathComponent) (\(size) B)"
-                }
+                let isRoot = dir.standardizedFileURL.path == workspaceRoot.resolvingSymlinksInPath().standardizedFileURL.path
+                let recursive = (args["recursive"] as? Bool) ?? isRoot
+                var lines: [String] = []
+                collectEntries(dir: dir, prefix: "", depth: 0, maxDepth: recursive ? 2 : 0, maxEntries: 120, out: &lines)
+                if lines.isEmpty { return ("(empty directory)", nil, true) }
                 return (lines.joined(separator: "\n"), nil, true)
             } catch {
                 return ("error: \(error.localizedDescription)", nil, false)
@@ -106,8 +297,8 @@ public struct LocalSandboxToolEngine: Sendable {
             do {
                 let rel = (args["path"] as? String) ?? ""
                 let file = try resolveSafePath(rel)
-                let text = try String(contentsOf: file, encoding: .utf8)
-                return (String(text.prefix(20_000)), nil, true)
+                let output = try readMultiFormatFile(at: file)
+                return (String(output.prefix(20_000)), nil, true)
             } catch {
                 return ("error: \(error.localizedDescription)", nil, false)
             }
@@ -182,6 +373,12 @@ public struct LocalSandboxToolEngine: Sendable {
                 return ("error: \(error.localizedDescription)", nil, false)
             }
 
+        case "create_office_document":
+            guard permission != .readOnly else {
+                return ("error: ReadOnly mode blocks create_office_document.", nil, false)
+            }
+            return executeCreateOfficeDocument(args: args)
+
         case "http_get":
             guard permission != .readOnly else {
                 return ("error: ReadOnly mode blocks network requests.", nil, false)
@@ -204,6 +401,186 @@ public struct LocalSandboxToolEngine: Sendable {
         default:
             return ("error: unknown tool \(name)", nil, false)
         }
+    }
+
+    /// Reads workspace files across plain text (UTF-8/UTF-16/GB18030), PDF, Office XML (`.docx`/`.xlsx`/`.pptx`),
+    /// HTML-backed `.doc`, and image/binary metadata so real user folders like `Download` never fail with UTF-8 errors.
+    private func readMultiFormatFile(at file: URL) throws -> String {
+        let ext = file.pathExtension.lowercased()
+        let data = try coordinatedReadData(at: file)
+        let sizeStr = Self.formatBytes(Int64(data.count))
+
+        // 1. PDF text extraction via PDFKit
+        #if canImport(PDFKit)
+        if ext == "pdf", let pdf = PDFDocument(data: data) {
+            let pageCount = pdf.pageCount
+            var parts: [String] = ["[PDF document: \(file.lastPathComponent), \(pageCount) pages, \(sizeStr)]"]
+            var totalChars = 0
+            for idx in 0..<pageCount {
+                guard let text = pdf.page(at: idx)?.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !text.isEmpty else { continue }
+                parts.append("--- Page \(idx + 1) ---\n\(text)")
+                totalChars += text.count
+                if totalChars >= 19_000 { break }
+            }
+            if parts.count == 1 {
+                parts.append("(PDF contains no extractable text layer; it may be scanned images.)")
+            }
+            return parts.joined(separator: "\n\n")
+        }
+        #endif
+
+        // 2. Office Documents (`.docx`, `.doc`, `.xlsx`, `.xls`, `.pptx`, `.ppt`, `.rtf`)
+        if ["docx", "doc", "xlsx", "xls", "pptx", "ppt", "rtf"].contains(ext) {
+            let extracted = OfficeDocumentParser.extractPlainText(data: data, fileName: file.lastPathComponent, maxChars: 19_000)
+            if !extracted.isEmpty {
+                return "[\(ext.uppercased()) document: \(file.lastPathComponent), \(sizeStr)]\n\n\(extracted)"
+            }
+        }
+
+        // 3. Image metadata (instead of throwing UTF-8 decode error)
+        if ["png", "jpg", "jpeg", "webp", "heic", "heif", "gif", "bmp", "tiff"].contains(ext) {
+            var dimInfo = ""
+            #if canImport(ImageIO)
+            if let src = CGImageSourceCreateWithData(data as CFData, nil),
+               let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+               let w = props[kCGImagePropertyPixelWidth] as? Int,
+               let h = props[kCGImagePropertyPixelHeight] as? Int {
+                dimInfo = ", \(w)x\(h) px"
+            }
+            #endif
+            return "[Image file: \(file.lastPathComponent), format: \(ext.uppercased()), size: \(sizeStr)\(dimInfo)]"
+        }
+
+        // 4. Plain text / code / JSON / CSV / Markdown / HTML-backed `.doc` (UTF-8 -> UTF-16 -> GB18030 -> Latin1)
+        if let decoded = Self.decodeTextData(data) {
+            let trimmedHead = decoded.prefix(256).lowercased()
+            if (ext == "doc" || ext == "rtf") && (trimmedHead.contains("<html") || trimmedHead.contains("<!doctype") || trimmedHead.contains("<w:document")) {
+                let plain = Self.stripMarkupTags(decoded)
+                if !plain.isEmpty {
+                    return "[\(ext.uppercased()) document: \(file.lastPathComponent), \(sizeStr)]\n\n\(plain)"
+                }
+            }
+            return decoded
+        }
+
+        return "[Binary file: \(file.lastPathComponent), extension: .\(ext.isEmpty ? "bin" : ext), size: \(sizeStr)]"
+    }
+
+    private static func decodeTextData(_ data: Data) -> String? {
+        // Reject obvious binary files (NUL bytes inside non-UTF16 payload)
+        if let utf8 = String(data: data, encoding: .utf8), !utf8.contains("\0") {
+            return utf8
+        }
+        if data.count >= 2 && ((data[0] == 0xFF && data[1] == 0xFE) || (data[0] == 0xFE && data[1] == 0xFF)),
+           let utf16 = String(data: data, encoding: .utf16) {
+            return utf16
+        }
+        let sample = data.prefix(min(data.count, 4096))
+        if sample.contains(0) { return nil }
+        let gbEnc = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+        if let gb = String(data: data, encoding: gbEnc) {
+            return gb
+        }
+        return String(data: data, encoding: .isoLatin1)
+    }
+
+    private static func stripMarkupTags(_ raw: String) -> String {
+        var s = raw
+        s = s.replacingOccurrences(of: #"(?is)<(style|script)[^>]*>[\s\S]*?</\1>"#, with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?i)</(p|div|tr|li|h[1-6]|w:p|br\s*/?)>"#, with: "\n", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression)
+        s = s.replacingOccurrences(of: "&nbsp;", with: " ")
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+        s = s.replacingOccurrences(of: #"[ \t]{2,}"#, with: " ", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func extractOpenXMLText(from zipData: Data, ext: String) -> String? {
+        #if canImport(Compression)
+        let bytes = [UInt8](zipData)
+        guard bytes.count >= 22 else { return nil }
+
+        func u16(_ o: Int) -> Int { Int(bytes[o]) | (Int(bytes[o + 1]) << 8) }
+        func u32(_ o: Int) -> Int {
+            Int(bytes[o]) | (Int(bytes[o + 1]) << 8) | (Int(bytes[o + 2]) << 16) | (Int(bytes[o + 3]) << 24)
+        }
+
+        // Locate End of Central Directory (PK\x05\x06)
+        var eocd = -1
+        let minPos = max(0, bytes.count - 65_557)
+        for i in stride(from: bytes.count - 22, through: minPos, by: -1) {
+            if bytes[i] == 0x50 && bytes[i + 1] == 0x4B && bytes[i + 2] == 0x05 && bytes[i + 3] == 0x06 {
+                eocd = i
+                break
+            }
+        }
+        guard eocd >= 0 else { return nil }
+        let entryCount = u16(eocd + 10)
+        var cursor = u32(eocd + 16)
+        var extractedChunks: [(name: String, text: String)] = []
+
+        for _ in 0..<entryCount {
+            guard cursor + 46 <= bytes.count,
+                  bytes[cursor] == 0x50, bytes[cursor + 1] == 0x4B, bytes[cursor + 2] == 0x01, bytes[cursor + 3] == 0x02 else { break }
+            let method = u16(cursor + 10)
+            let compSize = u32(cursor + 20)
+            let uncompSize = u32(cursor + 24)
+            let nameLen = u16(cursor + 28)
+            let extraLen = u16(cursor + 30)
+            let commentLen = u16(cursor + 32)
+            let localOffset = u32(cursor + 42)
+            let nameStart = cursor + 46
+            guard nameStart + nameLen <= bytes.count else { break }
+            let name = String(bytes: bytes[nameStart..<(nameStart + nameLen)], encoding: .utf8) ?? ""
+            cursor = nameStart + nameLen + extraLen + commentLen
+
+            let wanted: Bool = {
+                switch ext {
+                case "docx": return name == "word/document.xml"
+                case "xlsx": return name == "xl/sharedStrings.xml" || (name.hasPrefix("xl/worksheets/sheet") && name.hasSuffix(".xml"))
+                case "pptx": return name.hasPrefix("ppt/slides/slide") && name.hasSuffix(".xml")
+                default: return false
+                }
+            }()
+            guard wanted, localOffset + 30 <= bytes.count else { continue }
+            let lNameLen = u16(localOffset + 26)
+            let lExtraLen = u16(localOffset + 28)
+            let dataStart = localOffset + 30 + lNameLen + lExtraLen
+            guard dataStart + compSize <= bytes.count, uncompSize > 0, uncompSize < 12_000_000 else { continue }
+
+            let payload: Data?
+            if method == 0 {
+                payload = Data(bytes[dataStart..<(dataStart + compSize)])
+            } else if method == 8 {
+                var dst = [UInt8](repeating: 0, count: uncompSize + 64)
+                let decodedCount = bytes.withUnsafeBufferPointer { srcBuf -> Int in
+                    guard let srcPtr = srcBuf.baseAddress?.advanced(by: dataStart) else { return 0 }
+                    return dst.withUnsafeMutableBufferPointer { dstBuf -> Int in
+                        guard let dstPtr = dstBuf.baseAddress else { return 0 }
+                        return compression_decode_buffer(dstPtr, dstBuf.count, srcPtr, compSize, nil, COMPRESSION_ZLIB)
+                    }
+                }
+                payload = decodedCount > 0 ? Data(dst.prefix(decodedCount)) : nil
+            } else {
+                payload = nil
+            }
+            if let payload, let xml = String(data: payload, encoding: .utf8) {
+                let text = stripMarkupTags(xml)
+                if !text.isEmpty {
+                    extractedChunks.append((name, text))
+                }
+            }
+        }
+        guard !extractedChunks.isEmpty else { return nil }
+        return extractedChunks.sorted { $0.name < $1.name }.map(\.text).joined(separator: "\n\n")
+        #else
+        return nil
+        #endif
     }
 
     /// Executes interactive commands inside the iOS Workbench Built-in Terminal, respecting working directory and permission mode.
@@ -352,6 +729,116 @@ public struct LocalSandboxToolEngine: Sendable {
         )
     }
 
+    private func executeCreateOfficeDocument(args: [String: Any]) -> (output: String, deliveredFile: DeliveredFile?, succeeded: Bool) {
+        let rawFormat = ((args["format"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let rawName = ((args["filename"] as? String) ?? (args["path"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = (args["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let subtitle = (args["subtitle"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let markdown = (args["content_markdown"] as? String) ?? (args["content"] as? String)
+
+        let inferredFormat: String = {
+            if !rawFormat.isEmpty { return rawFormat }
+            let lower = rawName.lowercased()
+            if lower.hasSuffix(".pptx") || lower.hasSuffix(".ppt") { return "pptx" }
+            if lower.hasSuffix(".xlsx") || lower.hasSuffix(".xls") { return "xlsx" }
+            return "docx"
+        }()
+
+        let ext: String
+        let payload: Data
+        let formatDesc: String
+
+        switch inferredFormat {
+        case "pptx", "ppt", "powerpoint", "slides":
+            ext = "pptx"
+            formatDesc = "PowerPoint (.pptx)"
+            var slides: [OfficeDocumentGenerator.SlideSpec] = []
+            if let rawSlides = args["slides"] as? [[String: Any]] {
+                for item in rawSlides {
+                    let sTitle = (item["title"] as? String) ?? ""
+                    let sSub = item["subtitle"] as? String
+                    let sNotes = item["notes"] as? String
+                    var bullets: [String] = []
+                    if let arr = item["bullets"] as? [Any] {
+                        bullets = arr.map { "\($0)" }.filter { !$0.isEmpty }
+                    } else if let body = item["body"] as? String, !body.isEmpty {
+                        bullets = body.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                    }
+                    slides.append(OfficeDocumentGenerator.SlideSpec(title: sTitle, subtitle: sSub, bullets: bullets, notes: sNotes))
+                }
+            }
+            payload = OfficeDocumentGenerator.generatePptx(title: title, subtitle: subtitle, slides: slides, markdown: markdown)
+
+        case "xlsx", "xls", "excel", "spreadsheet":
+            ext = "xlsx"
+            formatDesc = "Excel (.xlsx)"
+            var sheets: [OfficeDocumentGenerator.SheetSpec] = []
+            if let rawSheets = args["sheets"] as? [[String: Any]] {
+                for (idx, item) in rawSheets.enumerated() {
+                    let sName = (item["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let headers = (item["headers"] as? [Any])?.map { "\($0)" } ?? []
+                    let rows: [[String]] = (item["rows"] as? [[Any]])?.map { row in row.map { "\($0)" } } ?? []
+                    sheets.append(OfficeDocumentGenerator.SheetSpec(
+                        name: (sName?.isEmpty == false ? sName! : "Sheet\(idx + 1)"),
+                        headers: headers,
+                        rows: rows
+                    ))
+                }
+            } else if let headers = (args["headers"] as? [Any])?.map({ "\($0)" }),
+                      let rows = (args["rows"] as? [[Any]])?.map({ row in row.map { "\($0)" } }) {
+                sheets.append(OfficeDocumentGenerator.SheetSpec(name: title?.isEmpty == false ? title! : "Sheet1", headers: headers, rows: rows))
+            }
+            payload = OfficeDocumentGenerator.generateXlsx(sheets: sheets, fallbackMarkdownOrCsv: (args["csv"] as? String) ?? markdown)
+
+        default:
+            ext = "docx"
+            formatDesc = "Word (.docx)"
+            var sections: [OfficeDocumentGenerator.WordSectionSpec] = []
+            if let rawSections = args["sections"] as? [[String: Any]] {
+                for item in rawSections {
+                    let heading = item["heading"] as? String
+                    let level = (item["level"] as? Int) ?? 1
+                    let paragraphs = (item["paragraphs"] as? [Any])?.map { "\($0)" } ?? []
+                    let bullets = (item["bullets"] as? [Any])?.map { "\($0)" } ?? []
+                    var tHeaders: [String] = []
+                    var tRows: [[String]] = []
+                    if let tbl = item["table"] as? [String: Any] {
+                        tHeaders = (tbl["headers"] as? [Any])?.map { "\($0)" } ?? []
+                        tRows = (tbl["rows"] as? [[Any]])?.map { r in r.map { "\($0)" } } ?? []
+                    }
+                    sections.append(OfficeDocumentGenerator.WordSectionSpec(
+                        heading: heading,
+                        level: level,
+                        paragraphs: paragraphs,
+                        bullets: bullets,
+                        tableHeaders: tHeaders,
+                        tableRows: tRows
+                    ))
+                }
+            }
+            payload = OfficeDocumentGenerator.generateDocx(title: title, subtitle: subtitle, markdown: markdown, sections: sections)
+        }
+
+        let defaultStem = title?.isEmpty == false ? title! : "document"
+        let relPath = OfficeDocumentGenerator.sanitizeFileName(rawName.isEmpty ? defaultStem : rawName, expectedExt: ext)
+        do {
+            let dest = try resolveSafePath(relPath)
+            try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try payload.write(to: dest, options: .atomic)
+            let delivered = DeliveredFile(
+                name: dest.lastPathComponent,
+                relativePath: relPath,
+                sizeBytes: Int64(payload.count),
+                kind: .office,
+                localURLString: dest.absoluteString,
+                inlineContent: nil
+            )
+            return ("created \(formatDesc) file '\(relPath)' (\(Self.formatBytes(Int64(payload.count)))). The file card has been delivered to the user for direct in-app preview, sharing, and download.", delivered, true)
+        } catch {
+            return ("error: failed to save Office document: \(error.localizedDescription)", nil, false)
+        }
+    }
+
     /// Whitelisted OpenAI function-calling schemas filtered by active ChatTaskMode, permission policy, multimodal readiness, and system tools toggle.
     public static func toolsSchema(
         taskMode: ChatTaskMode,
@@ -360,20 +847,134 @@ public struct LocalSandboxToolEngine: Sendable {
         allowImage: Bool,
         allowMusic: Bool,
         allowVideo: Bool,
-        allowSystemActions: Bool
+        allowSystemActions: Bool,
+        hasBoundWorkspace: Bool = false,
+        allowOfficeDocuments: Bool = false,
+        allowPlaceSearch: Bool = false
     ) -> [[String: Any]] {
-        guard taskMode.allowsTools else { return [] }
+        let includeChatDirectTools = !taskMode.allowsTools && ((allowOfficeDocuments && allowWrite) || allowPlaceSearch)
+        guard taskMode.allowsTools || includeChatDirectTools else { return [] }
         var tools: [[String: Any]] = []
 
-        if taskMode.allowsWorkspaceTools {
+        if allowPlaceSearch {
+            tools.append([
+                "type": "function",
+                "function": [
+                    "name": "search_places",
+                    "description": "Search real verified nearby or city restaurants, food spots, cafes, nightlife, attractions, and fun places using Apple Maps / AutoNavi (高德) POI data, and automatically render interactive tappable address cards with thumbnails and one-tap 高德地图 / 百度地图 / Apple Maps navigation buttons directly inside the conversation. ALWAYS call this tool whenever the user asks where to eat, drink, hang out, or visit.",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "query": [
+                                "type": "string",
+                                "description": "What kind of place to search for (e.g. '美食 餐厅', '火锅', '咖啡馆', '好玩 景点', '酒吧 夜生活', 'ramen', '歌舞伎町 遊び')",
+                            ],
+                            "location": [
+                                "type": "string",
+                                "description": "Optional city, district, or landmark (e.g. '新宿', '厦门中山路', '成都太古里'). Omit or pass empty string to search around the user's current GPS location.",
+                            ],
+                            "category": [
+                                "type": "string",
+                                "description": "Short category label e.g. 美食, 游玩, 咖啡, 夜生活, 购物",
+                            ],
+                        ],
+                        "required": ["query"],
+                    ],
+                ],
+            ])
+        }
+
+        if allowWrite && (allowOfficeDocuments || taskMode.allowsWorkspaceTools || hasBoundWorkspace) {
+            tools.append([
+                "type": "function",
+                "function": [
+                    "name": "create_office_document",
+                    "description": "Generate a real, standard Microsoft Office binary deliverable file (.docx Word document, .pptx PowerPoint deck, or .xlsx Excel workbook) saved to the workspace and delivered immediately as a previewable/downloadable attachment card. ALWAYS use this tool whenever the user asks for Word, PPT, or Excel files.",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "format": [
+                                "type": "string",
+                                "enum": ["docx", "pptx", "xlsx"],
+                                "description": "Target Office file format: docx (Word), pptx (PowerPoint), or xlsx (Excel spreadsheet).",
+                            ],
+                            "filename": [
+                                "type": "string",
+                                "description": "Output filename e.g. 季度总结.docx, 产品发布.pptx, 销售明细.xlsx",
+                            ],
+                            "title": ["type": "string", "description": "Document or presentation title"],
+                            "subtitle": ["type": "string", "description": "Optional subtitle, author, or date"],
+                            "content_markdown": [
+                                "type": "string",
+                                "description": "For docx: full Markdown body (supports #/##/### headings, **bold**, bullet/numbered lists, > quotes, code blocks, and Markdown | tables |). Also accepted as fallback for pptx (split by --- or ## headings) and xlsx (Markdown table or CSV).",
+                            ],
+                            "sections": [
+                                "type": "array",
+                                "description": "Optional structured sections for docx",
+                                "items": [
+                                    "type": "object",
+                                    "properties": [
+                                        "heading": ["type": "string"],
+                                        "level": ["type": "integer"],
+                                        "paragraphs": ["type": "array", "items": ["type": "string"]],
+                                        "bullets": ["type": "array", "items": ["type": "string"]],
+                                        "table": [
+                                            "type": "object",
+                                            "properties": [
+                                                "headers": ["type": "array", "items": ["type": "string"]],
+                                                "rows": ["type": "array", "items": ["type": "array", "items": ["type": "string"]]],
+                                            ],
+                                        ],
+                                    ],
+                                ],
+                            ],
+                            "slides": [
+                                "type": "array",
+                                "description": "Slides array for pptx",
+                                "items": [
+                                    "type": "object",
+                                    "properties": [
+                                        "title": ["type": "string"],
+                                        "subtitle": ["type": "string"],
+                                        "bullets": ["type": "array", "items": ["type": "string"]],
+                                        "notes": ["type": "string"],
+                                    ],
+                                    "required": ["title"],
+                                ],
+                            ],
+                            "sheets": [
+                                "type": "array",
+                                "description": "Worksheets array for xlsx",
+                                "items": [
+                                    "type": "object",
+                                    "properties": [
+                                        "name": ["type": "string"],
+                                        "headers": ["type": "array", "items": ["type": "string"]],
+                                        "rows": ["type": "array", "items": ["type": "array", "items": ["type": "string"]]],
+                                    ],
+                                ],
+                            ],
+                        ],
+                        "required": ["format", "filename"],
+                    ],
+                ],
+            ])
+        }
+
+        guard taskMode.allowsTools else { return tools }
+
+        if taskMode.allowsWorkspaceTools || hasBoundWorkspace {
             tools.append([
                 "type": "function",
                 "function": [
                     "name": "list_files",
-                    "description": "List files and folders inside the local iOS workspace sandbox.",
+                    "description": "List files and folders inside the currently bound iOS workspace directory (external iOS folder or sandbox). Pass path=\"\" for the bound workspace root.",
                     "parameters": [
                         "type": "object",
-                        "properties": ["path": ["type": "string", "description": "Relative directory path (empty for root)"]],
+                        "properties": [
+                            "path": ["type": "string", "description": "Relative directory path (empty string for workspace root)"],
+                            "recursive": ["type": "boolean", "description": "List nested subfolders up to depth 2 (default true for root)"],
+                        ],
                     ],
                 ],
             ])
@@ -381,10 +982,10 @@ public struct LocalSandboxToolEngine: Sendable {
                 "type": "function",
                 "function": [
                     "name": "read_file",
-                    "description": "Read a UTF-8 text or code file inside the local workspace sandbox.",
+                    "description": "Read a file inside the currently bound workspace directory. Supports UTF-8/GBK/UTF-16 text, code, JSON, CSV, Markdown, PDF text, Word .docx/.doc, Excel .xlsx, PowerPoint .pptx, and image metadata.",
                     "parameters": [
                         "type": "object",
-                        "properties": ["path": ["type": "string"]],
+                        "properties": ["path": ["type": "string", "description": "Relative file path inside the bound workspace"]],
                         "required": ["path"],
                     ],
                 ],
@@ -536,7 +1137,10 @@ public struct LocalSandboxToolEngine: Sendable {
         allowImage: Bool,
         allowMusic: Bool,
         allowVideo: Bool,
-        allowSystemActions: Bool
+        allowSystemActions: Bool,
+        hasBoundWorkspace: Bool = false,
+        allowOfficeDocuments: Bool = false,
+        allowPlaceSearch: Bool = false
     ) -> Data? {
         let arr = toolsSchema(
             taskMode: taskMode,
@@ -545,21 +1149,38 @@ public struct LocalSandboxToolEngine: Sendable {
             allowImage: allowImage,
             allowMusic: allowMusic,
             allowVideo: allowVideo,
-            allowSystemActions: allowSystemActions
+            allowSystemActions: allowSystemActions,
+            hasBoundWorkspace: hasBoundWorkspace,
+            allowOfficeDocuments: allowOfficeDocuments,
+            allowPlaceSearch: allowPlaceSearch
         )
         guard !arr.isEmpty else { return nil }
         return try? JSONSerialization.data(withJSONObject: arr)
     }
 }
 
-/// Extracts delivered HTML/SVG/CSV/code blocks (both fenced and bare HTML/SVG) and hides huge delivered HTML/SVG code walls
+public struct DetectedLocalDeliverable: Sendable, Equatable {
+    public let fileName: String
+    public let ext: String
+    public let body: String
+
+    public init(fileName: String, ext: String, body: String) {
+        self.fileName = fileName
+        self.ext = ext
+        self.body = body
+    }
+}
+
+/// Extracts delivered HTML/SVG/CSV/Word-HTML/code blocks (both fenced and bare HTML/SVG) and hides huge delivered HTML/SVG code walls
 /// from chat bubbles, matching Android `LocalDelivery.kt`.
 public enum LocalDeliveryExtractor {
-    public static func extract(from markdown: String, messageId: String, workspaceDir: URL) -> [DeliveredFile] {
-        var files: [DeliveredFile] = []
+    /// Pure detection pass: finds deliverable code/HTML/SVG blocks WITHOUT writing anything to disk,
+    /// allowing callers to enforce `.readOnly` / `.ask` user approval before persisting into a bound workspace.
+    public static func detectDeliverables(from markdown: String, messageId: String) -> [DetectedLocalDeliverable] {
+        var found: [DetectedLocalDeliverable] = []
         let nsRange = NSRange(markdown.startIndex..<markdown.endIndex, in: markdown)
 
-        if let regex = try? NSRegularExpression(pattern: #"```(html|svg|csv|swift|python|py|json)\s*\n([\s\S]*?)```"#, options: [.caseInsensitive]) {
+        if let regex = try? NSRegularExpression(pattern: #"```(html|svg|csv|tsv|doc|swift|python|py|json)\s*\n([\s\S]*?)```"#, options: [.caseInsensitive]) {
             let matches = regex.matches(in: markdown, range: nsRange)
             for (i, m) in matches.enumerated() {
                 guard let langRange = Range(m.range(at: 1), in: markdown),
@@ -568,41 +1189,55 @@ public enum LocalDeliveryExtractor {
                 if ext == "python" { ext = "py" }
                 let body = String(markdown[bodyRange])
                 guard body.count >= 40 else { continue }
+                let lowerBody = body.prefix(1000).lowercased()
+                if ext == "html" && (lowerBody.contains("schemas-microsoft-com:office:word") || lowerBody.contains("word.document")) {
+                    ext = "doc"
+                }
                 let baseName = deriveFileName(ext: ext, body: body, fallback: "deliver-\(messageId.prefix(6))-\(i + 1)")
                 let fileName = "\(baseName).\(ext)"
-                let dest = workspaceDir.appendingPathComponent(fileName)
-                try? Data(body.utf8).write(to: dest, options: .atomic)
-                files.append(DeliveredFile(
-                    name: fileName,
-                    relativePath: fileName,
-                    sizeBytes: Int64(body.utf8.count),
-                    localURLString: dest.absoluteString,
-                    inlineContent: body
-                ))
+                found.append(DetectedLocalDeliverable(fileName: fileName, ext: ext, body: body))
             }
         }
 
         // Bare <!DOCTYPE html>...</html> or <svg...>...</svg> fallback when not fenced
-        if files.isEmpty {
+        if found.isEmpty {
             if let htmlRange = markdown.range(of: #"(?is)<!doctype\s+html[\s\S]*?</html>"#, options: .regularExpression) {
                 let body = String(markdown[htmlRange])
                 if body.count >= 80 {
                     let fileName = "\(deriveFileName(ext: "html", body: body, fallback: "page-\(messageId.prefix(6))")).html"
-                    let dest = workspaceDir.appendingPathComponent(fileName)
-                    try? Data(body.utf8).write(to: dest, options: .atomic)
-                    files.append(DeliveredFile(name: fileName, relativePath: fileName, sizeBytes: Int64(body.utf8.count), localURLString: dest.absoluteString, inlineContent: body))
+                    found.append(DetectedLocalDeliverable(fileName: fileName, ext: "html", body: body))
                 }
             } else if let svgRange = markdown.range(of: #"(?is)<svg\b[\s\S]*?</svg>"#, options: .regularExpression) {
                 let body = String(markdown[svgRange])
                 if body.count >= 60 {
                     let fileName = "vector-\(messageId.prefix(6)).svg"
-                    let dest = workspaceDir.appendingPathComponent(fileName)
-                    try? Data(body.utf8).write(to: dest, options: .atomic)
-                    files.append(DeliveredFile(name: fileName, relativePath: fileName, sizeBytes: Int64(body.utf8.count), localURLString: dest.absoluteString, inlineContent: body))
+                    found.append(DetectedLocalDeliverable(fileName: fileName, ext: "svg", body: body))
                 }
             }
         }
+        return found
+    }
+
+    public static func writeDeliverables(_ items: [DetectedLocalDeliverable], to directory: URL) -> [DeliveredFile] {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var files: [DeliveredFile] = []
+        for item in items {
+            let dest = directory.appendingPathComponent(item.fileName)
+            try? Data(item.body.utf8).write(to: dest, options: .atomic)
+            files.append(DeliveredFile(
+                name: item.fileName,
+                relativePath: item.fileName,
+                sizeBytes: Int64(item.body.utf8.count),
+                localURLString: dest.absoluteString,
+                inlineContent: item.ext == "doc" ? nil : item.body
+            ))
+        }
         return files
+    }
+
+    public static func extract(from markdown: String, messageId: String, workspaceDir: URL) -> [DeliveredFile] {
+        let detected = detectDeliverables(from: markdown, messageId: messageId)
+        return writeDeliverables(detected, to: workspaceDir)
     }
 
     /// Strips delivered HTML/SVG code walls (> 220 chars) from visible assistant bubble text so users see clean prose + the grouped delivery card.
@@ -626,6 +1261,47 @@ public enum LocalDeliveryExtractor {
         cleaned = cleaned.replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned.isEmpty ? "已生成可预览交付文件，请点击下方卡片直接打开查看。" : cleaned
+    }
+
+    /// Extracts standard Markdown image references `![alt](https://...)` and `![alt](data:image/...)`
+    /// emitted by multimodal chat models or server-side image generation tools.
+    public static func extractMarkdownImageURLs(from markdown: String) -> [(alt: String, urlString: String)] {
+        let pattern = #"!\[([^\]]*)\]\(((?:https?://|data:image/|file://)[^\s)]+)\)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else { return [] }
+        let nsRange = NSRange(markdown.startIndex..<markdown.endIndex, in: markdown)
+        var results: [(String, String)] = []
+        var seen = Set<String>()
+        for match in regex.matches(in: markdown, range: nsRange) {
+            guard let altRange = Range(match.range(at: 1), in: markdown),
+                  let urlRange = Range(match.range(at: 2), in: markdown) else { continue }
+            let alt = String(markdown[altRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let url = String(markdown[urlRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !url.isEmpty, seen.insert(url).inserted {
+                results.append((alt, url))
+            }
+        }
+        return results
+    }
+
+    /// Deterministic cache filename for a remote/data image URL so UI cards and workspace auto-save share the same disk cache.
+    public static func imageCacheFileName(for urlString: String, defaultExt: String = "png") -> String {
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in urlString.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1_099_511_628_211
+        }
+        let hex = String(format: "%016llx", hash)
+        let ext: String = {
+            if let u = URL(string: urlString) {
+                let e = u.pathExtension.lowercased()
+                if ["png", "jpg", "jpeg", "webp", "gif", "heic"].contains(e) { return e }
+            }
+            if urlString.hasPrefix("data:image/jpeg") { return "jpg" }
+            if urlString.hasPrefix("data:image/webp") { return "webp" }
+            if urlString.hasPrefix("data:image/gif") { return "gif" }
+            return defaultExt
+        }()
+        return "img-\(hex).\(ext)"
     }
 
     private static func deriveFileName(ext: String, body: String, fallback: String) -> String {

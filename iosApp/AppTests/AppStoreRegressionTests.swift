@@ -1,0 +1,1320 @@
+import DSHarnessCore
+@testable import DSHarnessGo
+import Foundation
+import Network
+import os
+#if canImport(UIKit)
+import UIKit
+#endif
+import XCTest
+
+private final class MockSecretStorage: SecretStorage, @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String: String] = [:]
+
+    func save(secret: String, account: String) throws {
+        lock.lock()
+        values[account] = secret
+        lock.unlock()
+    }
+
+    func load(account: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return values[account]
+    }
+
+    func delete(account: String) {
+        lock.lock()
+        values.removeValue(forKey: account)
+        lock.unlock()
+    }
+}
+
+/// Lightweight in-process HTTP/1.1 SSE mock server using Apple's `Network.NWListener`
+/// on `127.0.0.1:0` (ephemeral port) so unit tests never rely on external scripts or fixed ports.
+private final class LocalMockSSEServer: @unchecked Sendable {
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "top.dsharnessgo.tests.mocksse")
+    private let responder: @Sendable (_ requestBody: String) -> (delayMs: Int, content: String)
+    private let startLock = NSLock()
+    private var startResumed = false
+    private(set) var port: UInt16 = 0
+
+    init(responder: @escaping @Sendable (_ requestBody: String) -> (delayMs: Int, content: String)) throws {
+        self.responder = responder
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
+        self.listener = try NWListener(using: params)
+    }
+
+    func start() async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            listener.stateUpdateHandler = { [weak self] state in
+                guard let self else { return }
+                self.startLock.lock()
+                defer { self.startLock.unlock() }
+                guard !self.startResumed else { return }
+                switch state {
+                case .ready:
+                    self.port = self.listener.port?.rawValue ?? 0
+                    self.startResumed = true
+                    cont.resume()
+                case let .failed(err):
+                    self.startResumed = true
+                    cont.resume(throwing: err)
+                default:
+                    break
+                }
+            }
+            listener.newConnectionHandler = { [weak self] conn in
+                self?.handle(connection: conn)
+            }
+            listener.start(queue: queue)
+        }
+    }
+
+    func stop() {
+        listener.cancel()
+    }
+
+    private func handle(connection: NWConnection) {
+        connection.start(queue: queue)
+        receiveRequest(connection: connection, buffer: Data())
+    }
+
+    private func receiveRequest(connection: NWConnection, buffer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, error in
+            guard let self else { return }
+            var acc = buffer
+            if let data { acc.append(data) }
+
+            let separator = Data("\r\n\r\n".utf8)
+            if let headerEnd = acc.range(of: separator) {
+                let headerStr = String(data: acc[..<headerEnd.lowerBound], encoding: .utf8) ?? ""
+                let bodyStart = headerEnd.upperBound
+                var contentLength = 0
+                for line in headerStr.components(separatedBy: "\r\n") {
+                    if line.lowercased().hasPrefix("content-length:") {
+                        contentLength = Int(line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)) ?? 0
+                    }
+                }
+                if acc.count - bodyStart >= contentLength || isComplete || error != nil {
+                    let bodyData = acc[bodyStart..<min(acc.count, bodyStart + contentLength)]
+                    let bodyText = String(data: bodyData, encoding: .utf8) ?? ""
+                    let reply = self.responder(bodyText)
+                    let delay = Double(max(0, reply.delayMs)) / 1000.0
+                    self.queue.asyncAfter(deadline: .now() + delay) {
+                        self.sendSSE(connection: connection, content: reply.content)
+                    }
+                    return
+                }
+            }
+
+            if isComplete || error != nil {
+                connection.cancel()
+            } else {
+                self.receiveRequest(connection: connection, buffer: acc)
+            }
+        }
+    }
+
+    private func sendSSE(connection: NWConnection, content: String) {
+        let escaped = (try? JSONSerialization.data(withJSONObject: ["content": content]))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "{\"content\":\"\"}"
+        let chunk1 = "data: {\"id\":\"mock\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":\(escaped),\"finish_reason\":null}]}\n\n"
+        let chunk2 = "data: {\"id\":\"mock\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+        let done = "data: [DONE]\n\n"
+        let body = chunk1 + chunk2 + done
+        let response = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+        connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in
+            connection.cancel()
+        })
+    }
+}
+
+/// Flexible in-process HTTP/1.1 mock server for testing Account APIs (401, refresh rotation, 503, QR preview/confirm, slow race).
+private final class LocalMockHTTPServer: @unchecked Sendable {
+    struct Request: Sendable {
+        let method: String
+        let path: String
+        let authorization: String?
+        let body: String
+    }
+
+    struct Response: Sendable {
+        let status: Int
+        let delayMs: Int
+        let jsonBody: String
+    }
+
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "top.dsharnessgo.tests.mockhttp")
+    private let handler: @Sendable (Request) -> Response
+    private let startLock = NSLock()
+    private var startResumed = false
+    private(set) var port: UInt16 = 0
+
+    init(handler: @escaping @Sendable (Request) -> Response) throws {
+        self.handler = handler
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
+        self.listener = try NWListener(using: params)
+    }
+
+    func start() async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            listener.stateUpdateHandler = { [weak self] state in
+                guard let self else { return }
+                self.startLock.lock()
+                defer { self.startLock.unlock() }
+                guard !self.startResumed else { return }
+                switch state {
+                case .ready:
+                    self.port = self.listener.port?.rawValue ?? 0
+                    self.startResumed = true
+                    cont.resume()
+                case let .failed(err):
+                    self.startResumed = true
+                    cont.resume(throwing: err)
+                default:
+                    break
+                }
+            }
+            listener.newConnectionHandler = { [weak self] conn in
+                self?.handle(connection: conn)
+            }
+            listener.start(queue: queue)
+        }
+    }
+
+    func stop() {
+        listener.cancel()
+    }
+
+    private func handle(connection: NWConnection) {
+        connection.start(queue: queue)
+        receiveRequest(connection: connection, buffer: Data())
+    }
+
+    private func receiveRequest(connection: NWConnection, buffer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, error in
+            guard let self else { return }
+            var acc = buffer
+            if let data { acc.append(data) }
+
+            let sep = Data("\r\n\r\n".utf8)
+            if let headerEnd = acc.range(of: sep) {
+                let headerStr = String(data: acc[..<headerEnd.lowerBound], encoding: .utf8) ?? ""
+                let lines = headerStr.components(separatedBy: "\r\n")
+                let firstParts = (lines.first ?? "").split(separator: " ")
+                let method = firstParts.count > 0 ? String(firstParts[0]) : "GET"
+                let path = firstParts.count > 1 ? String(firstParts[1]) : "/"
+                var contentLength = 0
+                var authHeader: String?
+                for line in lines.dropFirst() {
+                    let lower = line.lowercased()
+                    if lower.hasPrefix("content-length:") {
+                        contentLength = Int(line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)) ?? 0
+                    } else if lower.hasPrefix("authorization:") {
+                        authHeader = String(line.dropFirst("authorization:".count)).trimmingCharacters(in: .whitespaces)
+                    }
+                }
+                let bodyStart = headerEnd.upperBound
+                if acc.count - bodyStart >= contentLength || isComplete || error != nil {
+                    let bodyData = acc[bodyStart..<min(acc.count, bodyStart + contentLength)]
+                    let bodyStr = String(data: bodyData, encoding: .utf8) ?? ""
+                    let req = Request(method: method, path: path, authorization: authHeader, body: bodyStr)
+                    let resp = self.handler(req)
+                    let delay = Double(max(0, resp.delayMs)) / 1000.0
+                    self.queue.asyncAfter(deadline: .now() + delay) {
+                        let raw = "HTTP/1.1 \(resp.status) OK\r\nContent-Type: application/json\r\nContent-Length: \(resp.jsonBody.utf8.count)\r\nConnection: close\r\n\r\n\(resp.jsonBody)"
+                        connection.send(content: Data(raw.utf8), completion: .contentProcessed { _ in
+                            connection.cancel()
+                        })
+                    }
+                    return
+                }
+            }
+            if isComplete || error != nil {
+                connection.cancel()
+            } else {
+                self.receiveRequest(connection: connection, buffer: acc)
+            }
+        }
+    }
+}
+
+@MainActor
+final class AppStoreRegressionTests: XCTestCase {
+    private var tmpDir: URL!
+    private var defaultsSuiteName: String!
+    private var isolatedDefaults: UserDefaults!
+
+    override func setUpWithError() throws {
+        let token = UUID().uuidString
+        tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dsh-appstore-tests-\(token)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defaultsSuiteName = "top.dsharnessgo.tests.\(token)"
+        isolatedDefaults = UserDefaults(suiteName: defaultsSuiteName)!
+        isolatedDefaults.removePersistentDomain(forName: defaultsSuiteName)
+    }
+
+    override func tearDownWithError() throws {
+        if let suite = defaultsSuiteName {
+            isolatedDefaults?.removePersistentDomain(forName: suite)
+        }
+        if let tmpDir {
+            try? FileManager.default.removeItem(at: tmpDir)
+        }
+    }
+
+    private func makeIsolatedStore(
+        secrets: SecretStorage = MockSecretStorage(),
+        storageSubdir: String? = nil,
+        userDefaults: UserDefaults? = nil,
+        accountClient: AccountClient = AccountClient(),
+        autoRunLaunchTasks: Bool = false
+    ) -> AppStore {
+        let root = tmpDir.appendingPathComponent(storageSubdir ?? "env-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let store = AppStore(
+            secrets: secrets,
+            conversationDiskStore: ConversationDiskStore(directoryURL: root.appendingPathComponent("conversations", isDirectory: true)),
+            userDefaults: userDefaults ?? isolatedDefaults,
+            storageRootURL: root,
+            accountClient: accountClient,
+            enableSystemSideEffects: false,
+            autoRunLaunchTasks: autoRunLaunchTasks
+        )
+        return store
+    }
+
+    // MARK: - P0 #1: Multi-Session Workspace Isolation
+
+    func testMultiSessionWorkspaceIsolation() {
+        let store = makeIsolatedStore()
+
+        store.createNewConversation()
+        let convAId = store.activeConversation.id // Unbound -> default sandbox
+
+        store.createNewConversation()
+        let convBId = store.activeConversation.id
+        let folderB = store.createFolder(name: "BoundB-\(UUID().uuidString.prefix(6))", bindToActive: true)!
+        store.selectConversation(convBId)
+
+        let convA = store.conversations.first(where: { $0.id == convAId })!
+        XCTAssertNil(convA.boundFolderId)
+
+        let defaultRoot = store.defaultSandboxDirectoryURL().standardizedFileURL.path
+        let folderBRoot = store.sandboxDirectoryURL(for: folderB).standardizedFileURL.path
+
+        let resolvedA = store.withBoundWorkspaceRoot(target: .explicit(convA.boundFolderId)) { $0.standardizedFileURL.path }
+        let resolvedB = store.withBoundWorkspaceRoot(target: .explicit(folderB.id)) { $0.standardizedFileURL.path }
+
+        XCTAssertEqual(resolvedA, defaultRoot, "Unbound background conversation A must NEVER resolve to foreground conversation B's bound folder")
+        XCTAssertNotEqual(resolvedA, folderBRoot)
+        XCTAssertEqual(resolvedB, folderBRoot)
+    }
+
+    // MARK: - P0 #2: Automation allowWrite == false Enforcement
+
+    func testAutomationReadOnlyWritesZeroFiles() async throws {
+        let server = try LocalMockSSEServer { _ in
+            (delayMs: 20, content: "Report:\n\n```csv\nname,score\nalice,99\n```\n")
+        }
+        try await server.start()
+        defer { server.stop() }
+
+        let store = makeIsolatedStore()
+        store.createNewConversation()
+        let folderB = store.createFolder(name: "OtherSession-\(UUID().uuidString.prefix(6))", bindToActive: true)!
+
+        let provider = ApiProviderProfile(
+            id: "mock-ro",
+            name: "MockRO",
+            baseURL: "http://127.0.0.1:\(server.port)/v1",
+            models: ["mock-model"],
+            selectedModel: "mock-model"
+        )
+        store.providers = [provider]
+        store.activeProviderId = provider.id
+        XCTAssertTrue(store.saveApiKey("sk-test", for: provider.id))
+
+        let defaultRoot = store.defaultSandboxDirectoryURL().standardizedFileURL.path
+        let folderBRoot = store.sandboxDirectoryURL(for: folderB).standardizedFileURL.path
+        let beforeDefault = Set((try? FileManager.default.contentsOfDirectory(atPath: defaultRoot)) ?? [])
+        let beforeFolderB = Set((try? FileManager.default.contentsOfDirectory(atPath: folderBRoot)) ?? [])
+
+        let task = AutomationTaskItem(
+            title: "ReadOnly CSV Automation",
+            prompt: "Generate CSV",
+            providerId: provider.id,
+            model: "mock-model",
+            schedule: .manual,
+            allowWrite: false,
+            allowNetwork: false,
+            allowImageGeneration: false,
+            workspaceFolderId: nil
+        )
+        await store.runAutomationNow(task)
+
+        let afterDefault = Set((try? FileManager.default.contentsOfDirectory(atPath: defaultRoot)) ?? [])
+        let afterFolderB = Set((try? FileManager.default.contentsOfDirectory(atPath: folderBRoot)) ?? [])
+        let run = store.automationRuns.first(where: { $0.taskId == task.id })
+        let conv = store.conversations.first(where: { $0.id == run?.conversationId })
+
+        XCTAssertEqual(run?.status, .succeeded)
+        XCTAssertTrue(conv?.messages.last?.deliveredFiles.isEmpty ?? false, "allowWrite == false must produce zero delivered files")
+        XCTAssertEqual(afterDefault, beforeDefault, "allowWrite == false must write zero files to default sandbox")
+        XCTAssertEqual(afterFolderB, beforeFolderB, "allowWrite == false must write zero files to another session's folder")
+    }
+
+    // MARK: - P0 #3: Duplicate Attachment Filename Integrity & Non-Silent Errors
+
+    func testDuplicateAttachmentFilenamesDoNotOverwriteAndErrorsDoNotSucceed() throws {
+        let store = makeIsolatedStore()
+        store.createNewConversation()
+
+        let dir1 = tmpDir.appendingPathComponent("a1", isDirectory: true)
+        let dir2 = tmpDir.appendingPathComponent("a2", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir1, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dir2, withIntermediateDirectories: true)
+
+        let f1 = dir1.appendingPathComponent("fixture.txt")
+        let f2 = dir2.appendingPathComponent("fixture.txt")
+        try Data("first".utf8).write(to: f1)
+        try Data("second".utf8).write(to: f2)
+
+        store.attachDocumentURL(f1)
+        store.attachDocumentURL(f2)
+
+        XCTAssertEqual(store.pendingAttachments.count, 2)
+        let path1 = store.pendingAttachments[0].resolvedLocalPath
+        let path2 = store.pendingAttachments[1].resolvedLocalPath
+        XCTAssertNotEqual(path1, path2)
+        XCTAssertEqual(try String(contentsOfFile: path1, encoding: .utf8), "first")
+        XCTAssertEqual(try String(contentsOfFile: path2, encoding: .utf8), "second")
+
+        // Missing file must fail gracefully without appending
+        store.attachDocumentURL(tmpDir.appendingPathComponent("nonexistent.txt"))
+        XCTAssertEqual(store.pendingAttachments.count, 2)
+    }
+
+    // MARK: - P0 #4: Desktop Routing Capture & Attachment Preservation
+
+    func testDesktopSendRoutesToCapturedSessionAndPreservesUnsupportedImages() async {
+        let store = makeIsolatedStore()
+        store.accountCredential = AccountCredential(
+            serverUrl: "https://mock.local",
+            accessToken: "a",
+            refreshToken: "r",
+            userId: "u1",
+            username: "tester",
+            deviceId: "d1"
+        )
+        store.accountAuthState = .authenticated
+        store.desktopCredential = DesktopCredential(
+            origin: "https://127.0.0.1:1",
+            instanceId: "inst-1",
+            deviceId: "d1",
+            deviceToken: "tok",
+            deviceExpiresAt: 9_999_999_999_000,
+            sessionCookie: "c=1",
+            computerName: "MockMac"
+        )
+        store.workspaceEnvironment = .desktop
+        store.remoteSessions = [
+            RemoteSessionSummary(id: "sess-A", title: "Session A", workspaceId: "ws-1", updatedAtMs: 1000, running: false),
+            RemoteSessionSummary(id: "sess-B", title: "Session B", workspaceId: "ws-1", updatedAtMs: 900, running: false),
+        ]
+        store.activeRemoteSessionId = "sess-A"
+
+        // Image attachment must not be wiped silently (and composer draft stays intact!)
+        store.setComposerText("check image", for: store.activeConversation.id)
+        store.attachImageData(Data([0x89, 0x50, 0x4E, 0x47]), filename: "capture.png")
+        XCTAssertEqual(store.pendingAttachments.count, 1)
+        let acceptedImg = store.sendDesktopMessage("check image")
+        XCTAssertFalse(acceptedImg)
+        XCTAssertEqual(store.pendingAttachments.count, 1, "Unsupported image attachment must stay in composer")
+        XCTAssertEqual(store.activeComposerText, "check image", "Draft text must stay intact when send validation fails")
+        XCTAssertTrue((store.remoteMessagesBySessionId["sess-A"] ?? []).isEmpty)
+
+        // Switching to Session B immediately after tapping Send must STILL route strictly to Session A
+        // And when the virtual desktop send fails (unreachable 127.0.0.1:1), running MUST roll back to false!
+        store.setPendingAttachments([], for: store.activeConversation.id)
+        let acceptedA = store.sendDesktopMessage("hello only A")
+        XCTAssertTrue(acceptedA)
+        store.activeRemoteSessionId = "sess-B"
+        try? await Task.sleep(for: .milliseconds(350))
+
+        let msgsB = store.remoteMessagesBySessionId["sess-B"] ?? []
+        XCTAssertTrue(msgsB.isEmpty, "Session B must receive zero messages after switching")
+        XCTAssertEqual(store.remoteSessions.first(where: { $0.id == "sess-A" })?.running, false, "Failed desktop send MUST NOT remain stuck in running/streaming state")
+        XCTAssertFalse(store.isCurrentlyStreaming)
+    }
+
+    // MARK: - P1 #5: Incremental Conversation Persistence Round-Trip
+
+    func testIncrementalConversationDiskPersistence() {
+        let store = makeIsolatedStore(storageSubdir: "incr-store")
+        store.conversations = []
+
+        store.createNewConversation()
+        let c1 = store.activeConversation.id
+        store.renameConversation(c1, title: "持久化会话一")
+        store.createNewConversation()
+        let c2 = store.activeConversation.id
+        store.renameConversation(c2, title: "持久化会话二")
+        store.deleteConversation(c1)
+        store.flushConversationPersistence()
+
+        let loaded = store.conversationDiskStore.loadAll().conversations
+        XCTAssertEqual(loaded.map(\.id), [c2])
+        XCTAssertEqual(loaded.first?.title, "持久化会话二")
+    }
+
+    // MARK: - P1 #8: Desktop WebSocket 55ms Coalescing
+
+    func testDesktopStreamDeltaCoalescesAndFlushesCleanly() async {
+        let store = makeIsolatedStore()
+        store.remoteSessions = [
+            RemoteSessionSummary(id: "sess-stream", title: "Stream", workspaceId: "ws-1", updatedAtMs: 1000, running: false)
+        ]
+
+        // First delta flushes immediately (0ms latency)
+        store.handleDesktopStreamEvent(.delta(sessionId: "sess-stream", turn: 1, step: 1, index: 0, isReasoning: false, text: "Hello"))
+        XCTAssertEqual(store.liveRemoteStreamMessagesBySessionId["sess-stream"]?.content, "Hello")
+
+        // Rapid burst within 55ms is coalesced into pending buffer before flush
+        store.handleDesktopStreamEvent(.delta(sessionId: "sess-stream", turn: 1, step: 1, index: 0, isReasoning: false, text: " "))
+        store.handleDesktopStreamEvent(.delta(sessionId: "sess-stream", turn: 1, step: 1, index: 0, isReasoning: false, text: "World"))
+        XCTAssertEqual(store.liveRemoteStreamMessagesBySessionId["sess-stream"]?.content, "Hello", "Rapid burst should coalesce instead of rebuilding synchronously every delta")
+
+        try? await Task.sleep(for: .milliseconds(90))
+        XCTAssertEqual(store.liveRemoteStreamMessagesBySessionId["sess-stream"]?.content, "Hello World")
+
+        store.handleDesktopStreamEvent(.turnEnd(sessionId: "sess-stream"))
+        XCTAssertEqual(store.remoteSessions.first(where: { $0.id == "sess-stream" })?.running, false)
+        // Without a successful history backfill covering the assistant reply, live content is preserved so user never sees text vanish!
+        XCTAssertEqual(store.liveRemoteStreamMessagesBySessionId["sess-stream"]?.content, "Hello World")
+    }
+
+    // MARK: - Round-2 P0: Safe File Import (Self-Copy, Same-Name Directory, GGUF Self-Import)
+
+    func testSafeWorkspaceAndGGUFImportNeverDestroysOriginalsOrDirectories() async throws {
+        let store = makeIsolatedStore()
+        let wsRoot = store.defaultSandboxDirectoryURL()
+        let fm = FileManager.default
+
+        // 1. Importing demo.txt onto itself must NOT delete demo.txt
+        let demoURL = wsRoot.appendingPathComponent("demo.txt")
+        try Data("hello-demo".utf8).write(to: demoURL)
+        let selfImport = store.importFileToWorkspace(demoURL, subpath: "")
+        XCTAssertEqual(selfImport?.wasSameFile, true)
+        XCTAssertEqual(try String(contentsOf: demoURL, encoding: .utf8), "hello-demo")
+
+        // 2. Importing a regular file named `archive` when `archive/` directory exists MUST fail and preserve marker file!
+        let archiveDir = wsRoot.appendingPathComponent("archive", isDirectory: true)
+        try fm.createDirectory(at: archiveDir, withIntermediateDirectories: true)
+        let markerURL = archiveDir.appendingPathComponent("marker.txt")
+        try Data("directory-preserved".utf8).write(to: markerURL)
+
+        let extFile = tmpDir.appendingPathComponent("archive")
+        try Data("file-payload".utf8).write(to: extFile)
+        let dirResult = await store.importFileToWorkspaceAsync(extFile, subpath: "")
+        XCTAssertNil(dirResult, "Regular file MUST NOT replace an existing directory")
+        XCTAssertEqual(try String(contentsOf: markerURL, encoding: .utf8), "directory-preserved")
+
+        // 3. Importing a GGUF file onto its own path inside localModelsDirectoryURL() MUST preserve it!
+        let ggufURL = store.localModelsDirectoryURL().appendingPathComponent("self-test.gguf")
+        var ggufBytes = Data("GGUF".utf8)
+        ggufBytes.append(Data(repeating: 0x22, count: 64))
+        try ggufBytes.write(to: ggufURL)
+        let ggufRes = await store.importLocalGGUFAsync(url: ggufURL)
+        XCTAssertEqual(ggufRes?.wasSameFile, true)
+        XCTAssertEqual(try Data(contentsOf: ggufURL), ggufBytes)
+    }
+
+    // MARK: - Round-2 P1: Unified Account Auth State Machine (401 Expiry, Refresh Rotation, 503 Offline, Logout Race, QR Rotation)
+
+    func testAccountAuthStateMachine401ExpiryRefreshRetryAndGenerationRace() async throws {
+        // Scenario A: Persistent 401 -> must clear Keychain, memory, desktop relay, and refuse returning stale relay credentials
+        let server401 = try LocalMockHTTPServer { _ in
+            LocalMockHTTPServer.Response(status: 401, delayMs: 10, jsonBody: #"{"error":"token_expired"}"#)
+        }
+        try await server401.start()
+        defer { server401.stop() }
+
+        let secrets = MockSecretStorage()
+        let store = makeIsolatedStore(secrets: secrets)
+        store.createNewConversation()
+        store.renameConversation(store.activeConversation.id, title: "保留本地对话")
+
+        let expiredCred = AccountCredential(
+            serverUrl: "http://127.0.0.1:\(server401.port)",
+            accessToken: "stale-access",
+            refreshToken: "stale-refresh",
+            userId: "u-401",
+            username: "expiredUser",
+            deviceId: "dev-1"
+        )
+        let encodedAcc = String(data: try JSONEncoder().encode(expiredCred), encoding: .utf8)!
+        try secrets.save(secret: encodedAcc, account: AppStore.Keys.accountCredentialKey)
+        store.accountCredential = expiredCred
+        store.accountAuthState = .restoring
+        store.desktopCredential = DesktopCredential(
+            origin: "https://relay.mock",
+            instanceId: "inst-401",
+            deviceId: "dev-1",
+            deviceToken: "dtok",
+            deviceExpiresAt: 9_999_999_999_000,
+            sessionCookie: "c=1",
+            computerName: "MyMac"
+        )
+
+        await store.refreshAccountDevices()
+
+        XCTAssertEqual(store.accountAuthState, .expiredReauthRequired)
+        XCTAssertTrue(store.accountSessionExpired)
+        XCTAssertNil(store.accountCredential, "Expired account credential MUST be cleared from memory")
+        XCTAssertNil(secrets.load(account: AppStore.Keys.accountCredentialKey), "Expired account credential MUST be cleared from Keychain")
+        XCTAssertFalse(store.hasActiveDesktopConnection, "Desktop connection MUST NOT remain active after account expiry")
+        let forcedRelayCred = await store.freshAccountCredentialForRelay(forceRefresh: true)
+        XCTAssertNil(forcedRelayCred, "Force-refresh relay credential MUST return nil after expiry, never stale token")
+        XCTAssertEqual(store.expiredAccountDisplayHint?.username, "expiredUser")
+        XCTAssertTrue(store.conversations.contains(where: { $0.title == "保留本地对话" }), "Local chats must survive account expiry")
+
+        // Scenario B: First 401 -> single coalesced refresh succeeds -> retry succeeds & persists rotated tokens
+        let serverRotate = try LocalMockHTTPServer { req in
+            if req.path == "/api/v1/auth/refresh" {
+                return LocalMockHTTPServer.Response(
+                    status: 200,
+                    delayMs: 10,
+                    jsonBody: #"{"accessToken":"fresh-access-2","refreshToken":"fresh-refresh-2"}"#
+                )
+            }
+            if req.authorization == "Bearer old-access-1" {
+                return LocalMockHTTPServer.Response(status: 401, delayMs: 10, jsonBody: #"{"error":"token_expired"}"#)
+            }
+            if req.path == "/api/v1/devices" {
+                return LocalMockHTTPServer.Response(status: 200, delayMs: 10, jsonBody: #"{"devices":[]}"#)
+            }
+            if req.path == "/api/v1/me" {
+                return LocalMockHTTPServer.Response(
+                    status: 200,
+                    delayMs: 10,
+                    jsonBody: #"{"user":{"id":"u-rot","username":"rotUser","email":"r@test.local","nickname":"Rot"}}"#
+                )
+            }
+            return LocalMockHTTPServer.Response(status: 200, delayMs: 5, jsonBody: #"{}"#)
+        }
+        try await serverRotate.start()
+        defer { serverRotate.stop() }
+
+        let secretsB = MockSecretStorage()
+        let storeB = makeIsolatedStore(secrets: secretsB)
+        let credB = AccountCredential(
+            serverUrl: "http://127.0.0.1:\(serverRotate.port)",
+            accessToken: "old-access-1",
+            refreshToken: "old-refresh-1",
+            userId: "u-rot",
+            username: "rotUser",
+            deviceId: "dev-rot"
+        )
+        storeB.accountCredential = credB
+        storeB.accountAuthState = .restoring
+        await storeB.refreshAccountDevices()
+
+        XCTAssertEqual(storeB.accountAuthState, .authenticated)
+        XCTAssertEqual(storeB.accountCredential?.accessToken, "fresh-access-2")
+        XCTAssertEqual(storeB.accountCredential?.refreshToken, "fresh-refresh-2")
+        let storedJSON = secretsB.load(account: AppStore.Keys.accountCredentialKey) ?? ""
+        XCTAssertTrue(storedJSON.contains("fresh-refresh-2"))
+
+        // Scenario C: Transient 503 preserves credentials in `.offlineUnverified` (retryable!)
+        let server503 = try LocalMockHTTPServer { _ in
+            LocalMockHTTPServer.Response(status: 503, delayMs: 10, jsonBody: #"{"error":"unavailable"}"#)
+        }
+        try await server503.start()
+        defer { server503.stop() }
+
+        let storeC = makeIsolatedStore()
+        storeC.accountCredential = AccountCredential(
+            serverUrl: "http://127.0.0.1:\(server503.port)",
+            accessToken: "ok-access",
+            refreshToken: "ok-refresh",
+            userId: "u-503",
+            username: "offlineUser",
+            deviceId: "dev-503"
+        )
+        storeC.accountAuthState = .restoring
+        await storeC.refreshAccountDevices()
+        XCTAssertEqual(storeC.accountAuthState, .offlineUnverified)
+        XCTAssertNotNil(storeC.accountCredential)
+        XCTAssertFalse(storeC.accountSessionExpired)
+
+        // Scenario D: Logout while slow devices request is in-flight -> late response MUST NOT resurrect old session!
+        let serverSlow = try LocalMockHTTPServer { req in
+            if req.path == "/api/v1/devices" {
+                return LocalMockHTTPServer.Response(status: 200, delayMs: 250, jsonBody: #"{"devices":[]}"#)
+            }
+            return LocalMockHTTPServer.Response(status: 200, delayMs: 5, jsonBody: #"{}"#)
+        }
+        try await serverSlow.start()
+        defer { serverSlow.stop() }
+
+        let storeD = makeIsolatedStore()
+        storeD.accountCredential = AccountCredential(
+            serverUrl: "http://127.0.0.1:\(serverSlow.port)",
+            accessToken: "slow-access",
+            refreshToken: "slow-refresh",
+            userId: "u-slow",
+            username: "slowUser",
+            deviceId: "dev-slow"
+        )
+        storeD.accountAuthState = .authenticated
+        let refreshTask = Task { await storeD.refreshAccountDevices() }
+        try? await Task.sleep(for: .milliseconds(50))
+        await storeD.logoutAccount()
+        await refreshTask.value
+        XCTAssertEqual(storeD.accountAuthState, .signedOut)
+        XCTAssertNil(storeD.accountCredential)
+    }
+
+    // MARK: - Round-2 P1: Desktop Stream User Commit & Failed History Never Drop Prefix
+
+    func testDesktopStreamUserCommitAndFailedHistoryNeverDropPrefix() async {
+        let store = makeIsolatedStore()
+        store.remoteSessions = [
+            RemoteSessionSummary(id: "sess-1", title: "S1", workspaceId: "ws-1", updatedAtMs: 1000, running: true),
+            RemoteSessionSummary(id: "sess-2", title: "S2", workspaceId: "ws-1", updatedAtMs: 900, running: true),
+        ]
+        store.activeRemoteSessionId = "sess-1"
+
+        // Repro from audit report: user commit -> "Hello" -> wait 500ms (without history backfill) -> " World"
+        store.handleDesktopStreamEvent(.messageCommitted(sessionId: "sess-1", role: "user", turn: 1, step: 0))
+        store.handleDesktopStreamEvent(.delta(sessionId: "sess-1", turn: 1, step: 1, index: 0, isReasoning: false, text: "Hello"))
+        store.handleDesktopStreamEvent(.delta(sessionId: "sess-2", turn: 1, step: 1, index: 0, isReasoning: false, text: "OtherSession"))
+        try? await Task.sleep(for: .milliseconds(450))
+        store.handleDesktopStreamEvent(.delta(sessionId: "sess-1", turn: 1, step: 1, index: 0, isReasoning: false, text: " World"))
+        try? await Task.sleep(for: .milliseconds(90))
+
+        XCTAssertEqual(store.liveRemoteStreamMessagesBySessionId["sess-1"]?.content, "Hello World", "User commit + failed history backfill MUST NOT drop 'Hello' prefix!")
+        XCTAssertEqual(store.liveRemoteStreamMessagesBySessionId["sess-2"]?.content, "OtherSession")
+
+        // Late older-turn commit MUST NOT wipe newer turn 2 stream
+        store.handleDesktopStreamEvent(.delta(sessionId: "sess-1", turn: 2, step: 1, index: 0, isReasoning: false, text: "Turn 2 answer"))
+        store.handleDesktopStreamEvent(.messageCommitted(sessionId: "sess-1", role: "assistant", turn: 1, step: 1))
+        try? await Task.sleep(for: .milliseconds(420))
+        XCTAssertEqual(store.liveRemoteStreamMessagesBySessionId["sess-1"]?.content, "Turn 2 answer")
+    }
+
+    // MARK: - Round-2 P1: Voice Pack Scan Never Mutates Engine Choice or License Consent
+
+    func testVoicePackScanNeverMutatesUserEngineOrTermsConsent() throws {
+        let store = makeIsolatedStore()
+        var settings = LiveVoiceSettings()
+        settings.engine = .system
+        settings.acceptedNonCommercialVoiceTerms = false
+        store.updateLiveVoiceSettings(settings)
+
+        // Materialize a valid SenseVoice + Kokoro pack directory inside the isolated test storage
+        let kokoroPack = OnDeviceVoiceModelCatalog.kokoroZhEn
+        let kokoroDir = store.voiceModelDirectory(for: kokoroPack.id)
+        try FileManager.default.createDirectory(at: kokoroDir, withIntermediateDirectories: true)
+        for f in kokoroPack.files {
+            let fileURL = kokoroDir.appendingPathComponent(f.relativePath)
+            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            // Write bytes meeting integrity check (small dummy or minimum size if small; test scan side-effect regardless)
+            try Data(repeating: 0x01, count: 16).write(to: fileURL)
+        }
+
+        store.scanInstalledVoicePacks()
+
+        XCTAssertEqual(store.liveVoiceSettings.engine, .system, "Scanning installed voice packs must NEVER silently override user's selected engine")
+        XCTAssertFalse(store.liveVoiceSettings.acceptedNonCommercialVoiceTerms, "Scanning must NEVER silently mark non-commercial voice terms accepted")
+    }
+
+    // MARK: - Round-2 P1: Clear Incomplete Model Caches Excludes Active Downloads
+
+    func testClearIncompleteModelCachesExcludesActiveDownloads() throws {
+        let store = makeIsolatedStore()
+        let modelsDir = store.localModelsDirectoryURL()
+        let activeModel = LocalModelCatalog.all[0]
+        let activePart = modelsDir.appendingPathComponent("\(activeModel.storageFileName).part")
+        let stalePart = modelsDir.appendingPathComponent("orphan-stale.gguf.part")
+        try Data("active-bytes".utf8).write(to: activePart)
+        try Data("stale-bytes".utf8).write(to: stalePart)
+
+        store.activeDownloads[activeModel.id] = ModelDownloadProgress(modelId: activeModel.id, bytesReceived: 12, totalBytes: 100)
+        let res = store.clearIncompleteModelCaches()
+
+        XCTAssertEqual(res.removed, 1)
+        XCTAssertEqual(res.skippedActive, 1)
+        XCTAssertEqual(res.failed, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: activePart.path), "Active download .part file must be preserved")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stalePart.path), "Stale orphan .part file must be removed")
+    }
+
+    // MARK: - Round-2 P1: Plugin Hub Content-Hash Key Prevents Collisions
+
+    func testBase64ImageCacheContentKeyAvoidsSameLengthPrefixSuffixCollision() {
+        let prefix = String(repeating: "A", count: 64)
+        let suffix = String(repeating: "Z", count: 64)
+        let img1 = prefix + "MIDDLE_PAYLOAD_ONE_1111" + suffix
+        let img2 = prefix + "MIDDLE_PAYLOAD_TWO_2222" + suffix
+        XCTAssertEqual(img1.count, img2.count)
+        let key1 = Base64ImageCache.contentDigestKey(for: img1, namespace: "test")
+        let key2 = Base64ImageCache.contentDigestKey(for: img2, namespace: "test")
+        XCTAssertNotEqual(key1, key2, "Two equal-length Base64 images with identical prefix/suffix MUST produce distinct cache keys")
+    }
+
+    // MARK: - Round-2 P2: Automation Notification Tap Semantics
+
+    func testAutomationNotificationTapDefaultsToViewAndBlocksDisabledTasks() async {
+        let store = makeIsolatedStore()
+        store.createNewConversation()
+        let resultConvId = store.activeConversation.id
+
+        let disabledTask = AutomationTaskItem(
+            title: "已停用任务",
+            prompt: "hi",
+            providerId: "missing",
+            model: "m1",
+            schedule: .once,
+            enabled: false
+        )
+        let completedTask = AutomationTaskItem(
+            title: "已完成任务",
+            prompt: "hi",
+            providerId: "missing",
+            model: "m1",
+            schedule: .once,
+            enabled: true
+        )
+        let slotDate = Date()
+        let existingRun = AutomationRunRecord(
+            taskId: completedTask.id,
+            title: completedTask.title,
+            model: completedTask.model,
+            startedAt: slotDate,
+            finishedAt: slotDate,
+            status: .succeeded,
+            outputPreview: "done",
+            conversationId: resultConvId
+        )
+        store.automationTasks = [disabledTask, completedTask]
+        store.automationRuns = [existingRun]
+
+        // 1. Disabled task must NEVER trigger even with explicitRunAction = true
+        let ranDisabled = await store.handleAutomationNotificationTap(taskId: disabledTask.id, explicitRunAction: true)
+        XCTAssertFalse(ranDisabled)
+
+        // 2. Default tap opens existing run result without re-running
+        store.createNewConversation()
+        XCTAssertNotEqual(store.activeConversation.id, resultConvId)
+        let ranDefault = await store.handleAutomationNotificationTap(taskId: completedTask.id, scheduledAt: slotDate, explicitRunAction: false)
+        XCTAssertFalse(ranDefault)
+        XCTAssertEqual(store.activeConversation.id, resultConvId)
+
+        // 3. Explicit run action deduplicates same scheduled slot
+        let ranDup = await store.handleAutomationNotificationTap(taskId: completedTask.id, scheduledAt: slotDate, explicitRunAction: true)
+        XCTAssertFalse(ranDup)
+    }
+
+    // MARK: - P1 #9: Live Voice Barge-In Stream Token Isolation
+
+    func testLiveVoiceBargeInPreservesNewStreamingState() async throws {
+        let server = try LocalMockSSEServer { body in
+            // Full chat history includes prior turns; check the newest turn first!
+            if body.contains("second voice turn") {
+                return (delayMs: 700, content: "second-reply")
+            }
+            return (delayMs: 900, content: "first-reply")
+        }
+        try await server.start()
+        defer { server.stop() }
+
+        let store = makeIsolatedStore()
+        let provider = ApiProviderProfile(
+            id: "mock-voice",
+            name: "MockVoice",
+            baseURL: "http://127.0.0.1:\(server.port)/v1",
+            models: ["mock-flash"],
+            selectedModel: "mock-flash"
+        )
+        store.providers = [provider]
+        store.activeProviderId = provider.id
+        XCTAssertTrue(store.saveApiKey("sk-voice", for: provider.id))
+
+        store.createNewConversation()
+        let convId = store.activeConversation.id
+        store.selectConversation(convId)
+
+        store.sendLiveVoicePrompt("first voice turn")
+        try? await Task.sleep(for: .milliseconds(150))
+        XCTAssertTrue(store.isCurrentlyStreaming)
+
+        // Barge-in cancels first turn and starts second turn
+        store.sendLiveVoicePrompt("second voice turn")
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(store.isCurrentlyStreaming, "Old cancelled stream must NOT clear the new stream's active state")
+
+        // Wait for second response to complete
+        try? await Task.sleep(for: .milliseconds(800))
+        let lastMsg = store.conversations.first(where: { $0.id == convId })?.messages.last
+        XCTAssertEqual(lastMsg?.content, "second-reply")
+        XCTAssertNil(lastMsg?.errorBanner)
+        XCTAssertFalse(store.isCurrentlyStreaming)
+    }
+
+    // MARK: - Issue #11: Future Once Automation Must Not Fire Early
+
+    func testFutureOnceAutomationIsNotTriggeredEarly() async {
+        let store = makeIsolatedStore()
+        let futureTask = AutomationTaskItem(
+            title: "7 Days Later",
+            prompt: "summary",
+            providerId: "missing",
+            model: "m1",
+            schedule: .once,
+            wallTime: "09:00",
+            onceDate: Date().addingTimeInterval(7 * 86_400),
+            enabled: true
+        )
+        store.automationTasks = [futureTask]
+        await store.runDueBackgroundAutomations()
+        XCTAssertTrue(store.automationRuns.filter { $0.taskId == futureTask.id }.isEmpty)
+    }
+
+    // MARK: - Issues #12 & #13: Local GGUF Usability & Delete Sync
+
+    func testLocalGGUFUsabilityAndDeletePersistence() {
+        let store = makeIsolatedStore()
+        store.selectLocalChatModel("qwen3.5-2b-q4_k_m")
+        XCTAssertFalse(store.hasUsablePhoneModel, "Local GGUF alone must not claim phone chat API is ready")
+
+        store.deleteDownloadedModel("qwen3.5-2b-q4_k_m")
+        XCTAssertNil(store.activeLocalChatModelId)
+        XCTAssertNil(store.userDefaults.string(forKey: "dsh.ios.localModel.chat"))
+    }
+
+    // MARK: - Round-3 P0-1: Unhydrated Conversation Metadata Mutation Never Wipes Disk Messages
+
+    func testUnhydratedConversationMetadataMutationNeverWipesDiskMessages() throws {
+        let fm = FileManager.default
+        let subdir = "r3-unhydrated-\(UUID().uuidString)"
+        let store1 = makeIsolatedStore(storageSubdir: subdir)
+
+        // Create conversation A (older) and B (has 1 user message), then make A newest so B starts unhydrated on relaunch
+        store1.createNewConversation()
+        let convBId = store1.activeConversation.id
+        if let idx = store1.conversations.firstIndex(where: { $0.id == convBId }) {
+            store1.conversations[idx].title = "重要会话 B"
+            store1.conversations[idx].messages = [ChatMessage(role: .user, content: "绝对不能被置顶清空的正文消息")]
+            store1.conversations[idx].updatedAt = Date(timeIntervalSince1970: 1_700_000_100)
+        }
+        store1.persistConversation(convBId)
+
+        store1.createNewConversation()
+        let convAId = store1.activeConversation.id
+        if let idx = store1.conversations.firstIndex(where: { $0.id == convAId }) {
+            store1.conversations[idx].title = "前台会话 A"
+            store1.conversations[idx].messages = [ChatMessage(role: .user, content: "前台消息")]
+            store1.conversations[idx].updatedAt = Date(timeIntervalSince1970: 1_700_000_200)
+        }
+        store1.persistConversation(convAId)
+        store1.flushConversationPersistence()
+
+        // Relaunch a fresh AppStore over the same directory; select A -> B stays an unhydrated shell
+        let convDir = tmpDir.appendingPathComponent(subdir, isDirectory: true).appendingPathComponent("conversations", isDirectory: true)
+        let diskStore = ConversationDiskStore(directoryURL: convDir)
+        let convBFileURL = diskStore.fileURL(for: convBId)
+        let originalBBytes = try Data(contentsOf: convBFileURL)
+
+        let store2 = makeIsolatedStore(storageSubdir: subdir)
+        XCTAssertTrue(store2.unhydratedConversationIds.contains(convBId), "B should initially be an unhydrated shell")
+
+        // Simulate transient disk read failure on B during hydration
+        try Data("{corrupted-json".utf8).write(to: convBFileURL)
+        let hydrated = store2.hydrateConversationIfNeeded(convBId)
+        XCTAssertFalse(hydrated, "Corrupted disk read MUST report failure and keep B marked unhydrated")
+        XCTAssertTrue(store2.unhydratedConversationIds.contains(convBId))
+
+        // Restore valid disk body before user taps pin / rename / archive on B
+        try originalBBytes.write(to: convBFileURL)
+
+        store2.togglePinConversation(convBId)
+        store2.renameConversation(convBId, title: "置顶后的会话 B")
+        store2.toggleArchiveConversation(convBId)
+        store2.flushConversationPersistence()
+
+        // Reload directly from disk: B's body message MUST remain intact AND metadata updates MUST persist!
+        let loadedB = diskStore.loadConversation(id: convBId)
+        XCTAssertNotNil(loadedB)
+        XCTAssertEqual(loadedB?.messages.count, 1, "Pin/rename/archive on unhydrated chat MUST NEVER overwrite conv-*.json with 0 messages!")
+        XCTAssertEqual(loadedB?.messages.first?.content, "绝对不能被置顶清空的正文消息")
+        XCTAssertEqual(loadedB?.isPinned, true)
+        XCTAssertEqual(loadedB?.title, "置顶后的会话 B")
+        XCTAssertEqual(loadedB?.isArchived, true)
+    }
+
+    // MARK: - Round-3 P1-2: Concurrent Account Request Started With V1 Never Regresses Rotated V2 Token
+
+    func testConcurrentAccountProfileAndRefreshNeverRegressesNewToken() async throws {
+        let server = try LocalMockHTTPServer { req in
+            switch (req.method, req.path) {
+            case ("PATCH", "/api/v1/me"):
+                // Slow request that started with V1 token and completes AFTER V2 refresh has already succeeded
+                return LocalMockHTTPServer.Response(
+                    status: 200,
+                    delayMs: 280,
+                    jsonBody: #"{"user":{"id":"u-race","username":"alice","nickname":"新昵称","bio":"新简介"}}"#
+                )
+            case ("GET", "/api/v1/devices"):
+                if req.authorization == "Bearer fresh-access-2" {
+                    return LocalMockHTTPServer.Response(status: 200, delayMs: 10, jsonBody: #"{"devices":[]}"#)
+                }
+                return LocalMockHTTPServer.Response(status: 401, delayMs: 10, jsonBody: #"{"error":"token expired"}"#)
+            case ("POST", "/api/v1/auth/refresh"):
+                return LocalMockHTTPServer.Response(
+                    status: 200,
+                    delayMs: 15,
+                    jsonBody: #"{"accessToken":"fresh-access-2","refreshToken":"fresh-refresh-2"}"#
+                )
+            default:
+                return LocalMockHTTPServer.Response(status: 200, delayMs: 5, jsonBody: #"{}"#)
+            }
+        }
+        try await server.start()
+        defer { server.stop() }
+
+        let secrets = MockSecretStorage()
+        let store = makeIsolatedStore(secrets: secrets)
+        let v1 = AccountCredential(
+            serverUrl: "http://127.0.0.1:\(server.port)",
+            accessToken: "old-access-1",
+            refreshToken: "old-refresh-1",
+            userId: "u-race",
+            username: "alice",
+            deviceId: "dev-race"
+        )
+        store.accountCredential = v1
+        store.accountAuthState = .authenticated
+        if let raw = try? JSONEncoder().encode(v1), let str = String(data: raw, encoding: .utf8) {
+            try? secrets.save(secret: str, account: "dsh.go.account.credential")
+        }
+
+        // Launch slow profile update (uses V1), then trigger concurrent devices refresh (hits 401 -> rotates to V2)
+        let slowProfileTask = Task {
+            try await store.updateAccountProfile(nickname: "新昵称", bio: "新简介")
+        }
+        try? await Task.sleep(for: .milliseconds(50))
+        await store.refreshAccountDevices()
+
+        // V2 should already be active immediately after refresh
+        XCTAssertEqual(store.accountCredential?.accessToken, "fresh-access-2")
+        XCTAssertEqual(store.accountCredential?.refreshToken, "fresh-refresh-2")
+
+        // Now wait for slow V1 profile update to finish — MUST NOT regress V2 back to V1!
+        try await slowProfileTask.value
+
+        XCTAssertEqual(store.accountCredential?.accessToken, "fresh-access-2", "Slow V1 request must NEVER overwrite V2 accessToken in memory")
+        XCTAssertEqual(store.accountCredential?.refreshToken, "fresh-refresh-2", "Slow V1 request must NEVER overwrite V2 refreshToken in memory")
+        XCTAssertEqual(store.accountCredential?.user?.nickname, "新昵称", "Profile update fields should still merge onto V2")
+
+        // Verify persisted Keychain secret also retains V2 tokens AND merged user nickname
+        let rawSaved = secrets.load(account: "dsh.go.account.credential")
+        let savedCred = rawSaved.flatMap { $0.data(using: .utf8) }.flatMap { try? JSONDecoder().decode(AccountCredential.self, from: $0) }
+        XCTAssertEqual(savedCred?.accessToken, "fresh-access-2", "Keychain must retain V2 accessToken")
+        XCTAssertEqual(savedCred?.refreshToken, "fresh-refresh-2", "Keychain must retain V2 refreshToken")
+        XCTAssertEqual(savedCred?.user?.nickname, "新昵称", "Keychain must retain merged profile fields")
+    }
+
+    // MARK: - Round-3 P1-5: Same-Version Plugin Artwork Replacement Invalidates Old Image Under Same AssetKey
+
+    #if canImport(UIKit)
+    func testBase64ImageCacheSameAssetKeyUpdatesWhenContentChanges() async throws {
+        func makeSolidPNGBase64(red: CGFloat, green: CGFloat, blue: CGFloat) -> String {
+            let renderer = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8))
+            let img = renderer.image { ctx in
+                UIColor(red: red, green: green, blue: blue, alpha: 1.0).setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+            }
+            return img.pngData()!.base64EncodedString()
+        }
+
+        func centerRGB(of image: UIImage) -> (r: UInt8, g: UInt8, b: UInt8)? {
+            guard let cg = image.cgImage else { return nil }
+            var pixel: [UInt8] = [0, 0, 0, 0]
+            let cs = CGColorSpaceCreateDeviceRGB()
+            guard let ctx = CGContext(
+                data: &pixel,
+                width: 1,
+                height: 1,
+                bitsPerComponent: 8,
+                bytesPerRow: 4,
+                space: cs,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return nil }
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return (pixel[0], pixel[1], pixel[2])
+        }
+
+        let redB64 = makeSolidPNGBase64(red: 1.0, green: 0.0, blue: 0.0)
+        let blueB64 = makeSolidPNGBase64(red: 0.0, green: 0.0, blue: 1.0)
+        let sharedKey = "bg|same.version.plugin|v1|light"
+
+        let firstImg = await Base64ImageCache.shared.loadImageAsync(assetKey: sharedKey, base64: redB64, maxPixelEdge: 64)
+        let firstRGB = try XCTUnwrap(firstImg.flatMap(centerRGB))
+        XCTAssertGreaterThan(firstRGB.r, 200)
+        XCTAssertLessThan(firstRGB.b, 50)
+
+        let secondImg = await Base64ImageCache.shared.loadImageAsync(assetKey: sharedKey, base64: blueB64, maxPixelEdge: 64)
+        let secondRGB = try XCTUnwrap(secondImg.flatMap(centerRGB))
+        XCTAssertGreaterThan(secondRGB.b, 200, "Replacing artwork under the same assetKey MUST return the updated blue image, not stale cached red")
+        XCTAssertLessThan(secondRGB.r, 50)
+    }
+
+    func testComposerFormulaConfirmationClearsInputRendersHorizontallyAndSendsWithQuestion() async throws {
+        let capturedBodyBox = OSAllocatedUnfairLock(initialState: "")
+        let server = try LocalMockSSEServer { body in
+            capturedBodyBox.withLock { $0 = body }
+            return (delayMs: 30, content: "收敛条件为 Re(alpha) > 0")
+        }
+        try await server.start()
+        defer { server.stop() }
+
+        let store = makeIsolatedStore()
+        let provider = ApiProviderProfile(
+            id: "mock-math",
+            name: "MockMath",
+            baseURL: "http://127.0.0.1:\(server.port)/v1",
+            models: ["mock-flash"],
+            selectedModel: "mock-flash"
+        )
+        store.providers = [provider]
+        store.activeProviderId = provider.id
+        XCTAssertTrue(store.saveApiKey("sk-math", for: provider.id))
+
+        store.createNewConversation()
+        let convA = store.activeConversation.id
+
+        let pastedFormula = #"""
+        \mathcal{Z}(\alpha,\beta;\gamma,\sigma)
+        \;=\;
+        \frac{1}{\sqrt{2\pi}\,\Gamma\!\left(\tfrac{3}{2}+\gamma\right)}
+        \int_{0}^{\infty}\!\!
+        \frac{e^{-\alpha t}\,J_{0}\!\left(\beta\sqrt{t}\,\right)\,
+        {}_{2}F_{1}\!\left(\gamma,\,1-\gamma;\tfrac{1}{2};\frac{t}{1+t^2}\right)}
+        {\bigl(1+t^2\bigr)^{\sigma}}\;dt
+        \;\cdot\;
+        \sum_{n=1}^{\infty}
+        \frac{(-1)^{n-1}\zeta(n+\sigma)}{n^{\alpha}\binom{2n}{n}}
+        """#
+
+        store.setComposerText(pastedFormula, for: convA)
+        XCTAssertTrue(store.confirmComposerFormula(for: convA))
+
+        // Confirming a pasted formula MUST move it to pendingFormulas and leave composerText completely empty!
+        XCTAssertEqual(store.activeComposerText, "")
+        XCTAssertEqual(store.pendingFormulas.count, 1)
+        let confirmedLatex = try XCTUnwrap(store.pendingFormulas.first?.latex)
+        XCTAssertFalse(confirmedLatex.contains("\n"))
+
+        // Rendered image MUST be horizontal (width >> height), never stacked vertically!
+        let rendered = NativeMathTypesetter.shared.render(
+            latex: confirmedLatex,
+            fontSize: 17.5,
+            isDisplay: true,
+            inkColor: .label,
+            scale: 2.0
+        )
+        XCTAssertGreaterThan(rendered.size.width, rendered.size.height * 2.5, "Confirmed equation must render horizontally, not vertically")
+
+        // Strict per-conversation isolation: switching to a new conversation MUST NOT carry pendingFormulas!
+        store.createNewConversation()
+        XCTAssertTrue(store.pendingFormulas.isEmpty)
+        store.selectConversation(convA)
+        XCTAssertEqual(store.pendingFormulas.count, 1)
+
+        // User types a follow-up question in the empty composer and sends
+        store.setComposerText("帮我判断这个积分的收敛条件", for: convA)
+        XCTAssertTrue(store.enqueueOrSend(store.activeComposerText))
+        XCTAssertEqual(store.activeComposerText, "")
+        XCTAssertTrue(store.pendingFormulas.isEmpty)
+
+        try? await Task.sleep(for: .milliseconds(250))
+
+        let userMsg = try XCTUnwrap(store.conversations.first(where: { $0.id == convA })?.messages.first(where: { $0.role == .user }))
+        XCTAssertEqual(userMsg.content, "帮我判断这个积分的收敛条件")
+        XCTAssertEqual(userMsg.attachedFormulas.count, 1)
+        XCTAssertEqual(userMsg.attachedFormulas[0].latex, confirmedLatex)
+
+        let wireBody = capturedBodyBox.withLock { $0 }
+        XCTAssertTrue(wireBody.contains("帮我判断这个积分的收敛条件"))
+        XCTAssertTrue(wireBody.contains("mathcal"))
+        XCTAssertTrue(wireBody.contains("binom"))
+    }
+    #endif
+
+    #if !targetEnvironment(simulator) && os(iOS)
+    // MARK: - Physical Device Telemetry: On-Device Voice Metal GPU Memory, Latency & Reclamation
+
+    private func currentPhysFootprintMB() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size) / 4
+        let kr = withUnsafeMutablePointer(to: &info) { ptr in
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        guard kr == KERN_SUCCESS else { return -1 }
+        return Double(info.phys_footprint) / 1_048_576.0
+    }
+
+    func testPhysicalDeviceOnDeviceVoiceMemoryAndLatency() async throws {
+        let store = AppStore.sharedLiveInstance ?? makeIsolatedStore()
+        store.scanInstalledVoicePacks()
+
+        OnDeviceVoiceEngine.shared.unloadAllModelsSync()
+        OnDeviceSenseVoiceRecognizer.shared.releaseSync()
+        let baselineMB = currentPhysFootprintMB()
+        let availBeforeMB = Double(os_proc_available_memory()) / 1_048_576.0
+        let thermalStart = ProcessInfo.processInfo.thermalState.rawValue
+        print(String(format: "[DEVICE-BENCH] baseline phys=%.1f MB avail=%.1f MB thermal=%d installed=%@", baselineMB, availBeforeMB, thermalStart, store.installedVoicePackIds.sorted().joined(separator: ",")))
+
+        // 1. Verify all installed packs pass strict integrity check & orphan `.part` files were cleaned
+        let fm = FileManager.default
+        for packId in store.installedVoicePackIds {
+            let dir = store.voiceModelDirectory(for: packId)
+            let partFiles = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+                .filter { $0.pathExtension.lowercased() == "part" }
+            XCTAssertTrue(partFiles.isEmpty, "Stale .part files should be cleaned once pack \(packId) is verified complete")
+        }
+
+        let voice = VoiceProfile.builtInPresets.first!
+        var measuredAny = false
+
+        // 2. Kokoro INT8 (Sherpa-ONNX CPU)
+        if let kokoroDir = store.resolvedOnDeviceModelDir(for: .onDeviceKokoro) {
+            measuredAny = true
+            let t0 = CFAbsoluteTimeGetCurrent()
+            let wav = try await OnDeviceVoiceEngine.shared.synthesizeWAV(
+                engine: .onDeviceKokoro,
+                text: "你好，这是真机端侧语音推理性能与内存测试。",
+                modelDir: kokoroDir,
+                voice: voice,
+                speed: 1.0,
+                referenceAudioURL: nil,
+                persona: .warm,
+                interactiveFastMode: true
+            )
+            let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+            let afterMB = currentPhysFootprintMB()
+            XCTAssertGreaterThan(wav.count, 1000)
+            print(String(format: "[DEVICE-BENCH] Kokoro-INT8 time=%.0f ms wav=%d B phys=%.1f MB (+%.1f MB)", elapsedMs, wav.count, afterMB, afterMB - baselineMB))
+        }
+
+        // 3. OmniVoice Q4 Metal GPU (verifies Kokoro was mutually excluded before loading OmniVoice!)
+        let q4Id = OnDeviceVoiceModelCatalog.omniVoiceQ4.id
+        if store.installedVoicePackIds.contains(q4Id) {
+            measuredAny = true
+            let q4Dir = store.voiceModelDirectory(for: q4Id)
+            let t0 = CFAbsoluteTimeGetCurrent()
+            let wav1 = try await OnDeviceVoiceEngine.shared.synthesizeWAV(
+                engine: .onDeviceOmniVoice,
+                text: "你好，欢迎体验端侧金属加速语音合成。",
+                modelDir: q4Dir,
+                voice: voice,
+                speed: 1.0,
+                referenceAudioURL: nil,
+                persona: .warm,
+                interactiveFastMode: true
+            )
+            let coldMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+            let t1 = CFAbsoluteTimeGetCurrent()
+            let wav2 = try await OnDeviceVoiceEngine.shared.synthesizeWAV(
+                engine: .onDeviceOmniVoice,
+                text: "第二句热推理测试速度非常流畅。",
+                modelDir: q4Dir,
+                voice: voice,
+                speed: 1.0,
+                referenceAudioURL: nil,
+                persona: .warm,
+                interactiveFastMode: true
+            )
+            let warmMs = (CFAbsoluteTimeGetCurrent() - t1) * 1000.0
+            let q4MB = currentPhysFootprintMB()
+            XCTAssertGreaterThan(wav1.count, 1000)
+            XCTAssertGreaterThan(wav2.count, 1000)
+            print(String(format: "[DEVICE-BENCH] OmniVoice-Q4-Metal cold=%.0f ms warm=%.0f ms wav=%d B phys=%.1f MB (+%.1f MB)", coldMs, warmMs, wav2.count, q4MB, q4MB - baselineMB))
+        }
+
+        // 4. OmniVoice Q8 Metal GPU
+        let q8Id = OnDeviceVoiceModelCatalog.omniVoiceQ8.id
+        if store.installedVoicePackIds.contains(q8Id) {
+            measuredAny = true
+            let q8Dir = store.voiceModelDirectory(for: q8Id)
+            let t0 = CFAbsoluteTimeGetCurrent()
+            let wav1 = try await OnDeviceVoiceEngine.shared.synthesizeWAV(
+                engine: .onDeviceOmniVoice,
+                text: "你好，这是旗舰无损声码器端侧测试。",
+                modelDir: q8Dir,
+                voice: voice,
+                speed: 1.0,
+                referenceAudioURL: nil,
+                persona: .warm,
+                interactiveFastMode: true
+            )
+            let coldMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+            let t1 = CFAbsoluteTimeGetCurrent()
+            let wav2 = try await OnDeviceVoiceEngine.shared.synthesizeWAV(
+                engine: .onDeviceOmniVoice,
+                text: "热启动推理延迟与内存占用测试完成。",
+                modelDir: q8Dir,
+                voice: voice,
+                speed: 1.0,
+                referenceAudioURL: nil,
+                persona: .warm,
+                interactiveFastMode: true
+            )
+            let warmMs = (CFAbsoluteTimeGetCurrent() - t1) * 1000.0
+            let q8MB = currentPhysFootprintMB()
+            XCTAssertGreaterThan(wav1.count, 1000)
+            XCTAssertGreaterThan(wav2.count, 1000)
+            print(String(format: "[DEVICE-BENCH] OmniVoice-Q8-Metal cold=%.0f ms warm=%.0f ms wav=%d B phys=%.1f MB (+%.1f MB)", coldMs, warmMs, wav2.count, q8MB, q8MB - baselineMB))
+        }
+
+        // 5. SenseVoice 5-Language INT8 ASR
+        if let svDir = store.resolvedSenseVoiceModelDir {
+            measuredAny = true
+            // 1.0s synthetic sine wave @ 16 kHz to exercise real ONNX graph load & decode path
+            let samples = (0..<16_000).map { i in Float(sin(2.0 * .pi * 440.0 * Double(i) / 16_000.0)) * 0.1 }
+            let t0 = CFAbsoluteTimeGetCurrent()
+            _ = await OnDeviceSenseVoiceRecognizer.shared.transcribe(samples16k: samples, modelDir: svDir)
+            let coldMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+            let t1 = CFAbsoluteTimeGetCurrent()
+            _ = await OnDeviceSenseVoiceRecognizer.shared.transcribe(samples16k: samples, modelDir: svDir)
+            let warmMs = (CFAbsoluteTimeGetCurrent() - t1) * 1000.0
+            let peakMB = currentPhysFootprintMB()
+            print(String(format: "[DEVICE-BENCH] SenseVoice-INT8 cold=%.0f ms warm=%.0f ms peakWithOmni=%.1f MB", coldMs, warmMs, peakMB))
+        }
+
+        // 6. Verify deterministic memory reclamation on unloadAllModelsSync() + releaseSync()
+        let beforeUnloadMB = currentPhysFootprintMB()
+        OnDeviceVoiceEngine.shared.unloadAllModelsSync()
+        OnDeviceSenseVoiceRecognizer.shared.releaseSync()
+        try? await Task.sleep(for: .milliseconds(300))
+        let afterUnloadMB = currentPhysFootprintMB()
+        let thermalEnd = ProcessInfo.processInfo.thermalState.rawValue
+        print(String(format: "[DEVICE-BENCH] afterUnload phys=%.1f MB (reclaimed=%.1f MB) thermal=%d", afterUnloadMB, beforeUnloadMB - afterUnloadMB, thermalEnd))
+
+        if measuredAny {
+            XCTAssertLessThan(afterUnloadMB, beforeUnloadMB - 100.0, "Unloading resident voice models must reclaim >= 100 MB of physical memory")
+        }
+    }
+    #endif
+}

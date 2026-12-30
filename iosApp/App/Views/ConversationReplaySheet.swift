@@ -43,7 +43,7 @@ struct ConversationReplaySheet: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Button("显示全文") {
+                        Button(store.t("显示全文")) {
                             isPlaying = false
                             visibleChars = totalChars
                         }
@@ -111,11 +111,27 @@ struct ConversationReplaySheet: View {
                                 if msg.role == .user {
                                     HStack {
                                         Spacer(minLength: 44)
-                                        Text(msg.content)
-                                            .font(.body)
-                                            .padding(.horizontal, 14)
-                                            .padding(.vertical, 10)
-                                            .dshGlassCard(cornerRadius: 18, theme: store.visualTheme, tint: accentColor)
+                                        Group {
+                                            if MathMarkdownParser.containsMath(msg.content, detectBareLaTeX: true) {
+                                                MathRichTextView(
+                                                    text: msg.content,
+                                                    font: .body,
+                                                    basePointSize: 16,
+                                                    lineSpacing: 4,
+                                                    inkColor: .primary,
+                                                    interpretMarkdown: false,
+                                                    detectBareLaTeX: true,
+                                                    allowSelection: false,
+                                                    compactDisplayMath: true
+                                                )
+                                            } else {
+                                                Text(msg.content)
+                                                    .font(.body)
+                                            }
+                                        }
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 10)
+                                        .dshGlassCard(cornerRadius: 18, theme: store.visualTheme, tint: accentColor)
                                     }
                                 } else {
                                     VStack(alignment: .leading, spacing: 6) {
@@ -140,9 +156,25 @@ struct ConversationReplaySheet: View {
                                             .dshGlassCapsule(theme: store.visualTheme)
                                         }
                                         if !msg.content.isEmpty {
-                                            Text(msg.content + (isLastActive ? " ▍" : ""))
-                                                .font(.body)
+                                            let displayText = msg.content + (isLastActive ? " ▍" : "")
+                                            if MathMarkdownParser.containsMath(msg.content, allowUnclosedTrailing: isLastActive) {
+                                                MathRichTextView(
+                                                    text: displayText,
+                                                    font: .body,
+                                                    basePointSize: 16,
+                                                    lineSpacing: 4.5,
+                                                    inkColor: .primary,
+                                                    interpretMarkdown: true,
+                                                    allowUnclosedTrailing: isLastActive,
+                                                    allowSelection: false,
+                                                    compactDisplayMath: true
+                                                )
                                                 .frame(maxWidth: .infinity, alignment: .leading)
+                                            } else {
+                                                Text(displayText)
+                                                    .font(.body)
+                                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                            }
                                         }
                                     }
                                 }
@@ -156,7 +188,7 @@ struct ConversationReplaySheet: View {
                         store.selectConversation(conversation.id)
                         dismiss()
                     } label: {
-                        Text("接着聊")
+                        Text(store.t("接着聊"))
                             .font(.headline)
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)

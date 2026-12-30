@@ -81,8 +81,43 @@ public struct AccountDevice: Codable, Sendable, Equatable, Identifiable {
     public let online: Bool
     public let remote: AccountRemoteComputer?
 
+    public init(
+        id: String,
+        kind: String,
+        name: String,
+        platform: String,
+        createdAt: Int64 = 0,
+        lastSeenAt: Int64 = 0,
+        online: Bool = false,
+        remote: AccountRemoteComputer? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.name = name
+        self.platform = platform
+        self.createdAt = createdAt
+        self.lastSeenAt = lastSeenAt
+        self.online = online
+        self.remote = remote
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "android"
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        platform = try c.decodeIfPresent(String.self, forKey: .platform) ?? ""
+        createdAt = try c.decodeIfPresent(Int64.self, forKey: .createdAt) ?? 0
+        lastSeenAt = try c.decodeIfPresent(Int64.self, forKey: .lastSeenAt) ?? 0
+        online = try c.decodeIfPresent(Bool.self, forKey: .online) ?? false
+        remote = try c.decodeIfPresent(AccountRemoteComputer.self, forKey: .remote)
+    }
+
     public var isComputer: Bool {
-        kind.lowercased() == "desktop" || remote != nil || platform.lowercased().contains("win") || platform.lowercased().contains("mac") || platform.lowercased().contains("linux")
+        let k = kind.lowercased()
+        let p = platform.lowercased()
+        return k == "pc" || k == "desktop" || remote != nil
+            || p.contains("win") || p.contains("mac") || p.contains("darwin") || p.contains("linux") || p.contains("desktop")
     }
 }
 
@@ -131,15 +166,63 @@ public struct AccountProof: Codable, Sendable {
     public let expiresIn: Int
 }
 
+public struct AccountLoginQR: Sendable, Equatable {
+    public let serverUrl: String
+    public let id: String
+    public let scanToken: String
+
+    public init(serverUrl: String, id: String, scanToken: String) {
+        self.serverUrl = serverUrl
+        self.id = id
+        self.scanToken = scanToken
+    }
+
+    /// Parses desktop account login QR (`dsharness-go://account-login?v=1&id=...&token=...&server=...`).
+    public static func parse(_ raw: String) -> AccountLoginQR? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count <= 2048,
+              trimmed.hasPrefix("dsharness-go://account-login?"),
+              let comps = URLComponents(string: trimmed),
+              comps.fragment == nil,
+              comps.user == nil,
+              comps.password == nil,
+              comps.port == nil,
+              comps.path.isEmpty,
+              let items = comps.queryItems else {
+            return nil
+        }
+        var map: [String: String] = [:]
+        for item in items {
+            guard let val = item.value, map[item.name] == nil else { return nil }
+            map[item.name] = val
+        }
+        guard Set(map.keys) == Set(["v", "id", "token", "server"]),
+              map["v"] == "1",
+              let id = map["id"], !id.isEmpty,
+              let token = map["token"], !token.isEmpty,
+              let serverRaw = map["server"],
+              let server = try? AccountClient.normalizeServerURL(serverRaw) else {
+            return nil
+        }
+        return AccountLoginQR(serverUrl: server, id: id, scanToken: token)
+    }
+}
+
 public struct AccountQRLoginPreview: Codable, Sendable, Equatable, Identifiable {
-    public var id: String { token }
+    public var id: String { "\(qrId):\(token)" }
+    public let qrId: String
     public let token: String
     public let deviceName: String
     public let platform: String
     public let confirmCode: String
     public let expiresIn: Int
 
-    public init(token: String, deviceName: String, platform: String, confirmCode: String, expiresIn: Int) {
+    enum CodingKeys: String, CodingKey {
+        case qrId, id, token, deviceName, computerName, platform, confirmCode, confirmationCode, expiresIn, expiresAt
+    }
+
+    public init(qrId: String = "", token: String, deviceName: String, platform: String = "Desktop", confirmCode: String, expiresIn: Int = 120) {
+        self.qrId = qrId
         self.token = token
         self.deviceName = deviceName
         self.platform = platform
@@ -149,11 +232,61 @@ public struct AccountQRLoginPreview: Codable, Sendable, Equatable, Identifiable 
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        qrId = try c.decodeIfPresent(String.self, forKey: .qrId)
+            ?? (try c.decodeIfPresent(String.self, forKey: .id))
+            ?? ""
         token = try c.decodeIfPresent(String.self, forKey: .token) ?? ""
-        deviceName = try c.decodeIfPresent(String.self, forKey: .deviceName) ?? "桌面端设备"
+        deviceName = try c.decodeIfPresent(String.self, forKey: .computerName)
+            ?? (try c.decodeIfPresent(String.self, forKey: .deviceName))
+            ?? "桌面端设备"
         platform = try c.decodeIfPresent(String.self, forKey: .platform) ?? "Desktop"
-        confirmCode = try c.decodeIfPresent(String.self, forKey: .confirmCode) ?? "----"
-        expiresIn = try c.decodeIfPresent(Int.self, forKey: .expiresIn) ?? 120
+        confirmCode = try c.decodeIfPresent(String.self, forKey: .confirmationCode)
+            ?? (try c.decodeIfPresent(String.self, forKey: .confirmCode))
+            ?? "----"
+        if let expIn = try c.decodeIfPresent(Int.self, forKey: .expiresIn) {
+            expiresIn = expIn
+        } else if let expAt = try c.decodeIfPresent(Int64.self, forKey: .expiresAt) {
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+            expiresIn = max(0, Int((expAt - nowMs) / 1000))
+        } else {
+            expiresIn = 120
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(qrId, forKey: .qrId)
+        try c.encode(token, forKey: .token)
+        try c.encode(deviceName, forKey: .deviceName)
+        try c.encode(platform, forKey: .platform)
+        try c.encode(confirmCode, forKey: .confirmCode)
+        try c.encode(expiresIn, forKey: .expiresIn)
+    }
+}
+
+public enum AccountAuthState: String, Codable, Sendable, Equatable {
+    case signedOut
+    case restoring
+    case authenticated
+    case offlineUnverified
+    case expiredReauthRequired
+}
+
+/// Display-only identity metadata retained after expiry so the UI can remind the user which
+/// account needs re-authentication without conferring any authenticated capability.
+public struct AccountDisplayHint: Codable, Sendable, Equatable {
+    public let serverUrl: String
+    public let userId: String
+    public let username: String
+    public let nickname: String
+    public let email: String
+
+    public init(from credential: AccountCredential) {
+        self.serverUrl = credential.serverUrl
+        self.userId = credential.userId
+        self.username = credential.username
+        self.nickname = credential.user?.nickname ?? credential.username
+        self.email = credential.user?.email ?? ""
     }
 }
 
@@ -162,28 +295,131 @@ public enum AccountClientError: Error, LocalizedError, Equatable {
     case sessionExpired
     case httpError(Int, String)
 
+    public var isExplicitAuthRejection: Bool {
+        switch self {
+        case .sessionExpired:
+            return true
+        case let .httpError(status, code):
+            if status == 401 { return true }
+            if status == 403 {
+                let lower = code.lowercased()
+                return lower.contains("token") || lower.contains("session") || lower.contains("auth") || lower.contains("revoked")
+            }
+            return false
+        case .invalidServerURL:
+            return false
+        }
+    }
+
     public var errorDescription: String? {
         switch self {
         case .invalidServerURL: return "账号服务器地址必须使用有效的 HTTPS 地址。"
-        case .sessionExpired: return "登录状态已过期，请重新登录账号。"
+        case .sessionExpired: return "登录已过期，请重新登录"
         case let .httpError(status, code):
             switch code {
-            case "invalid_credentials": return "账号或密码不正确，请核对后重试。"
+            case "authentication_failed", "invalid_credentials": return "账号或密码不正确，请核对后重试。"
             case "user_exists", "email_taken", "username_taken": return "该用户名或邮箱已被注册。"
-            case "invalid_code", "code_expired": return "验证码无效或已过期，请重新获取。"
+            case "invalid_code", "code_expired", "verification_required": return "验证码无效、未验证或已过期，请重新获取。"
+            case "field_invalid": return "输入格式不符合要求，请检查用户名、邮箱或密码。"
+            case "rate_limited", "too_many_requests": return "操作过于频繁，请稍后再试。"
+            case "email_unverified": return "该账号尚未完成邮箱验证。"
+            case "qr_expired": return "登录二维码已过期，请在电脑端刷新后重试。"
+            case "qr_invalid": return "无法识别该登录二维码。"
+            case "qr_server_mismatch": return "该二维码属于其他账号服务器，已拒绝批准。"
+            case "account_not_found", "user_not_found": return "该账号不存在，请检查或先注册。"
             default: return "账号服务返回错误（HTTP \(status) · \(code)）"
             }
         }
     }
 }
 
-/// Native iOS client matching Android `AccountClient.kt` & `AccountRepository.kt` (with 401 refresh & QR approval).
+/// Native iOS client matching Android `AccountClient.kt` & `AccountRepository.kt` (with serialized 401 refresh & QR approval).
 public actor AccountClient {
     public static let defaultServer = "https://api.azusan.art/dsh-go-account"
     private let session: URLSession
+    /// Serializes single-use refresh token rotation per `(serverUrl, userId)` so concurrent calls never double-spend a refresh token.
+    private var latestCredentials: [String: AccountCredential] = [:]
+    private var inFlightRefresh: [String: Task<AccountCredential, Error>] = [:]
+    /// Monotonic invalidation epoch per session key so late in-flight responses from before logout/switch can never write back stale tokens.
+    private var sessionEpochs: [String: UInt64] = [:]
+    /// Monotonic token rotation revision per session key so a slow concurrent request started with token V1
+    /// can NEVER overwrite a newer token V2 rotated by another request in the same login session!
+    private var tokenRevisions: [String: UInt64] = [:]
+    private var globalEpoch: UInt64 = 0
 
     public init(session: URLSession = .shared) {
         self.session = session
+    }
+
+    private func sessionKey(serverUrl: String, userId: String) -> String {
+        "\(serverUrl)|\(userId)"
+    }
+
+    private func sessionKey(for credential: AccountCredential) -> String {
+        sessionKey(serverUrl: credential.serverUrl, userId: credential.userId)
+    }
+
+    public func clearCachedSession(for userId: String, serverUrl: String? = nil) {
+        if let serverUrl {
+            let key = sessionKey(serverUrl: serverUrl, userId: userId)
+            sessionEpochs[key, default: 0] &+= 1
+            tokenRevisions[key, default: 0] &+= 1
+            latestCredentials.removeValue(forKey: key)
+            inFlightRefresh.removeValue(forKey: key)?.cancel()
+        } else {
+            let suffix = "|\(userId)"
+            let matchingKeys = Set(latestCredentials.keys)
+                .union(inFlightRefresh.keys)
+                .union(sessionEpochs.keys)
+                .filter { $0.hasSuffix(suffix) }
+            for key in matchingKeys {
+                sessionEpochs[key, default: 0] &+= 1
+                tokenRevisions[key, default: 0] &+= 1
+                latestCredentials.removeValue(forKey: key)
+                inFlightRefresh.removeValue(forKey: key)?.cancel()
+            }
+        }
+    }
+
+    public func clearAllCachedSessions() {
+        globalEpoch &+= 1
+        for key in Set(latestCredentials.keys).union(inFlightRefresh.keys).union(sessionEpochs.keys) {
+            sessionEpochs[key, default: 0] &+= 1
+            tokenRevisions[key, default: 0] &+= 1
+        }
+        latestCredentials.removeAll()
+        for task in inFlightRefresh.values { task.cancel() }
+        inFlightRefresh.removeAll()
+    }
+
+    /// Commits or resolves the authoritative non-regressing credential for `key`.
+    /// If another concurrent request rotated the token to a newer revision (`tokenRevisions[key] != startTokenRevision`)
+    /// while this non-refresh request was in flight, preserves the newer tokens and only merges updated profile fields.
+    private func resolveNonRegressingCredential(
+        key: String,
+        candidate: AccountCredential,
+        startEpoch: UInt64,
+        startGlobal: UInt64,
+        startTokenRevision: UInt64,
+        didRotate: Bool
+    ) -> AccountCredential {
+        guard sessionEpochs[key, default: 0] == startEpoch && globalEpoch == startGlobal else {
+            return candidate
+        }
+        if !didRotate,
+           tokenRevisions[key, default: 0] != startTokenRevision,
+           var newer = latestCredentials[key] {
+            if let user = candidate.user {
+                newer.user = user
+                latestCredentials[key] = newer
+            }
+            return newer
+        }
+        if didRotate {
+            tokenRevisions[key, default: 0] &+= 1
+        }
+        latestCredentials[key] = candidate
+        return candidate
     }
 
     public static func normalizeServerURL(_ value: String) throws -> String {
@@ -216,17 +452,35 @@ public actor AccountClient {
         return nil
     }
 
-    public func login(serverUrl: String = defaultServer, account: String, password: String, deviceName: String = "iPhone") async throws -> AccountCredential {
+    public func login(
+        serverUrl: String = defaultServer,
+        account: String,
+        password: String,
+        deviceName: String = "iPhone",
+        stableId: String? = nil
+    ) async throws -> AccountCredential {
         let base = try Self.normalizeServerURL(serverUrl)
-        let data = try await send(base: base, path: "/api/v1/auth/login", method: "POST", token: nil, body: [
+        // Server & desktop plugin strictly enforce kind in ("pc", "android") for mobile/PC devices.
+        var payload: [String: Any] = [
             "account": account.trimmingCharacters(in: .whitespacesAndNewlines),
             "password": password,
             "deviceName": deviceName,
-            "kind": "ios",
+            "kind": "android",
             "platform": "ios",
-        ])
+        ]
+        if let stableId, !stableId.isEmpty {
+            payload["stableId"] = stableId
+        }
+        let data: Data
+        do {
+            data = try await send(base: base, path: "/api/v1/auth/login", method: "POST", token: nil, body: payload)
+        } catch let AccountClientError.httpError(status, code) where status == 400 && code == "field_invalid" {
+            // Fallback in case server also restricts platform string to "android"
+            payload["platform"] = "android"
+            data = try await send(base: base, path: "/api/v1/auth/login", method: "POST", token: nil, body: payload)
+        }
         let res = try JSONDecoder().decode(AccountSessionResponse.self, from: data)
-        return AccountCredential(
+        let cred = AccountCredential(
             serverUrl: base,
             accessToken: res.accessToken,
             refreshToken: res.refreshToken,
@@ -235,6 +489,11 @@ public actor AccountClient {
             deviceId: res.device.id,
             user: res.user
         )
+        let key = sessionKey(for: cred)
+        sessionEpochs[key, default: 0] &+= 1
+        tokenRevisions[key, default: 0] &+= 1
+        latestCredentials[key] = cred
+        return cred
     }
 
     public func refresh(credential: AccountCredential) async throws -> AccountCredential {
@@ -276,23 +535,41 @@ public actor AccountClient {
         return try JSONDecoder().decode(AccountProof.self, from: data)
     }
 
-    public func register(serverUrl: String = defaultServer, username: String, email: String, password: String, nickname: String?, proof: String, deviceName: String = "iPhone") async throws -> AccountCredential {
+    public func register(
+        serverUrl: String = defaultServer,
+        username: String,
+        email: String,
+        password: String,
+        nickname: String?,
+        proof: String,
+        deviceName: String = "iPhone",
+        stableId: String? = nil
+    ) async throws -> AccountCredential {
         let base = try Self.normalizeServerURL(serverUrl)
         var payload: [String: Any] = [
             "username": username.trimmingCharacters(in: .whitespacesAndNewlines),
             "email": email.trimmingCharacters(in: .whitespacesAndNewlines),
             "password": password,
             "proof": proof,
-            "kind": "ios",
+            "kind": "android",
             "platform": "ios",
             "deviceName": deviceName,
         ]
+        if let stableId, !stableId.isEmpty {
+            payload["stableId"] = stableId
+        }
         if let nickname, !nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             payload["nickname"] = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        let data = try await send(base: base, path: "/api/v1/auth/register", method: "POST", token: nil, body: payload)
+        let data: Data
+        do {
+            data = try await send(base: base, path: "/api/v1/auth/register", method: "POST", token: nil, body: payload)
+        } catch let AccountClientError.httpError(status, code) where status == 400 && code == "field_invalid" {
+            payload["platform"] = "android"
+            data = try await send(base: base, path: "/api/v1/auth/register", method: "POST", token: nil, body: payload)
+        }
         let res = try JSONDecoder().decode(AccountSessionResponse.self, from: data)
-        return AccountCredential(
+        let cred = AccountCredential(
             serverUrl: base,
             accessToken: res.accessToken,
             refreshToken: res.refreshToken,
@@ -301,6 +578,11 @@ public actor AccountClient {
             deviceId: res.device.id,
             user: res.user
         )
+        let key = sessionKey(for: cred)
+        sessionEpochs[key, default: 0] &+= 1
+        tokenRevisions[key, default: 0] &+= 1
+        latestCredentials[key] = cred
+        return cred
     }
 
     public func resetPassword(serverUrl: String = defaultServer, email: String, password: String, proof: String) async throws {
@@ -328,45 +610,116 @@ public actor AccountClient {
     }
 
     public func uploadAvatar(credential: AccountCredential, jpegData: Data) async throws -> AccountCredential {
-        guard let url = URL(string: credential.serverUrl + "/api/v1/me/avatar") else { throw AccountClientError.invalidServerURL }
-        var cred = credential
-        for attempt in 0..<2 {
-            var req = URLRequest(url: url)
-            req.httpMethod = "PUT"
-            req.timeoutInterval = 20
-            req.setValue("Bearer \(cred.accessToken)", forHTTPHeaderField: "Authorization")
-            req.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
-            req.httpBody = jpegData
-            let (data, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-            if http.statusCode == 401 && attempt == 0 {
-                cred = try await refresh(credential: cred)
-                continue
-            }
-            guard (200..<300).contains(http.statusCode) else {
-                throw AccountClientError.httpError(http.statusCode, String(data: data, encoding: .utf8) ?? "upload_failed")
-            }
-            return cred
+        // Wire protocol matches Android AccountClient.kt: PUT /api/v1/me/avatar with JSON {"data": "<base64>"}
+        struct Envelope: Decodable { let user: AccountUser? }
+        let (data, updated) = try await authedSend(credential: credential, path: "/api/v1/me/avatar", method: "PUT", body: [
+            "data": jpegData.base64EncodedString(),
+        ])
+        var result = updated
+        if let user = (try? JSONDecoder().decode(Envelope.self, from: data))?.user {
+            result.user = user
         }
-        throw AccountClientError.sessionExpired
+        return result
+    }
+
+    public struct AvatarFetchResult: Sendable {
+        public let data: Data?
+        public let updatedCredential: AccountCredential
+        public let notFound: Bool
+        public let sessionExpired: Bool
+
+        public init(data: Data?, updatedCredential: AccountCredential, notFound: Bool, sessionExpired: Bool = false) {
+            self.data = data
+            self.updatedCredential = updatedCredential
+            self.notFound = notFound
+            self.sessionExpired = sessionExpired
+        }
+    }
+
+    /// Fetches the user's avatar image with automatic single-flight 401 token refresh so avatars never disappear after 15-min access token expiry.
+    public func fetchAvatarDataWithRefresh(credential: AccountCredential) async -> AvatarFetchResult {
+        let key = sessionKey(for: credential)
+        let startEpoch = sessionEpochs[key, default: 0]
+        let startGlobal = globalEpoch
+        var startTokenRev = tokenRevisions[key, default: 0]
+        var effective = latestCredentials[key] ?? credential
+        for attempt in 0..<2 {
+            var urlStr = effective.serverUrl + "/api/v1/me/avatar"
+            if let v = effective.user?.avatarVersion, !v.isEmpty,
+               let encoded = v.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+                urlStr += "?v=\(encoded)"
+            }
+            guard let url = URL(string: urlStr) else {
+                return AvatarFetchResult(data: nil, updatedCredential: effective, notFound: false)
+            }
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 15
+            req.setValue("Bearer \(effective.accessToken)", forHTTPHeaderField: "Authorization")
+            req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+            guard let (data, resp) = try? await session.data(for: req),
+                  let http = resp as? HTTPURLResponse else {
+                return AvatarFetchResult(data: nil, updatedCredential: effective, notFound: false)
+            }
+            if http.statusCode == 401 {
+                if attempt == 0 {
+                    do {
+                        let refreshed = try await serializedRefresh(
+                            for: effective,
+                            key: key,
+                            startEpoch: startEpoch,
+                            startGlobal: startGlobal,
+                            startTokenRevision: startTokenRev
+                        )
+                        effective = refreshed
+                        startTokenRev = tokenRevisions[key, default: 0]
+                        continue
+                    } catch let err as AccountClientError where err.isExplicitAuthRejection {
+                        return AvatarFetchResult(data: nil, updatedCredential: effective, notFound: false, sessionExpired: true)
+                    } catch {
+                        return AvatarFetchResult(data: nil, updatedCredential: effective, notFound: false, sessionExpired: false)
+                    }
+                } else {
+                    if sessionEpochs[key, default: 0] == startEpoch && globalEpoch == startGlobal {
+                        latestCredentials.removeValue(forKey: key)
+                    }
+                    return AvatarFetchResult(data: nil, updatedCredential: effective, notFound: false, sessionExpired: true)
+                }
+            }
+            if http.statusCode == 404 {
+                let latest = resolveNonRegressingCredential(
+                    key: key,
+                    candidate: effective,
+                    startEpoch: startEpoch,
+                    startGlobal: startGlobal,
+                    startTokenRevision: startTokenRev,
+                    didRotate: false
+                )
+                return AvatarFetchResult(data: nil, updatedCredential: latest, notFound: true)
+            }
+            if (200..<300).contains(http.statusCode), !data.isEmpty {
+                let latest = resolveNonRegressingCredential(
+                    key: key,
+                    candidate: effective,
+                    startEpoch: startEpoch,
+                    startGlobal: startGlobal,
+                    startTokenRevision: startTokenRev,
+                    didRotate: false
+                )
+                return AvatarFetchResult(data: data, updatedCredential: latest, notFound: false)
+            }
+            return AvatarFetchResult(data: nil, updatedCredential: effective, notFound: false)
+        }
+        return AvatarFetchResult(data: nil, updatedCredential: effective, notFound: false)
     }
 
     public func fetchAvatarData(credential: AccountCredential) async -> Data? {
-        guard let url = URL(string: credential.serverUrl + "/api/v1/me/avatar") else { return nil }
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 15
-        req.setValue("Bearer \(credential.accessToken)", forHTTPHeaderField: "Authorization")
-        guard let (data, resp) = try? await session.data(for: req),
-              let http = resp as? HTTPURLResponse,
-              (200..<300).contains(http.statusCode),
-              !data.isEmpty else { return nil }
-        return data
+        await fetchAvatarDataWithRefresh(credential: credential).data
     }
 
     public func changePassword(credential: AccountCredential, currentPassword: String, newPassword: String) async throws -> AccountCredential {
         let (_, updated) = try await authedSend(credential: credential, path: "/api/v1/me/password", method: "POST", body: [
             "currentPassword": currentPassword,
-            "newPassword": newPassword,
+            "password": newPassword,
         ])
         return updated
     }
@@ -383,17 +736,32 @@ public actor AccountClient {
         return updated
     }
 
-    public func previewQRLogin(credential: AccountCredential, qrToken: String) async throws -> (preview: AccountQRLoginPreview, updatedCredential: AccountCredential) {
-        let (data, updated) = try await authedSend(credential: credential, path: "/api/v1/auth/qr/preview", method: "POST", body: ["token": qrToken])
-        var preview = try JSONDecoder().decode(AccountQRLoginPreview.self, from: data)
-        if preview.token.isEmpty {
-            preview = AccountQRLoginPreview(token: qrToken, deviceName: preview.deviceName, platform: preview.platform, confirmCode: preview.confirmCode, expiresIn: preview.expiresIn)
+    public func previewQRLogin(credential: AccountCredential, qr: AccountLoginQR) async throws -> (preview: AccountQRLoginPreview, updatedCredential: AccountCredential) {
+        guard qr.serverUrl == credential.serverUrl else {
+            throw AccountClientError.httpError(400, "qr_server_mismatch")
         }
+        let (data, updated) = try await authedSend(credential: credential, path: "/api/v1/auth/qr/preview", method: "POST", body: [
+            "id": qr.id,
+            "scanToken": qr.scanToken,
+        ])
+        let decoded = try JSONDecoder().decode(AccountQRLoginPreview.self, from: data)
+        let preview = AccountQRLoginPreview(
+            qrId: qr.id,
+            token: qr.scanToken,
+            deviceName: decoded.deviceName,
+            platform: decoded.platform,
+            confirmCode: decoded.confirmCode,
+            expiresIn: decoded.expiresIn
+        )
         return (preview, updated)
     }
 
-    public func confirmQRLogin(credential: AccountCredential, qrToken: String) async throws -> AccountCredential {
-        let (_, updated) = try await authedSend(credential: credential, path: "/api/v1/auth/qr/confirm", method: "POST", body: ["token": qrToken])
+    public func confirmQRLogin(credential: AccountCredential, qrId: String, scanToken: String, approve: Bool = true) async throws -> AccountCredential {
+        let (_, updated) = try await authedSend(credential: credential, path: "/api/v1/auth/qr/confirm", method: "POST", body: [
+            "id": qrId,
+            "scanToken": scanToken,
+            "approve": approve,
+        ])
         return updated
     }
 
@@ -437,14 +805,99 @@ public actor AccountClient {
         }
     }
 
-    private func authedSend(credential: AccountCredential, path: String, method: String, body: [String: Any]?) async throws -> (Data, AccountCredential) {
+    private func serializedRefresh(
+        for credential: AccountCredential,
+        key: String,
+        startEpoch: UInt64,
+        startGlobal: UInt64,
+        startTokenRevision: UInt64
+    ) async throws -> AccountCredential {
+        if tokenRevisions[key, default: 0] > startTokenRevision,
+           let cached = latestCredentials[key],
+           !cached.accessToken.isEmpty {
+            return cached
+        }
+        if let cached = latestCredentials[key],
+           cached.accessToken != credential.accessToken,
+           !cached.accessToken.isEmpty {
+            return cached
+        }
+        if let existingTask = inFlightRefresh[key] {
+            return try await existingTask.value
+        }
+        let task = Task<AccountCredential, Error> {
+            do {
+                return try await self.refresh(credential: credential)
+            } catch let err as AccountClientError where err.isExplicitAuthRejection {
+                throw AccountClientError.sessionExpired
+            }
+        }
+        inFlightRefresh[key] = task
+        defer {
+            inFlightRefresh.removeValue(forKey: key)
+        }
         do {
-            let data = try await send(base: credential.serverUrl, path: path, method: method, token: credential.accessToken, body: body)
-            return (data, credential)
+            let refreshed = try await task.value
+            return resolveNonRegressingCredential(
+                key: key,
+                candidate: refreshed,
+                startEpoch: startEpoch,
+                startGlobal: startGlobal,
+                startTokenRevision: startTokenRevision,
+                didRotate: true
+            )
+        } catch let err as AccountClientError where err.isExplicitAuthRejection {
+            if sessionEpochs[key, default: 0] == startEpoch && globalEpoch == startGlobal && tokenRevisions[key, default: 0] == startTokenRevision {
+                latestCredentials.removeValue(forKey: key)
+            }
+            throw AccountClientError.sessionExpired
+        }
+    }
+
+    private func authedSend(credential: AccountCredential, path: String, method: String, body: [String: Any]?) async throws -> (Data, AccountCredential) {
+        let key = sessionKey(for: credential)
+        let startEpoch = sessionEpochs[key, default: 0]
+        let startGlobal = globalEpoch
+        let startTokenRev = tokenRevisions[key, default: 0]
+        let effective = latestCredentials[key] ?? credential
+        do {
+            let data = try await send(base: effective.serverUrl, path: path, method: method, token: effective.accessToken, body: body)
+            // Never overwrite a newer token V2 rotated concurrently by another request!
+            let authoritative = resolveNonRegressingCredential(
+                key: key,
+                candidate: effective,
+                startEpoch: startEpoch,
+                startGlobal: startGlobal,
+                startTokenRevision: startTokenRev,
+                didRotate: false
+            )
+            return (data, authoritative)
         } catch let AccountClientError.httpError(status, _) where status == 401 {
-            let refreshed = try await refresh(credential: credential)
-            let data = try await send(base: refreshed.serverUrl, path: path, method: method, token: refreshed.accessToken, body: body)
-            return (data, refreshed)
+            let refreshed = try await serializedRefresh(
+                for: effective,
+                key: key,
+                startEpoch: startEpoch,
+                startGlobal: startGlobal,
+                startTokenRevision: startTokenRev
+            )
+            let postRefreshRev = tokenRevisions[key, default: 0]
+            do {
+                let data = try await send(base: refreshed.serverUrl, path: path, method: method, token: refreshed.accessToken, body: body)
+                let authoritative = resolveNonRegressingCredential(
+                    key: key,
+                    candidate: refreshed,
+                    startEpoch: startEpoch,
+                    startGlobal: startGlobal,
+                    startTokenRevision: postRefreshRev,
+                    didRotate: false
+                )
+                return (data, authoritative)
+            } catch let retryErr as AccountClientError where retryErr.isExplicitAuthRejection {
+                if sessionEpochs[key, default: 0] == startEpoch && globalEpoch == startGlobal && tokenRevisions[key, default: 0] == postRefreshRev {
+                    latestCredentials.removeValue(forKey: key)
+                }
+                throw AccountClientError.sessionExpired
+            }
         }
     }
 

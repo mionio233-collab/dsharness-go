@@ -16,6 +16,7 @@ public enum ApiProtocolKind: String, Codable, Sendable, CaseIterable, Identifiab
 public enum ModelVendorBrand: String, Codable, Sendable, CaseIterable {
     case deepseek
     case openai
+    case claude
     case anthropic
     case google
     case qwen
@@ -52,7 +53,8 @@ public enum ModelVendorBrand: String, Codable, Sendable, CaseIterable {
     private static func detectSingle(_ raw: String) -> ModelVendorBrand? {
         let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !lower.isEmpty else { return nil }
-        if lower.contains("claude") || lower.contains("anthropic") || lower.contains("haiku") || lower.contains("sonnet") || lower.contains("opus") { return .anthropic }
+        if lower.contains("claude") || lower.contains("haiku") || lower.contains("sonnet") || lower.contains("opus") { return .claude }
+        if lower.contains("anthropic") { return .anthropic }
         if lower.contains("glm") || lower.contains("zhipu") || lower.contains("chatglm") || lower.contains("bigmodel") { return .zhipu }
         if lower.contains("deepseek") || lower.contains("v4.1") || lower.contains("v3.1") || lower.contains("r1") { return .deepseek }
         if lower.contains("gpt") || lower.contains("openai") || lower.contains("chatgpt") || lower.contains("codex")
@@ -70,10 +72,31 @@ public enum ModelVendorBrand: String, Codable, Sendable, CaseIterable {
         return nil
     }
 
+    public var displayName: String {
+        switch self {
+        case .deepseek: return "DeepSeek"
+        case .openai: return "OpenAI"
+        case .claude: return "Claude"
+        case .anthropic: return "Anthropic"
+        case .google: return "Google"
+        case .qwen: return "Qwen"
+        case .zhipu: return "Zhipu GLM"
+        case .kimi: return "Kimi"
+        case .minimax: return "MiniMax"
+        case .meta: return "Meta"
+        case .microsoft: return "Microsoft"
+        case .huggingface: return "Hugging Face"
+        case .mistral: return "Mistral"
+        case .xai: return "xAI"
+        case .generic: return "其他"
+        }
+    }
+
     public var shortBadge: String {
         switch self {
         case .deepseek: return "DS"
         case .openai: return "OA"
+        case .claude: return "Cl"
         case .anthropic: return "A\\"
         case .google: return "G"
         case .qwen: return "Q"
@@ -93,6 +116,7 @@ public enum ModelVendorBrand: String, Codable, Sendable, CaseIterable {
         switch self {
         case .deepseek: return 0x3B82F6
         case .openai: return 0x10A37F
+        case .claude: return 0xD97757
         case .anthropic: return 0xD97757
         case .google: return 0x4285F4
         case .qwen: return 0x6366F1
@@ -138,7 +162,7 @@ public struct ApiProviderProfile: Identifiable, Codable, Sendable, Equatable, Ha
         self.baseURL = baseURL
         self.protocolKind = protocolKind
         self.models = models
-        self.selectedModel = selectedModel ?? models.first ?? "deepseek-chat"
+        self.selectedModel = selectedModel ?? models.first ?? ""
         self.contextWindowLabel = contextWindowLabel
         self.modelContextWindows = modelContextWindows
     }
@@ -149,8 +173,8 @@ public struct ApiProviderProfile: Identifiable, Codable, Sendable, Equatable, Ha
         name = try c.decode(String.self, forKey: .name)
         baseURL = try c.decode(String.self, forKey: .baseURL)
         protocolKind = try c.decodeIfPresent(ApiProtocolKind.self, forKey: .protocolKind) ?? .openAICompatible
-        models = try c.decodeIfPresent([String].self, forKey: .models) ?? ["deepseek-chat"]
-        selectedModel = try c.decodeIfPresent(String.self, forKey: .selectedModel) ?? models.first ?? "deepseek-chat"
+        models = try c.decodeIfPresent([String].self, forKey: .models) ?? []
+        selectedModel = try c.decodeIfPresent(String.self, forKey: .selectedModel) ?? models.first ?? ""
         contextWindowLabel = try c.decodeIfPresent(String.self, forKey: .contextWindowLabel) ?? "128K 上下文"
         modelContextWindows = try c.decodeIfPresent([String: Int].self, forKey: .modelContextWindows) ?? [:]
     }
@@ -183,13 +207,15 @@ public struct ApiProviderProfile: Identifiable, Codable, Sendable, Equatable, Ha
         return "\(k)K 上下文"
     }
 
+    /// Built-in DeepSeek placeholder matching Android `LocalProvider.kt`:
+    /// only provides official URL & protocol — NO hardcoded unusable models until the user enters an API Key and fetches/adds models.
     public static let defaultDeepSeek = ApiProviderProfile(
         id: "provider-deepseek-official",
         name: "DeepSeek",
         baseURL: "https://api.deepseek.com/v1",
         protocolKind: .openAICompatible,
-        models: ["deepseek-chat", "deepseek-reasoner"],
-        selectedModel: "deepseek-reasoner",
+        models: [],
+        selectedModel: "",
         contextWindowLabel: "128K 上下文"
     )
 
@@ -200,8 +226,8 @@ public struct ApiProviderProfile: Identifiable, Codable, Sendable, Equatable, Ha
             name: "OpenAI",
             baseURL: "https://api.openai.com/v1",
             protocolKind: .openAICompatible,
-            models: ["gpt-5", "gpt-5-mini", "o4-mini"],
-            selectedModel: "gpt-5",
+            models: [],
+            selectedModel: "",
             contextWindowLabel: "400K 上下文"
         ),
         ApiProviderProfile(
@@ -209,8 +235,8 @@ public struct ApiProviderProfile: Identifiable, Codable, Sendable, Equatable, Ha
             name: "Anthropic",
             baseURL: "https://api.anthropic.com/v1",
             protocolKind: .anthropic,
-            models: ["claude-sonnet-4-5", "claude-haiku-4-5"],
-            selectedModel: "claude-sonnet-4-5",
+            models: [],
+            selectedModel: "",
             contextWindowLabel: "200K 上下文"
         ),
         ApiProviderProfile(
@@ -218,8 +244,8 @@ public struct ApiProviderProfile: Identifiable, Codable, Sendable, Equatable, Ha
             name: "OpenRouter",
             baseURL: "https://openrouter.ai/api/v1",
             protocolKind: .openAICompatible,
-            models: ["deepseek/deepseek-r1", "anthropic/claude-sonnet-4.5", "google/gemini-2.5-pro"],
-            selectedModel: "deepseek/deepseek-r1",
+            models: [],
+            selectedModel: "",
             contextWindowLabel: "1M 上下文"
         ),
     ]
@@ -279,6 +305,15 @@ public enum ModelNameFormatter {
             if lower == "o1" || lower == "o3" || lower == "o4" { return lower }
             return token.prefix(1).uppercased() + token.dropFirst()
         }.joined(separator: " ")
+    }
+
+    public static func catalogDisplayName(for modelId: String) -> String {
+        let raw = modelId.split(separator: "/").last.map(String.init) ?? modelId
+        let short = displayTitle(for: modelId)
+        if raw.lowercased().hasPrefix("deepseek-") && !short.lowercased().contains("deepseek") {
+            return "DeepSeek \(short)"
+        }
+        return short
     }
 
     public static func dateBadge(for modelId: String) -> String? {

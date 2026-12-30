@@ -21,8 +21,12 @@ struct ModelPickerSheet: View {
 
     private static let allProvidersSentinel = "__ALL__"
 
-    private var currentProvider: ApiProviderProfile {
-        store.providers.first(where: { $0.id == selectedProviderId }) ?? store.activeProvider
+    private var configuredProviders: [ApiProviderProfile] {
+        store.configuredPhoneProviders
+    }
+
+    private var currentProvider: ApiProviderProfile? {
+        configuredProviders.first(where: { $0.id == selectedProviderId }) ?? configuredProviders.first
     }
 
     private var isAllMode: Bool {
@@ -32,49 +36,55 @@ struct ModelPickerSheet: View {
     var body: some View {
         let dark = colorScheme == .dark
         let accentColor = Color(dsh: store.resolvedAccent(dark: dark).seedColor(dark: dark))
+        let activeSelection = store.activeSelectablePhoneModel
+        let allSelectable = store.selectablePhoneModels
         NavigationStack {
             ZStack {
                 DshAuroraBackdrop(theme: store.visualTheme, accent: store.resolvedAccent(dark: dark))
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        // Top Row: Title + Dynamic Context Pill + Close
+                        // Top Row: Title + Dynamic Context Pill (only when a usable model is active) + Close
                         HStack(spacing: 10) {
                             Text(store.t("选择模型"))
                                 .font(.title3.weight(.bold))
-                            Text(store.activeProvider.resolvedContextWindowLabel(for: store.activeProvider.selectedModel))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(accentColor)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(Capsule().fill(accentColor.opacity(dark ? 0.22 : 0.14)))
+                            if let activeSelection {
+                                Text(activeSelection.provider.resolvedContextWindowLabel(for: activeSelection.modelId))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(accentColor)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(Capsule().fill(accentColor.opacity(dark ? 0.22 : 0.14)))
+                            }
                             Spacer()
                             DshGlassCircleButton(systemImage: "xmark", theme: store.visualTheme, size: 36) {
                                 dismiss()
                             }
                         }
 
-                        // Codex-style 5-Tier Starlight Reasoning Effort Slider Card
-                        StarlightReasoningCard(
-                            modelId: store.activeProvider.selectedModel,
-                            providerName: store.activeProvider.name,
-                            effort: Binding(get: { store.reasoningEffort }, set: { store.setReasoningEffort($0) }),
-                            fastBoost: Binding(get: { store.fastBoost }, set: { _ in store.toggleFastBoost() }),
-                            theme: store.visualTheme,
-                            intensity: store.glassIntensity,
-                            onReset: {
-                                withAnimation(.snappy) {
-                                    store.setReasoningEffort(.medium)
-                                    if store.fastBoost { store.toggleFastBoost() }
+                        // Codex-style 5-Tier Starlight Reasoning Effort Slider Card (shown when a usable model is active)
+                        if let activeSelection {
+                            StarlightReasoningCard(
+                                modelId: activeSelection.modelId,
+                                providerName: activeSelection.provider.name,
+                                effort: Binding(get: { store.reasoningEffort }, set: { store.setReasoningEffort($0) }),
+                                fastBoost: Binding(get: { store.fastBoost }, set: { _ in store.toggleFastBoost() }),
+                                theme: store.visualTheme,
+                                intensity: store.glassIntensity,
+                                onReset: {
+                                    withAnimation(.snappy) {
+                                        store.setReasoningEffort(.medium)
+                                        if store.fastBoost { store.toggleFastBoost() }
+                                    }
+                                    store.showToast("已重置推理强度与加速开关")
                                 }
-                                store.showToast("已重置推理强度与加速开关")
-                            }
-                        )
+                            )
+                        }
 
-                        // Horizontal provider pills: 全部厂商 + Providers + "+ 其他 API 厂商"
+                        // Horizontal provider pills: 全部厂商 + Configured Providers ONLY + "+ 其他 API 厂商"
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 10) {
-                                if store.providers.count > 1 {
+                                if configuredProviders.count > 1 {
                                     Button {
                                         withAnimation(.snappy) { selectedProviderId = Self.allProvidersSentinel }
                                     } label: {
@@ -93,10 +103,10 @@ struct ModelPickerSheet: View {
                                     .buttonStyle(.plain)
                                 }
 
-                                ForEach(store.providers) { provider in
-                                    let isSelected = !isAllMode && provider.id == currentProvider.id
+                                ForEach(configuredProviders) { provider in
+                                    let isSelected = !isAllMode && provider.id == currentProvider?.id
                                     let providerBrand = ModelVendorBrand.detectProvider(name: provider.name, baseURL: provider.baseURL)
-                                    let hasDuplicateName = store.providers.filter { $0.name == provider.name }.count > 1
+                                    let hasDuplicateName = configuredProviders.filter { $0.name == provider.name }.count > 1
                                     let pillLabel: String = {
                                         guard hasDuplicateName, let host = URL(string: provider.baseURL)?.host else { return provider.name }
                                         let parts = host.split(separator: ".").map(String.init)
@@ -147,102 +157,110 @@ struct ModelPickerSheet: View {
                             .padding(.vertical, 2)
                         }
 
-                        if !isAllMode && !store.hasApiKey(for: currentProvider.id) {
-                            let host = URL(string: currentProvider.baseURL)?.host ?? currentProvider.name
-                            Button {
-                                editingProvider = currentProvider
-                            } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "key.fill")
-                                        .font(.caption.weight(.bold))
-                                        .foregroundStyle(.orange)
-                                    Text("配置「\(currentProvider.name) · \(host)」API Key")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
-                                    Spacer()
-                                    Text("去填写")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(accentColor)
-                                }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 10)
-                                .dshGlassCapsule(theme: store.visualTheme, intensity: store.glassIntensity, tint: .orange)
-                            }
-                            .buttonStyle(.plain)
-                        }
-
-                        // 2-Column Model Grid (filters out image/audio/video generation models automatically)
+                        // Displayed usable models (Android parity: empty state CTA when no API Key / models are configured)
                         let displayedPairs: [(provider: ApiProviderProfile, modelId: String)] = {
-                            let targetProviders = isAllMode ? store.providers : [currentProvider]
-                            return targetProviders.flatMap { p in
-                                let chatModels = p.models.filter { !ModelNameFormatter.isImageOrMediaModel($0) }
-                                let list = chatModels.isEmpty ? p.models : chatModels
-                                return list.map { (p, $0) }
+                            if isAllMode || currentProvider == nil {
+                                return allSelectable
                             }
+                            let targetId = currentProvider!.id
+                            return allSelectable.filter { $0.provider.id == targetId }
                         }()
 
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                            ForEach(Array(displayedPairs.enumerated()), id: \.offset) { _, pair in
-                                let provider = pair.provider
-                                let modelId = pair.modelId
-                                let isChosen = store.activeProviderId == provider.id && store.activeProvider.selectedModel == modelId
-                                let brand = ModelVendorBrand.detect(modelId: modelId, providerName: provider.name)
+                        if displayedPairs.isEmpty {
+                            VStack(alignment: .leading, spacing: 12) {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "key.slash")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.orange)
+                                    Text(store.t("尚未配置可用模型"))
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                }
+                                Text(store.t("请先配置 API Key 并拉取模型列表"))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
                                 Button {
-                                    withAnimation(.snappy) {
-                                        store.selectModel(modelId, providerId: provider.id)
-                                    }
-                                    dismiss()
+                                    editingProvider = store.providerForQuickKeyEditor
                                 } label: {
-                                    VStack(alignment: .leading, spacing: 8) {
-                                        HStack(spacing: 7) {
-                                            VendorIconView(brand: brand, size: 18)
-                                            Text(ModelNameFormatter.displayTitle(for: modelId))
-                                                .font(.subheadline.weight(.semibold))
-                                                .foregroundStyle(.primary)
-                                                .lineLimit(1)
-                                            Spacer(minLength: 2)
-                                            if isChosen {
-                                                Image(systemName: "checkmark.circle.fill")
-                                                    .font(.subheadline)
-                                                    .foregroundStyle(accentColor)
-                                            }
-                                        }
-                                        .frame(height: 22)
-
-                                        HStack(spacing: 6) {
-                                            Text(modelId)
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(1)
-                                            Spacer(minLength: 2)
-                                            if let badge = ModelNameFormatter.dateBadge(for: modelId) {
-                                                Text(badge)
-                                                    .font(.caption2.weight(.semibold))
-                                                    .foregroundStyle(accentColor)
-                                                    .padding(.horizontal, 7)
-                                                    .padding(.vertical, 2)
-                                                    .background(Capsule().fill(accentColor.opacity(dark ? 0.24 : 0.14)))
-                                            }
-                                        }
-                                        .frame(height: 20)
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "key.fill")
+                                            .font(.caption.weight(.semibold))
+                                        Text(store.t("配置 API Key 与模型服务商"))
+                                            .font(.subheadline.weight(.semibold))
                                     }
-                                    .padding(14)
-                                    .frame(maxWidth: .infinity, minHeight: 78, alignment: .topLeading)
-                                    .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                                    .dshGlassCard(
-                                        cornerRadius: 18,
-                                        theme: store.visualTheme,
-                                        intensity: store.glassIntensity,
-                                        tint: isChosen ? accentColor : nil,
-                                        interactive: true
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                            .strokeBorder(isChosen ? accentColor : .clear, lineWidth: 1.5)
-                                    )
+                                    .foregroundStyle(accentColor)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 11)
+                                    .dshGlassCapsule(theme: store.visualTheme, intensity: store.glassIntensity, tint: accentColor)
                                 }
                                 .buttonStyle(.plain)
+                            }
+                            .padding(16)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .dshGlassCard(cornerRadius: 20, theme: store.visualTheme, intensity: store.glassIntensity)
+                        } else {
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                                ForEach(Array(displayedPairs.enumerated()), id: \.offset) { _, pair in
+                                    let provider = pair.provider
+                                    let modelId = pair.modelId
+                                    let isChosen = activeSelection?.provider.id == provider.id && activeSelection?.modelId == modelId
+                                    let brand = ModelVendorBrand.detect(modelId: modelId, providerName: provider.name)
+                                    Button {
+                                        withAnimation(.snappy) {
+                                            store.selectModel(modelId, providerId: provider.id)
+                                        }
+                                        dismiss()
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 8) {
+                                            HStack(spacing: 7) {
+                                                VendorIconView(brand: brand, size: 18)
+                                                Text(ModelNameFormatter.displayTitle(for: modelId))
+                                                    .font(.subheadline.weight(.semibold))
+                                                    .foregroundStyle(.primary)
+                                                    .lineLimit(1)
+                                                Spacer(minLength: 2)
+                                                if isChosen {
+                                                    Image(systemName: "checkmark.circle.fill")
+                                                        .font(.subheadline)
+                                                        .foregroundStyle(accentColor)
+                                                }
+                                            }
+                                            .frame(height: 22)
+
+                                            HStack(spacing: 6) {
+                                                Text(modelId)
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(1)
+                                                Spacer(minLength: 2)
+                                                if let badge = ModelNameFormatter.dateBadge(for: modelId) {
+                                                    Text(badge)
+                                                        .font(.caption2.weight(.semibold))
+                                                        .foregroundStyle(accentColor)
+                                                        .padding(.horizontal, 7)
+                                                        .padding(.vertical, 2)
+                                                        .background(Capsule().fill(accentColor.opacity(dark ? 0.24 : 0.14)))
+                                                }
+                                            }
+                                            .frame(height: 20)
+                                        }
+                                        .padding(14)
+                                        .frame(maxWidth: .infinity, minHeight: 78, alignment: .topLeading)
+                                        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                        .dshGlassCard(
+                                            cornerRadius: 18,
+                                            theme: store.visualTheme,
+                                            intensity: store.glassIntensity,
+                                            tint: isChosen ? accentColor : nil,
+                                            interactive: true
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                                .strokeBorder(isChosen ? accentColor : .clear, lineWidth: 1.5)
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
                         }
                     }
@@ -250,7 +268,9 @@ struct ModelPickerSheet: View {
                 }
             }
             .onAppear {
-                selectedProviderId = store.activeProviderId
+                selectedProviderId = store.activeSelectablePhoneModel?.provider.id
+                    ?? configuredProviders.first?.id
+                    ?? Self.allProvidersSentinel
                 store.isModalOverlayActive = true
             }
             .onDisappear {

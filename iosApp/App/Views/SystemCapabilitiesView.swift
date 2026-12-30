@@ -45,9 +45,9 @@ struct SystemCapabilitiesView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Toggle(isOn: Binding(get: { store.systemToolsEnabled }, set: { store.setSystemToolsEnabled($0) })) {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("启用 iOS 系统直达与 Siri 快捷指令")
+                                Text(store.t("启用 iOS 系统直达与 Siri 快捷指令"))
                                     .font(.subheadline.weight(.bold))
-                                Text("开启后模型可直接调用日历、提醒事项、Apple 地图导航、分享与快捷指令；关闭则完全不向模型暴露系统动作工具。")
+                                Text(store.t("开启后模型可直接调用日历、提醒事项、Apple 地图导航、分享与快捷指令；关闭则完全不向模型暴露系统动作工具。"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -55,7 +55,7 @@ struct SystemCapabilitiesView: View {
                         Button {
                             showPrivacySheet = true
                         } label: {
-                            Label("查看 iOS 沙箱安全与隐私边界说明", systemImage: "hand.raised.shield.fill")
+                            Label(store.t("查看 iOS 沙箱安全与隐私边界说明"), systemImage: "hand.raised.shield.fill")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(accentColor)
                         }
@@ -66,7 +66,7 @@ struct SystemCapabilitiesView: View {
 
                     // 2. Live Permission Readiness Cards (Tappable to Request Directly!)
                     HStack {
-                        Text("系统权限状态（点按即可申请授权）")
+                        Text(store.t("系统权限状态（点按即可申请授权）"))
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -133,7 +133,7 @@ struct SystemCapabilitiesView: View {
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                         #endif
                     } label: {
-                        Label("打开 iOS 系统设置管理权限", systemImage: "gear")
+                        Label(store.t("打开 iOS 系统设置管理权限"), systemImage: "gear")
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 11)
@@ -142,7 +142,7 @@ struct SystemCapabilitiesView: View {
                     .buttonStyle(.plain)
 
                     // 3. 4-Tier Local Agent Permission Mode
-                    Text("工作区与工具权限分级")
+                    Text(store.t("工作区与工具权限分级"))
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 8) {
@@ -161,23 +161,23 @@ struct SystemCapabilitiesView: View {
 
                     // 4. Custom Mobile AI Skills (`SKILL.md`) with URL download, local import & tap-to-edit
                     HStack {
-                        Text("本机 AI 技能（SKILL.md）")
+                        Text(store.t("本机 AI 技能（SKILL.md）"))
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(.secondary)
                         Spacer()
                         Menu {
-                            Button("手动编写新技能", systemImage: "square.and.pencil") { showCreateSkill = true }
-                            Button("从 GitHub / HTTPS 链接安装", systemImage: "link") { showURLSkillSheet = true }
-                            Button("从本地导入 .md 文件", systemImage: "folder") { showImportSkillFile = true }
+                            Button(store.t("手动编写新技能"), systemImage: "square.and.pencil") { showCreateSkill = true }
+                            Button(store.t("从 GitHub / HTTPS 链接安装"), systemImage: "link") { showURLSkillSheet = true }
+                            Button(store.t("从本地导入 .md 文件"), systemImage: "folder") { showImportSkillFile = true }
                         } label: {
-                            Label("添加技能", systemImage: "plus.circle.fill")
+                            Label(store.t("添加技能"), systemImage: "plus.circle.fill")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(accentColor)
                         }
                     }
 
                     if store.mobileSkills.isEmpty {
-                        Text("支持手写、粘贴 GitHub `SKILL.md` 链接一键下载或导入本地 `.md` 文件；启用的技能会自动注入本机对话与自动化系统提示词。")
+                        Text(store.t("支持手写、粘贴 GitHub `SKILL.md` 链接一键下载或导入本地 `.md` 文件；启用的技能会自动注入本机对话与自动化系统提示词。"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .padding(14)
@@ -215,8 +215,8 @@ struct SystemCapabilitiesView: View {
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
-                                Button("编辑技能") { editingSkill = skill }
-                                Button("删除技能", role: .destructive) { store.deleteMobileSkill(skill.id) }
+                                Button(store.t("编辑技能")) { editingSkill = skill }
+                                Button(store.t("删除技能"), role: .destructive) { store.deleteMobileSkill(skill.id) }
                             }
                         }
                     }
@@ -224,7 +224,7 @@ struct SystemCapabilitiesView: View {
                 .padding(16)
             }
         }
-        .navigationTitle("手机能力与 AI 技能")
+        .navigationTitle(store.t("手机能力与 AI 技能"))
         .navigationBarTitleDisplayMode(.inline)
         .task { await refreshPermissions() }
         .onChange(of: store.refreshSystemPermissionsTrigger) { _, _ in
@@ -241,8 +241,8 @@ struct SystemCapabilitiesView: View {
         }
         .alert("从 GitHub / HTTPS 安装 SKILL.md", isPresented: $showURLSkillSheet) {
             TextField("https://github.com/.../SKILL.md", text: $skillURLInput)
-            Button("取消", role: .cancel) {}
-            Button("下载安装") {
+            Button(store.t("取消"), role: .cancel) {}
+            Button(store.t("下载安装")) {
                 let raw = skillURLInput
                 skillURLInput = ""
                 Task {
@@ -256,7 +256,7 @@ struct SystemCapabilitiesView: View {
                 }
             }
         } message: {
-            Text("支持直接粘贴 GitHub 文件页链接（自动转 raw）或任意 HTTPS Markdown 地址，单文件上限 64KB。")
+            Text(store.t("支持直接粘贴 GitHub 文件页链接（自动转 raw）或任意 HTTPS Markdown 地址，单文件上限 64KB。"))
         }
         .fileImporter(isPresented: $showImportSkillFile, allowedContentTypes: [.plainText, .data]) { result in
             if case let .success(url) = result, url.startAccessingSecurityScopedResource() {
@@ -304,7 +304,7 @@ struct SystemCapabilitiesView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Label("iOS 原生安全与隐私边界", systemImage: "checkmark.shield.fill")
+                    Label(store.t("iOS 原生安全与隐私边界"), systemImage: "checkmark.shield.fill")
                         .font(.title3.weight(.bold))
                         .foregroundStyle(accentColor)
                     Text("• **零跨应用读屏**：与 Android 无障碍控屏不同，iOS 严格遵循系统沙箱，本应用绝不读取其他 App 画面、密码或支付信息。\n• **原生系统直达**：通过 Apple 官方 `EventKit`、`AppIntents`、Maps 与快捷指令协议，仅在你主动授权后执行日历、提醒、导航等动作。\n• **分级权限审批**：在「询问」模式下，写入/删除文件或触发系统动作前都会弹出本机玻璃审批卡，需你点按确认后才执行。")
@@ -315,7 +315,7 @@ struct SystemCapabilitiesView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("我知道了") { showPrivacySheet = false }.bold()
+                    Button(store.t("我知道了")) { showPrivacySheet = false }.bold()
                 }
             }
         }
@@ -346,11 +346,11 @@ private struct SkillEditorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("技能信息") {
+                Section(store.t("技能信息")) {
                     TextField("名称（如：SwiftUI 架构师）", text: $name)
                     TextField("简短说明", text: $desc)
                 }
-                Section("技能指令内容（SKILL.md）") {
+                Section(store.t("技能指令内容（SKILL.md）")) {
                     TextEditor(text: $content)
                         .frame(height: 180)
                         .font(.callout.monospaced())
@@ -359,9 +359,9 @@ private struct SkillEditorSheet: View {
             .navigationTitle(existing == nil ? "新增 AI 技能" : "编辑 AI 技能")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .topBarLeading) { Button(store.t("取消")) { dismiss() } }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("保存") {
+                    Button(store.t("保存")) {
                         store.upsertMobileSkill(MobileSkill(
                             id: existing?.id ?? UUID().uuidString,
                             name: name,

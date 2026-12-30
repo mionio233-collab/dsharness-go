@@ -128,14 +128,62 @@ public enum LocalPermissionMode: String, Codable, Sendable, CaseIterable, Identi
 public enum AppLanguagePreference: String, Codable, Sendable, CaseIterable, Identifiable {
     case system
     case zhHans = "zh-Hans"
+    case zhHant = "zh-Hant"
     case en
+    case ja
+    case ko
+    case es
+    case fr
 
     public var id: String { rawValue }
+
+    /// Native autonym label (always recognizable even when switching away from another script).
     public var label: String {
         switch self {
         case .system: return "跟随系统"
         case .zhHans: return "简体中文"
+        case .zhHant: return "繁體中文"
         case .en: return "English"
+        case .ja: return "日本語"
+        case .ko: return "한국어"
+        case .es: return "Español"
+        case .fr: return "Français"
+        }
+    }
+
+    /// Localized label for pickers: translates `.system` into the active language while keeping autonyms intact.
+    public func displayName(in current: AppLanguagePreference) -> String {
+        if self == .system {
+            return L10n.t("跟随系统", lang: current)
+        }
+        return label
+    }
+
+    /// BCP-47 locale identifier for SwiftUI `.environment(\.locale, ...)` and formatting.
+    public var localeIdentifier: String? {
+        switch self {
+        case .system: return nil
+        case .zhHans: return "zh-Hans"
+        case .zhHant: return "zh-Hant"
+        case .en: return "en"
+        case .ja: return "ja"
+        case .ko: return "ko"
+        case .es: return "es"
+        case .fr: return "fr"
+        }
+    }
+
+    /// Preferred BCP-47 locale identifier for `SFSpeechRecognizer`.
+    public var speechLocaleIdentifier: String? {
+        switch self {
+        case .system: return nil
+        case .zhHans: return "zh-CN"
+        case .zhHant: return "zh-TW"
+        case .en: return "en-US"
+        case .ja: return "ja-JP"
+        case .ko: return "ko-KR"
+        case .es: return "es-ES"
+        case .fr: return "fr-FR"
         }
     }
 }
@@ -171,6 +219,15 @@ public struct ChatAttachment: Identifiable, Codable, Sendable, Equatable {
         self.isImage = isImage
         self.localPath = localPath
         self.sizeBytes = sizeBytes
+    }
+
+    /// Live file path automatically re-based across iOS container UUID rotations so thumbnails never disappear!
+    public var resolvedLocalPath: String {
+        SandboxPathResolver.resolvePath(localPath)
+    }
+
+    public var resolvedLocalURL: URL {
+        URL(fileURLWithPath: resolvedLocalPath)
     }
 }
 

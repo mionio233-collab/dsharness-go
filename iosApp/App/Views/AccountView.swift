@@ -6,13 +6,17 @@ import UIKit
 #endif
 
 /// Full Android-parity Account & Same-Account Relay Computers screen:
-/// - Login / Register / Reset Password (`purpose: "reset"`) with eye toggle, confirm-password validation & 60s resend countdown
-/// - Real Avatar upload (`PhotosPicker`), Profile edit (nickname/bio), Device list + Remove device
-/// - QR scan to approve Desktop Account Login (`/auth/qr/preview` & `/confirm`)
-/// - Real Same-Account Relay connection with Safety Code confirmation!
+/// - Signed-out auth screens match Android `AccountAuthUi.kt` 1:1:
+///   - Floating circular frosted Back button (`←`) + subtle top-right mode label (`登录` / `注册` / `重置密码`)
+///   - Left-aligned `BrandLogo` + `DSHarness` + `[GO]` badge lockup
+///   - Bold `欢迎回来` headline + `使用 DSHarness Go，随时随地继续对话。` tagline
+///   - Clean white bordered rounded-14pt fields with `忘记密码` inline header action & eye visibility toggle
+///   - Vibrant glowing sky-cyan `登录 →` primary button + `还没有账号？ 注册账户` + `💻 登录后，可用手机扫码登录电脑` footer
+/// - Signed-in account dashboard: Avatar upload, profile edit, QR scan to approve desktop login, online relay computers, device list, account deletion
 struct AccountView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dismiss) private var dismiss
     @State private var authMode = 0 // 0=Login, 1=Register, 2=Reset
     @State private var accountInput = ""
     @State private var usernameInput = ""
@@ -20,11 +24,16 @@ struct AccountView: View {
     @State private var passwordInput = ""
     @State private var confirmPasswordInput = ""
     @State private var showPassword = false
+    @State private var showConfirmPassword = false
     @State private var codeInput = ""
     @State private var challengeId = ""
+    @State private var verifiedProof = ""
     @State private var resendCountdown = 0
     @State private var statusMessage: String?
+    @State private var statusIsError = false
+    @State private var submittedValidation = false
     @State private var isBusy = false
+    @FocusState private var focusedField: AuthFieldFocus?
 
     @State private var showQRScanner = false
     @State private var qrPreview: AccountQRLoginPreview?
@@ -39,57 +48,43 @@ struct AccountView: View {
     @State private var deleteStatusMessage: String?
     @Environment(\.openURL) private var openURL
 
+    private enum AuthFieldFocus: Hashable {
+        case account, email, code, username, password, confirmPassword
+    }
+
     var body: some View {
         let dark = colorScheme == .dark
         let accentColor = Color(dsh: store.resolvedAccent(dark: dark).seedColor(dark: dark))
+        let isSignedOut = !store.hasUsableAccountSession
 
         ZStack {
-            DshAuroraBackdrop(theme: store.visualTheme, accent: store.resolvedAccent(dark: dark), pluginBackground: store.activePluginBackground)
+            if isSignedOut {
+                authAmbientBackdrop(dark: dark)
+            } else {
+                DshAuroraBackdrop(theme: store.visualTheme, accent: store.resolvedAccent(dark: dark), pluginBackground: store.activePluginBackground)
+            }
 
-            ScrollView {
-                VStack(spacing: 18) {
-                    VStack(spacing: 8) {
-                        Image("BrandLogo")
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 48, height: 48)
-                            .foregroundStyle(.white)
-                            .padding(12)
-                            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(accentColor))
-                        Text("DSHarness Go 账号")
-                            .font(.title3.weight(.bold))
-                        Text("登录后可跨网络同账号中继连接电脑端 DeepSeek Harness，并支持扫码批准桌面登录。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(.top, 8)
-
-                    if let cred = store.accountCredential {
+            if store.hasUsableAccountSession, let cred = store.accountCredential {
+                ScrollView {
+                    VStack(spacing: 18) {
                         signedInSection(cred, accentColor: accentColor)
-                    } else {
-                        Picker("", selection: $authMode) {
-                            Text("登录").tag(0)
-                            Text("注册").tag(1)
-                            Text("找回密码").tag(2)
-                        }
-                        .pickerStyle(.segmented)
-                        .onChange(of: authMode) { _, _ in
-                            statusMessage = nil
-                            confirmPasswordInput = ""
-                        }
-
-                        authFormCard(accentColor: accentColor)
                     }
+                    .padding(18)
                 }
-                .padding(18)
+            } else {
+                signedOutAuthFlow(dark: dark)
             }
         }
-        .navigationTitle("账号与我的电脑")
+        .navigationTitle(isSignedOut ? "" : store.t("账号与我的电脑"))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(isSignedOut ? .hidden : .visible, for: .navigationBar)
         .task {
-            if store.accountCredential != nil {
+            if store.hasUsableAccountSession {
                 await store.refreshAccountDevices()
+            } else if store.accountSessionExpired,
+                      accountInput.isEmpty,
+                      let hint = store.expiredAccountDisplayHint {
+                accountInput = hint.username.isEmpty ? hint.email : hint.username
             }
         }
         .task(id: resendCountdown) {
@@ -112,8 +107,8 @@ struct AccountView: View {
             deleteAccountSheet
         }
         .alert("核对安全码并连接电脑", isPresented: Binding(get: { pendingConnectDevice != nil }, set: { if !$0 { pendingConnectDevice = nil } })) {
-            Button("取消", role: .cancel) { pendingConnectDevice = nil }
-            Button("确认连接") {
+            Button(store.t("取消"), role: .cancel) { pendingConnectDevice = nil }
+            Button(store.t("确认连接")) {
                 if let dev = pendingConnectDevice {
                     pendingConnectDevice = nil
                     Task {
@@ -122,6 +117,7 @@ struct AccountView: View {
                         do {
                             try await store.connectAccountRelayComputer(dev)
                         } catch {
+                            statusIsError = true
                             statusMessage = "中继连接失败：\(error.localizedDescription)"
                             store.showToast(statusMessage!)
                         }
@@ -134,8 +130,8 @@ struct AccountView: View {
             }
         }
         .alert("移除登录设备", isPresented: Binding(get: { pendingRemoveDevice != nil }, set: { if !$0 { pendingRemoveDevice = nil } })) {
-            Button("取消", role: .cancel) { pendingRemoveDevice = nil }
-            Button("移除", role: .destructive) {
+            Button(store.t("取消"), role: .cancel) { pendingRemoveDevice = nil }
+            Button(store.t("移除"), role: .destructive) {
                 if let dev = pendingRemoveDevice {
                     pendingRemoveDevice = nil
                     Task { await store.removeAccountDevice(dev.id) }
@@ -159,75 +155,626 @@ struct AccountView: View {
         }
     }
 
-    private func authFormCard(accentColor: Color) -> some View {
-        VStack(spacing: 12) {
-            if authMode == 0 {
-                glassTextField("用户名或邮箱", text: $accountInput)
-                glassPasswordField("密码", text: $passwordInput)
-            } else if authMode == 1 {
-                glassTextField("用户名（字母/数字）", text: $usernameInput)
-                glassTextField("邮箱地址", text: $emailInput)
-                verificationRow(purpose: "register", accentColor: accentColor)
-                glassPasswordField("设置密码（至少 8 位）", text: $passwordInput)
-                glassPasswordField("确认密码", text: $confirmPasswordInput)
-            } else {
-                glassTextField("注册邮箱", text: $emailInput)
-                // Fixed: exact protocol purpose string matching Android AccountScreen.kt ("reset")
-                verificationRow(purpose: "reset", accentColor: accentColor)
-                glassPasswordField("新密码（至少 8 位）", text: $passwordInput)
-                glassPasswordField("确认新密码", text: $confirmPasswordInput)
-            }
+    // MARK: - Android-Parity Auth Flow (Login / Register / Reset Password)
 
-            if let statusMessage {
-                Text(statusMessage)
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            Button {
-                Task { await submitAuth() }
-            } label: {
-                HStack {
-                    if isBusy { ProgressView().tint(.white) }
-                    Text(authMode == 0 ? "登录账号" : (authMode == 1 ? "完成注册" : "重置密码"))
-                        .font(.headline)
-                }
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 13)
-                .background(Capsule().fill(accentColor))
-            }
-            .disabled(isBusy)
+    private func authAmbientBackdrop(dark: Bool) -> some View {
+        ZStack {
+            (dark ? Color(hex: 0x070B14) : Color(hex: 0xF8FAFF))
+                .ignoresSafeArea()
+            RadialGradient(
+                colors: dark
+                    ? [Color(hex: 0x0EA5E9).opacity(0.18), Color(hex: 0x6366F1).opacity(0.12), .clear]
+                    : [Color(hex: 0xC8DCFF).opacity(0.55), Color(hex: 0xE0E7FF).opacity(0.35), .clear],
+                center: UnitPoint(x: 0.78, y: 0.92),
+                startRadius: 20,
+                endRadius: 520
+            )
+            .ignoresSafeArea()
+            RadialGradient(
+                colors: dark
+                    ? [Color(hex: 0x38BDF8).opacity(0.12), .clear]
+                    : [Color(hex: 0xDCEEFF).opacity(0.45), .clear],
+                center: UnitPoint(x: 0.16, y: 0.84),
+                startRadius: 10,
+                endRadius: 420
+            )
+            .ignoresSafeArea()
         }
-        .padding(16)
-        .dshGlassCard(cornerRadius: 22, theme: store.visualTheme, intensity: store.glassIntensity)
+    }
+
+    private func signedOutAuthFlow(dark: Bool) -> some View {
+        let topBarTitle: String = switch authMode {
+        case 1: store.t("注册")
+        case 2: store.t("重置密码")
+        default: store.t("登录")
+        }
+
+        return VStack(spacing: 0) {
+            // Custom Top Bar matching Android AccountScreen: circular frosted Back (←) + subtle right title
+            HStack {
+                Button {
+                    focusedField = nil
+                    if authMode != 0 {
+                        switchAuthMode(0)
+                    } else {
+                        dismiss()
+                    }
+                } label: {
+                    Image(systemName: "arrow.left")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(dark ? .white : Color(hex: 0x111827))
+                        .frame(width: 42, height: 42)
+                        .background(
+                            Circle()
+                                .fill(dark ? Color.white.opacity(0.11) : Color.white.opacity(0.88))
+                                .shadow(color: Color.black.opacity(dark ? 0.25 : 0.06), radius: 10, y: 3)
+                        )
+                        .overlay(
+                            Circle()
+                                .strokeBorder(dark ? Color.white.opacity(0.16) : Color.black.opacity(0.06), lineWidth: 0.6)
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(isBusy)
+                .accessibilityIdentifier("btn_auth_back")
+
+                Spacer()
+
+                Text(topBarTitle)
+                    .font(.system(size: 14, weight: .regular))
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, 4)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if store.accountSessionExpired {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(store.t("登录已过期，请重新登录"))
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                if let hint = store.expiredAccountDisplayHint {
+                                    Text("原登录账号：\(hint.nickname)（\(hint.username)），已自动清除失效凭证并保留本地聊天与文件。")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                        }
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.orange.opacity(dark ? 0.18 : 0.12)))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.orange.opacity(0.35), lineWidth: 0.8))
+                    }
+
+                    // Brand Lockup: Monochrome Whale-on-Phone + Bold DSHarness + [GO] Badge
+                    HStack(spacing: 10) {
+                        Image("BrandLogo")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 38, height: 38)
+                            .foregroundStyle(dark ? .white : Color(hex: 0x111827))
+                        HStack(spacing: 7) {
+                            Text("DSHarness")
+                                .font(.system(size: 21, weight: .semibold))
+                                .foregroundStyle(dark ? .white : Color(hex: 0x111827))
+                            Text("GO")
+                                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                .tracking(0.4)
+                                .foregroundStyle(dark ? Color(hex: 0x0B1120) : .white)
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 2.5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(dark ? Color.white : Color(hex: 0x111827))
+                                )
+                        }
+                    }
+                    .padding(.top, 12)
+                    .padding(.bottom, 4)
+
+                    // Headline + Subtitle (left-aligned, matching Android AccountAuthHeader)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(authHeadline)
+                            .font(.system(size: 29, weight: .semibold))
+                            .foregroundStyle(dark ? .white : Color(hex: 0x111827))
+                        Text(authTagline)
+                            .font(.system(size: 14.5))
+                            .foregroundStyle(.secondary)
+                            .lineSpacing(3)
+                    }
+                    .padding(.bottom, 6)
+
+                    if let statusMessage {
+                        Text(statusMessage)
+                            .font(.footnote)
+                            .foregroundStyle(statusIsError ? Color.red : Color(hex: 0x0284C7))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill((statusIsError ? Color.red : Color(hex: 0x0EA5E9)).opacity(0.09))
+                            )
+                    }
+
+                    // Form Fields
+                    if authMode == 0 {
+                        loginFields(dark: dark)
+                    } else if authMode == 1 {
+                        registerFields(dark: dark)
+                    } else {
+                        resetPasswordFields(dark: dark)
+                    }
+
+                    // Primary Glowing Sky-Cyan Action Button (`登录 →`)
+                    authPrimaryButton(
+                        title: authPrimaryButtonTitle,
+                        dark: dark
+                    ) {
+                        focusedField = nil
+                        Task { await submitAuth() }
+                    }
+                    .padding(.top, 6)
+
+                    // Switch Auth Mode Row (`还没有账号？ 注册账户`)
+                    HStack(spacing: 6) {
+                        Spacer()
+                        if authMode == 0 {
+                            Text(store.t("还没有账号？"))
+                                .font(.system(size: 13.5))
+                                .foregroundStyle(.secondary)
+                            Button {
+                                switchAuthMode(1)
+                            } label: {
+                                Text(store.t("注册账户"))
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundStyle(dark ? .white : Color(hex: 0x111827))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isBusy)
+                            .accessibilityIdentifier("btn_open_register")
+                        } else {
+                            Text(store.t("已有账号？"))
+                                .font(.system(size: 13.5))
+                                .foregroundStyle(.secondary)
+                            Button {
+                                switchAuthMode(0)
+                            } label: {
+                                Text(store.t("返回登录"))
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundStyle(dark ? .white : Color(hex: 0x111827))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isBusy)
+                        }
+                        Spacer()
+                    }
+                    .padding(.top, 4)
+
+                    // Subtle Divider + Laptop QR Footer (`💻 登录后，可用手机扫码登录电脑`)
+                    VStack(spacing: 18) {
+                        Rectangle()
+                            .fill(dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06))
+                            .frame(height: 0.7)
+                        HStack(spacing: 8) {
+                            Image(systemName: "laptopcomputer")
+                                .font(.system(size: 14, weight: .regular))
+                                .foregroundStyle(.secondary)
+                            Text(store.t("登录后，可用手机扫码登录电脑"))
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.top, 18)
+                    .padding(.bottom, 28)
+                }
+                .padding(.horizontal, 24)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+    }
+
+    private var authHeadline: String {
+        switch authMode {
+        case 1: return store.t("创建你的账号")
+        case 2: return store.t("重置密码")
+        default: return store.t("欢迎回来")
+        }
+    }
+
+    private var authTagline: String {
+        switch authMode {
+        case 1: return store.t("验证邮箱，设置账号，开启你的下一段对话。")
+        case 2: return store.t("通过注册邮箱验证码安全重设你的密码。")
+        default: return store.t("使用 DSHarness Go，随时随地继续对话。")
+        }
+    }
+
+    private var authPrimaryButtonTitle: String {
+        switch authMode {
+        case 1: return store.t("创建账号")
+        case 2: return store.t("重置密码")
+        default: return store.t("登录")
+        }
+    }
+
+    private func switchAuthMode(_ next: Int) {
+        withAnimation(.snappy(duration: 0.22)) {
+            authMode = next
+            statusMessage = nil
+            statusIsError = false
+            submittedValidation = false
+            passwordInput = ""
+            confirmPasswordInput = ""
+            codeInput = ""
+            challengeId = ""
+            verifiedProof = ""
+        }
     }
 
     @ViewBuilder
-    private func verificationRow(purpose: String, accentColor: Color) -> some View {
-        HStack(spacing: 8) {
-            glassTextField("邮箱验证码", text: $codeInput)
-            Button(resendCountdown > 0 ? "\(resendCountdown)s" : "发送验证码") {
-                Task {
-                    isBusy = true
-                    defer { isBusy = false }
-                    do {
-                        let ch = try await store.accountClient.sendVerificationCode(serverUrl: AccountClient.defaultServer, email: emailInput, purpose: purpose)
-                        challengeId = ch.challengeId
-                        resendCountdown = max(60, ch.retryAfter)
-                        statusMessage = "验证码已发送至 \(emailInput)"
-                    } catch {
-                        statusMessage = error.localizedDescription
-                    }
-                }
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(accentColor)
-            .controlSize(.small)
-            .disabled(emailInput.isEmpty || isBusy || resendCountdown > 0)
+    private func loginFields(dark: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            authLabeledField(
+                label: store.t("用户名或邮箱"),
+                placeholder: store.t("用户名或邮箱"),
+                text: $accountInput,
+                focus: .account,
+                keyboard: .emailAddress,
+                errorText: (submittedValidation && accountInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    ? store.t("请输入用户名或邮箱") : nil,
+                dark: dark
+            )
+
+            authPasswordField(
+                label: store.t("密码"),
+                placeholder: store.t("输入密码"),
+                text: $passwordInput,
+                showText: $showPassword,
+                focus: .password,
+                trailingHeaderLabel: store.t("忘记密码"),
+                onTrailingHeaderTap: { switchAuthMode(2) },
+                errorText: (submittedValidation && passwordInput.isEmpty) ? store.t("请输入密码") : nil,
+                dark: dark,
+                onSubmit: { Task { await submitAuth() } }
+            )
         }
     }
+
+    @ViewBuilder
+    private func registerFields(dark: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 15) {
+            authLabeledField(
+                label: store.t("邮箱地址"),
+                placeholder: store.t("输入你的邮箱"),
+                text: $emailInput,
+                focus: .email,
+                keyboard: .emailAddress,
+                dark: dark
+            )
+
+            authVerificationCodeField(purpose: "register", dark: dark)
+
+            authLabeledField(
+                label: store.t("用户名"),
+                placeholder: store.t("设置一个用户名（4–20 位字母或数字）"),
+                text: $usernameInput,
+                focus: .username,
+                keyboard: .asciiCapable,
+                dark: dark
+            )
+
+            authPasswordField(
+                label: store.t("密码"),
+                placeholder: store.t("至少 8 位，包含字母和数字"),
+                text: $passwordInput,
+                showText: $showPassword,
+                focus: .password,
+                dark: dark
+            )
+
+            authPasswordField(
+                label: store.t("确认密码"),
+                placeholder: store.t("再次输入密码"),
+                text: $confirmPasswordInput,
+                showText: $showConfirmPassword,
+                focus: .confirmPassword,
+                dark: dark,
+                onSubmit: { Task { await submitAuth() } }
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func resetPasswordFields(dark: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 15) {
+            authLabeledField(
+                label: store.t("注册邮箱"),
+                placeholder: store.t("输入你的邮箱"),
+                text: $emailInput,
+                focus: .email,
+                keyboard: .emailAddress,
+                dark: dark
+            )
+
+            authVerificationCodeField(purpose: "reset", dark: dark)
+
+            authPasswordField(
+                label: store.t("新密码"),
+                placeholder: store.t("至少 8 位新密码"),
+                text: $passwordInput,
+                showText: $showPassword,
+                focus: .password,
+                dark: dark
+            )
+
+            authPasswordField(
+                label: store.t("确认新密码"),
+                placeholder: store.t("再次输入新密码"),
+                text: $confirmPasswordInput,
+                showText: $showConfirmPassword,
+                focus: .confirmPassword,
+                dark: dark,
+                onSubmit: { Task { await submitAuth() } }
+            )
+        }
+    }
+
+    private func authLabeledField(
+        label: String,
+        placeholder: String,
+        text: Binding<String>,
+        focus: AuthFieldFocus,
+        keyboard: UIKeyboardType = .default,
+        errorText: String? = nil,
+        dark: Bool
+    ) -> some View {
+        let isFocused = (focusedField == focus)
+        let strokeColor: Color = if errorText != nil {
+            Color.red.opacity(0.75)
+        } else if isFocused {
+            Color(hex: 0x0EA5E9)
+        } else {
+            dark ? Color.white.opacity(0.16) : Color.black.opacity(0.16)
+        }
+
+        return VStack(alignment: .leading, spacing: 7) {
+            Text(label)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(dark ? Color.white.opacity(0.90) : Color(hex: 0x1F2937))
+
+            TextField(placeholder, text: text)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(keyboard)
+                .font(.system(size: 16))
+                .focused($focusedField, equals: focus)
+                .disabled(isBusy)
+                .padding(.horizontal, 16)
+                .frame(height: 52)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(dark ? Color.white.opacity(0.07) : Color.white.opacity(0.82))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(strokeColor, lineWidth: isFocused ? 1.4 : 0.9)
+                )
+
+            if let errorText {
+                Text(errorText)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        }
+    }
+
+    private func authPasswordField(
+        label: String,
+        placeholder: String,
+        text: Binding<String>,
+        showText: Binding<Bool>,
+        focus: AuthFieldFocus,
+        trailingHeaderLabel: String? = nil,
+        onTrailingHeaderTap: (() -> Void)? = nil,
+        errorText: String? = nil,
+        dark: Bool,
+        onSubmit: (() -> Void)? = nil
+    ) -> some View {
+        let isFocused = (focusedField == focus)
+        let strokeColor: Color = if errorText != nil {
+            Color.red.opacity(0.75)
+        } else if isFocused {
+            Color(hex: 0x0EA5E9)
+        } else {
+            dark ? Color.white.opacity(0.16) : Color.black.opacity(0.16)
+        }
+
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text(label)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(dark ? Color.white.opacity(0.90) : Color(hex: 0x1F2937))
+                Spacer()
+                if let trailingHeaderLabel, let onTrailingHeaderTap {
+                    Button(action: onTrailingHeaderTap) {
+                        Text(trailingHeaderLabel)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(dark ? Color.white.opacity(0.86) : Color(hex: 0x111827))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isBusy)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Group {
+                    if showText.wrappedValue {
+                        TextField(placeholder, text: text)
+                    } else {
+                        SecureField(placeholder, text: text)
+                    }
+                }
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .font(.system(size: 16))
+                .focused($focusedField, equals: focus)
+                .disabled(isBusy)
+                .submitLabel(onSubmit != nil ? .done : .next)
+                .onSubmit { onSubmit?() }
+
+                Button {
+                    showText.wrappedValue.toggle()
+                } label: {
+                    Image(systemName: showText.wrappedValue ? "eye.slash" : "eye")
+                        .font(.system(size: 16))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 34, height: 34)
+                }
+                .buttonStyle(.plain)
+                .disabled(isBusy)
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 8)
+            .frame(height: 52)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(dark ? Color.white.opacity(0.07) : Color.white.opacity(0.82))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(strokeColor, lineWidth: isFocused ? 1.4 : 0.9)
+            )
+
+            if let errorText {
+                Text(errorText)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        }
+    }
+
+    private func authVerificationCodeField(purpose: String, dark: Bool) -> some View {
+        let isFocused = (focusedField == .code)
+        return VStack(alignment: .leading, spacing: 7) {
+            Text(store.t("邮箱验证码"))
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(dark ? Color.white.opacity(0.90) : Color(hex: 0x1F2937))
+
+            HStack(spacing: 10) {
+                TextField(store.t("6 位验证码"), text: $codeInput)
+                    .keyboardType(.numberPad)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.system(size: 16))
+                    .focused($focusedField, equals: .code)
+                    .disabled(isBusy)
+                    .padding(.horizontal, 16)
+                    .frame(height: 52)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(dark ? Color.white.opacity(0.07) : Color.white.opacity(0.82))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(
+                                isFocused ? Color(hex: 0x0EA5E9) : (dark ? Color.white.opacity(0.16) : Color.black.opacity(0.16)),
+                                lineWidth: isFocused ? 1.4 : 0.9
+                            )
+                    )
+
+                Button {
+                    Task {
+                        isBusy = true
+                        defer { isBusy = false }
+                        do {
+                            let ch = try await store.accountClient.sendVerificationCode(
+                                serverUrl: AccountClient.defaultServer,
+                                email: emailInput.trimmingCharacters(in: .whitespacesAndNewlines),
+                                purpose: purpose
+                            )
+                            challengeId = ch.challengeId
+                            resendCountdown = max(60, ch.retryAfter)
+                            statusIsError = false
+                            statusMessage = "验证码已发送至 \(emailInput)"
+                        } catch {
+                            statusIsError = true
+                            statusMessage = error.localizedDescription
+                        }
+                    }
+                } label: {
+                    Text(resendCountdown > 0 ? "\(resendCountdown)s" : store.t("获取验证码"))
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(emailInput.isEmpty || resendCountdown > 0 ? Color.secondary : Color(hex: 0x0284C7))
+                        .padding(.horizontal, 14)
+                        .frame(height: 52)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(dark ? Color.white.opacity(0.08) : Color.white.opacity(0.82))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(dark ? Color.white.opacity(0.16) : Color.black.opacity(0.14), lineWidth: 0.9)
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(emailInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isBusy || resendCountdown > 0)
+            }
+        }
+    }
+
+    private func authPrimaryButton(title: String, dark: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                if isBusy {
+                    ProgressView()
+                        .tint(.white)
+                        .scaleEffect(0.88)
+                }
+                Text(title)
+                    .font(.system(size: 16.5, weight: .semibold))
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 15, weight: .semibold))
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity)
+            .frame(height: 54)
+            .background(
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(hex: 0x38BDF8), Color(hex: 0x0EA5E9), Color(hex: 0x0284C7)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.55), Color.white.opacity(0.10)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 1.0
+                        )
+                }
+            )
+            .shadow(color: Color(hex: 0x0EA5E9).opacity(dark ? 0.42 : 0.36), radius: 14, y: 6)
+        }
+        .buttonStyle(.plain)
+        .disabled(isBusy)
+        .opacity(isBusy ? 0.78 : 1.0)
+        .accessibilityIdentifier("btn_auth_submit")
+    }
+
+    // MARK: - Signed-In Account & Relay Computers Dashboard
 
     @ViewBuilder
     private func signedInSection(_ cred: AccountCredential, accentColor: Color) -> some View {
@@ -285,7 +832,7 @@ struct AccountView: View {
                 Button {
                     showQRScanner = true
                 } label: {
-                    Label("扫码批准电脑登录", systemImage: "qrcode.viewfinder")
+                    Label(store.t("扫码批准电脑登录"), systemImage: "qrcode.viewfinder")
                         .font(.caption.weight(.semibold))
                 }
                 .buttonStyle(.borderedProminent)
@@ -302,8 +849,11 @@ struct AccountView: View {
 
                 Spacer()
 
-                Button("退出", role: .destructive) {
-                    Task { await store.logoutAccount() }
+                Button(store.t("退出"), role: .destructive) {
+                    Task {
+                        await store.logoutAccount()
+                        dismiss()
+                    }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -321,11 +871,29 @@ struct AccountView: View {
 
         // My Computers (Same-Account Relay + Device Management)
         VStack(alignment: .leading, spacing: 10) {
-            Text("我的电脑与已登录设备（同账号中继）")
+            Text(store.t("我的电脑与已登录设备（同账号中继）"))
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
+            if let syncErr = store.accountSyncError {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(syncErr)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    if store.accountSessionExpired {
+                        Button(store.t("重新登录账号")) {
+                            Task { await store.logoutAccount() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.orange)
+                        .controlSize(.small)
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .dshGlassCard(cornerRadius: 16, theme: store.visualTheme, intensity: store.glassIntensity)
+            }
             if store.accountDevices.isEmpty {
-                Text("暂未发现已登录同一账号的电脑端 DeepSeek Harness。请在电脑端登录同一账号并开启「移动访问」。")
+                Text(store.t("暂未发现已登录同一账号的电脑端 DeepSeek Harness。请在电脑端登录同一账号并开启「移动访问」。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(14)
@@ -351,7 +919,7 @@ struct AccountView: View {
                         }
                         Spacer()
                         if dev.isComputer, dev.online, dev.remote != nil {
-                            Button("连接") {
+                            Button(store.t("连接")) {
                                 pendingConnectDevice = dev
                             }
                             .buttonStyle(.borderedProminent)
@@ -377,20 +945,20 @@ struct AccountView: View {
 
         // Guideline 5.1.1(v) Account Deletion (required for apps supporting in-app registration)
         VStack(alignment: .leading, spacing: 8) {
-            Text("账号安全与数据管理")
+            Text(store.t("账号安全与数据管理"))
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("注销 DSHarness Go 账号")
+                    Text(store.t("注销 DSHarness Go 账号"))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.red)
-                    Text("永久删除云端账号资料与设备绑定，并清空本机登录凭证（不可恢复）")
+                    Text(store.t("永久删除云端账号资料与设备绑定，并清空本机登录凭证（不可恢复）"))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("注销账号", role: .destructive) {
+                Button(store.t("注销账号"), role: .destructive) {
                     deletePasswordInput = ""
                     deleteStatusMessage = nil
                     showDeleteAccountSheet = true
@@ -407,14 +975,14 @@ struct AccountView: View {
         NavigationStack {
             Form {
                 Section {
-                    Text("注销后将立即清除本机 Keychain 中的登录凭证与远程电脑连接，并向账号服务器提交永久删除请求。此操作无法撤销。")
+                    Text(store.t("注销后将立即清除本机 Keychain 中的登录凭证与远程电脑连接，并向账号服务器提交永久删除请求。此操作无法撤销。"))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 } header: {
-                    Text("危险操作确认")
+                    Text(store.t("危险操作确认"))
                 }
 
-                Section("输入当前登录密码以确认") {
+                Section(store.t("输入当前登录密码以确认")) {
                     SecureField("当前密码", text: $deletePasswordInput)
                 }
 
@@ -445,13 +1013,13 @@ struct AccountView: View {
                         HStack {
                             Spacer()
                             if isBusy { ProgressView().controlSize(.small) }
-                            Text("确认永久注销账号").bold()
+                            Text(store.t("确认永久注销账号")).bold()
                             Spacer()
                         }
                     }
                     .disabled(deletePasswordInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isBusy)
 
-                    Button("通过邮件联系隐私支持（contact@xmmgd.top）") {
+                    Button(store.t("通过邮件联系隐私支持（contact@xmmgd.top）")) {
                         if let url = URL(string: "mailto:contact@xmmgd.top?subject=DSHarness%20Go%20Account%20Deletion") {
                             openURL(url)
                         }
@@ -459,11 +1027,11 @@ struct AccountView: View {
                     .font(.footnote)
                 }
             }
-            .navigationTitle("注销账号")
+            .navigationTitle(store.t("注销账号"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("取消") { showDeleteAccountSheet = false }
+                    Button(store.t("取消")) { showDeleteAccountSheet = false }
                 }
             }
         }
@@ -476,7 +1044,7 @@ struct AccountView: View {
                 Image(systemName: "desktopcomputer.and.arrow.down")
                     .font(.system(size: 46))
                     .foregroundStyle(accentColor)
-                Text("确认批准电脑端登录？")
+                Text(store.t("确认批准电脑端登录？"))
                     .font(.title3.weight(.bold))
                 VStack(spacing: 6) {
                     Text("设备：\(preview.deviceName) (\(preview.platform))").font(.subheadline)
@@ -489,9 +1057,12 @@ struct AccountView: View {
                 }
                 Button {
                     Task {
-                        guard let cred = store.accountCredential else { return }
                         do {
-                            _ = try await store.accountClient.confirmQRLogin(credential: cred, qrToken: preview.token)
+                            try await store.confirmAccountQRLogin(
+                                qrId: preview.qrId,
+                                scanToken: preview.token,
+                                approve: true
+                            )
                             store.showToast("已批准电脑端登录")
                             qrPreview = nil
                             await store.refreshAccountDevices()
@@ -500,7 +1071,7 @@ struct AccountView: View {
                         }
                     }
                 } label: {
-                    Text("批准登录")
+                    Text(store.t("批准登录"))
                         .font(.headline)
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
@@ -511,7 +1082,7 @@ struct AccountView: View {
             }
             .padding(24)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("取消") { qrPreview = nil } }
+                ToolbarItem(placement: .topBarLeading) { Button(store.t("取消")) { qrPreview = nil } }
             }
         }
         .presentationDetents([.medium])
@@ -520,17 +1091,17 @@ struct AccountView: View {
     private func profileEditorSheet(accentColor: Color) -> some View {
         NavigationStack {
             Form {
-                Section("个人资料") {
+                Section(store.t("个人资料")) {
                     TextField("昵称", text: $editNickname)
                     TextField("个人简介", text: $editBio, axis: .vertical).lineLimit(2...4)
                 }
             }
-            .navigationTitle("编辑资料")
+            .navigationTitle(store.t("编辑资料"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("取消") { showProfileEditor = false } }
+                ToolbarItem(placement: .topBarLeading) { Button(store.t("取消")) { showProfileEditor = false } }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("保存") {
+                    Button(store.t("保存")) {
                         Task {
                             try? await store.updateAccountProfile(nickname: editNickname, bio: editBio)
                             showProfileEditor = false
@@ -544,62 +1115,60 @@ struct AccountView: View {
     }
 
     private func handleScannedQR(_ scanned: String) {
-        guard let cred = store.accountCredential else { return }
-        guard let token = AccountClient.extractQRLoginToken(from: scanned) else {
+        guard store.hasUsableAccountSession else {
+            store.showToast(store.t("登录已过期，请重新登录"))
+            return
+        }
+        guard let qr = AccountLoginQR.parse(scanned) else {
             store.showToast("未识别到有效的账号登录二维码")
             return
         }
         Task {
             do {
-                let res = try await store.accountClient.previewQRLogin(credential: cred, qrToken: token)
-                qrPreview = res.preview
+                let preview = try await store.previewAccountQRLogin(qr)
+                qrPreview = preview
             } catch {
                 store.showToast("解析登录二维码失败：\(error.localizedDescription)")
             }
         }
     }
 
-    private func glassTextField(_ placeholder: String, text: Binding<String>) -> some View {
-        TextField(placeholder, text: text)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.06)))
-    }
-
-    private func glassPasswordField(_ placeholder: String, text: Binding<String>) -> some View {
-        HStack {
-            Group {
-                if showPassword {
-                    TextField(placeholder, text: text)
-                } else {
-                    SecureField(placeholder, text: text)
-                }
-            }
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            Button {
-                showPassword.toggle()
-            } label: {
-                Image(systemName: showPassword ? "eye.slash" : "eye")
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.06)))
-    }
-
     private func submitAuth() async {
+        submittedValidation = true
         statusMessage = nil
-        if authMode != 0 {
+        statusIsError = false
+        if authMode == 0 {
+            if accountInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || passwordInput.isEmpty {
+                return
+            }
+        } else {
+            if authMode == 1 && usernameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                statusIsError = true
+                statusMessage = "请输入用户名"
+                return
+            }
+            if emailInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                statusIsError = true
+                statusMessage = "请输入邮箱地址"
+                return
+            }
+            if challengeId.isEmpty {
+                statusIsError = true
+                statusMessage = "请先点击「获取验证码」获取邮箱验证码"
+                return
+            }
+            if codeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                statusIsError = true
+                statusMessage = "请输入收到的邮箱验证码"
+                return
+            }
             if passwordInput.count < 8 {
+                statusIsError = true
                 statusMessage = "密码长度至少需要 8 位"
                 return
             }
             if passwordInput != confirmPasswordInput {
+                statusIsError = true
                 statusMessage = "两次输入的密码不一致"
                 return
             }
@@ -615,10 +1184,14 @@ struct AccountView: View {
             } else {
                 let proof = try await store.accountClient.verifyCode(serverUrl: AccountClient.defaultServer, challengeId: challengeId, code: codeInput)
                 try await store.accountClient.resetPassword(serverUrl: AccountClient.defaultServer, email: emailInput, password: passwordInput, proof: proof.proof)
-                statusMessage = "密码已重置，请切换回「登录」进入。"
+                statusIsError = false
+                statusMessage = "密码已重置，请使用新密码登录。"
                 authMode = 0
+                passwordInput = ""
+                confirmPasswordInput = ""
             }
         } catch {
+            statusIsError = true
             statusMessage = error.localizedDescription
         }
     }

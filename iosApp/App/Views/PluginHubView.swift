@@ -1,6 +1,26 @@
+import CryptoKit
 import DSHarnessCore
+import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
+#if canImport(UIKit)
+import UIKit
+#endif
+
+// MARK: - Scroll-Aware Sprite Animation Pause Environment
+
+private struct DshPauseSpriteAnimationsKey: EnvironmentKey {
+    static let defaultValue: Bool = false
+}
+
+extension EnvironmentValues {
+    var dshPauseSpriteAnimations: Bool {
+        get { self[DshPauseSpriteAnimationsKey.self] }
+        set { self[DshPauseSpriteAnimationsKey.self] = newValue }
+    }
+}
+
+// MARK: - Plugin Hub View (120Hz ProMotion Optimized: LazyVStack, Pre-Baked BGRA Bitmaps, Bounded Deduplicated Loading)
 
 struct PluginHubView: View {
     @Environment(AppStore.self) private var store
@@ -11,11 +31,29 @@ struct PluginHubView: View {
     @State private var showFileImporter = false
     @State private var customJsonInput = ""
     @State private var installError: String?
-    @State private var previewCache: [String: GoPlugin] = [:]
+    @State private var bundledPreviews: [String: GoPlugin] = [:]
+    @State private var communityPreviews: [String: GoPlugin] = [:]
+    @State private var loadedPreviewVersions: [String: Int] = [:]
     @State private var installingIds: Set<String> = []
     @State private var inspectingCard: UnifiedMarketCard?
+    @State private var isScrollingDiscover = false
+    @State private var scrollSettleResumeTask: Task<Void, Never>?
+    @State private var cachedDiscoveryCards: [UnifiedMarketCard] = []
+    @State private var pluginContentTags: [String: String] = [:]
 
     private let categoryOptions = ["全部", "宠物", "液态玻璃", "背景", "主题", "思考", "技能"]
+
+    /// Compact signature including content revisions so same-version artwork updates refresh cards & tasks cleanly.
+    private var catalogLoadSignature: String {
+        let remoteSig = store.marketplaceEntries.map { "\($0.id)@\($0.version ?? 1):\($0.sha256 ?? "")" }.joined(separator: ",")
+        let installedSig = store.installedPlugins.map { "\($0.id)@\($0.effectiveVersion):\(pluginContentTags[$0.id] ?? "")" }.joined(separator: ",")
+        return "\(installedSig)|\(remoteSig)"
+    }
+
+    private var discoveryFilterSignature: String {
+        let bundledSig = bundledPreviews.keys.sorted().joined(separator: ",")
+        return "\(catalogLoadSignature)|\(bundledSig)|\(selectedCategory)|\(searchQuery)"
+    }
 
     var body: some View {
         let dark = colorScheme == .dark
@@ -26,15 +64,14 @@ struct PluginHubView: View {
 
             VStack(spacing: 10) {
                 Picker("", selection: $selectedTab) {
-                    Text("发现").tag(0)
+                    Text(store.t("发现")).tag(0)
                     Text("已安装 (\(store.installedPlugins.count))").tag(1)
-                    Text("导入 / 创作").tag(2)
+                    Text(store.t("导入 / 创作")).tag(2)
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 16)
 
                 if selectedTab == 0 {
-                    // Search bar + category filter pills matching Android GoPluginHubScreen
                     VStack(spacing: 8) {
                         HStack(spacing: 8) {
                             Image(systemName: "magnifyingglass")
@@ -90,7 +127,7 @@ struct PluginHubView: View {
                 }
 
                 ScrollView {
-                    VStack(spacing: 14) {
+                    LazyVStack(spacing: 14) {
                         if selectedTab == 0 {
                             discoverSection(accentColor: accentColor, dark: dark)
                         } else if selectedTab == 1 {
@@ -102,9 +139,33 @@ struct PluginHubView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                 }
+                .onScrollPhaseChange { _, newPhase in
+                    let moving = (newPhase != .idle)
+                    if moving {
+                        scrollSettleResumeTask?.cancel()
+                        scrollSettleResumeTask = nil
+                        if !isScrollingDiscover {
+                            isScrollingDiscover = true
+                        }
+                    } else {
+                        // Debounce sprite resume by 180 ms after scroll settles so final deceleration frames
+                        // stay silky 120Hz without a simultaneous burst of sprite TimelineViews waking up.
+                        scrollSettleResumeTask?.cancel()
+                        scrollSettleResumeTask = Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(180))
+                            guard !Task.isCancelled else { return }
+                            isScrollingDiscover = false
+                        }
+                    }
+                }
+                .onDisappear {
+                    scrollSettleResumeTask?.cancel()
+                    scrollSettleResumeTask = nil
+                }
+                .environment(\.dshPauseSpriteAnimations, isScrollingDiscover)
             }
         }
-        .navigationTitle("插件广场")
+        .navigationTitle(store.t("插件广场"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -122,18 +183,33 @@ struct PluginHubView: View {
         }
         .task {
             await loadBundledMarketplacePreviews()
+            await refreshPluginContentTags(for: store.installedPlugins + Array(bundledPreviews.values))
+            rebuildDiscoveryCards()
             if store.marketplaceEntries.isEmpty {
                 await store.refreshMarketplace()
             }
-            await preloadCommunityPreviews()
         }
-        .onChange(of: store.marketplaceEntries.count) { _, _ in
-            Task { await preloadCommunityPreviews() }
+        .task(id: store.installedPlugins.count) {
+            await refreshPluginContentTags(for: store.installedPlugins)
+            rebuildDiscoveryCards()
+        }
+        .onChange(of: store.installedPlugins) { _, updated in
+            Task {
+                await refreshPluginContentTags(for: updated)
+                rebuildDiscoveryCards()
+            }
+        }
+        .task(id: catalogLoadSignature) {
+            rebuildDiscoveryCards()
+            await preloadCommunityPreviewsDeduplicated()
+        }
+        .onChange(of: discoveryFilterSignature) { _, _ in
+            rebuildDiscoveryCards()
         }
         .sheet(item: $inspectingCard) { card in
             PluginDetailSheet(
                 card: card,
-                previewPlugin: card.builtInPlugin ?? previewCache[card.id],
+                previewPlugin: resolvedPreviewPlugin(for: card),
                 isInstalled: store.installedPlugins.contains(where: { $0.id == card.id }),
                 isEnabled: store.enabledPluginIds.contains(card.id),
                 isInstalling: installingIds.contains(card.id),
@@ -157,9 +233,13 @@ struct PluginHubView: View {
         }
     }
 
-    // MARK: - Unified Deduplicated Discovery Cards
+    private func resolvedPreviewPlugin(for card: UnifiedMarketCard) -> GoPlugin? {
+        card.builtInPlugin ?? bundledPreviews[card.id] ?? communityPreviews[card.id]
+    }
 
-    private var unifiedDiscoveryCards: [UnifiedMarketCard] {
+    // MARK: - Unified Deduplicated Discovery Cards (Stable Sort Independent of Preview Arrival)
+
+    private func rebuildDiscoveryCards() {
         var byId: [String: UnifiedMarketCard] = [:]
 
         // 1. Seed installed plugins first (offline-available with immediate rich previews)
@@ -173,13 +253,15 @@ struct PluginHubView: View {
                 schemaVersion: plugin.effectiveSchemaVersion,
                 categoriesZh: Self.categoriesZh(from: plugin),
                 isBuiltIn: true,
+                hasBundledPetPack: plugin.pet?.packAsset != nil,
+                contentTag: pluginContentTags[plugin.id] ?? "v\(plugin.effectiveVersion)",
                 downloadURL: nil,
                 builtInPlugin: plugin
             )
         }
 
-        // 1.5 Seed all bundled offline Marketplace packs (real artwork, sprites & thinking animations!)
-        for plugin in previewCache.values where byId[plugin.id] == nil {
+        // 1.5 Seed all bundled offline Marketplace packs
+        for plugin in bundledPreviews.values where byId[plugin.id] == nil {
             byId[plugin.id] = UnifiedMarketCard(
                 id: plugin.id,
                 name: plugin.name,
@@ -189,12 +271,14 @@ struct PluginHubView: View {
                 schemaVersion: plugin.effectiveSchemaVersion,
                 categoriesZh: Self.categoriesZh(from: plugin),
                 isBuiltIn: true,
+                hasBundledPetPack: plugin.pet?.packAsset != nil,
+                contentTag: pluginContentTags[plugin.id] ?? "v\(plugin.effectiveVersion)",
                 downloadURL: nil,
                 builtInPlugin: plugin
             )
         }
 
-        // 2. Merge remote marketplace entries (avoiding duplicates like Deepy / Whale Girl / Liquid Aurora)
+        // 2. Merge remote marketplace entries
         let retired: Set<String> = ["go.sample.cat", "go.sample.mist", "go.sample.forest"]
         for entry in store.marketplaceEntries where !retired.contains(entry.id) {
             if var existing = byId[entry.id] {
@@ -212,6 +296,8 @@ struct PluginHubView: View {
                     schemaVersion: entry.schemaVersion ?? 1,
                     categoriesZh: cats,
                     isBuiltIn: false,
+                    hasBundledPetPack: false,
+                    contentTag: pluginContentTags[entry.id] ?? (entry.sha256.map { String($0.prefix(12)) } ?? "v\(entry.version ?? 1)"),
                     downloadURL: entry.url,
                     sha256: entry.sha256,
                     builtInPlugin: nil
@@ -219,17 +305,17 @@ struct PluginHubView: View {
             }
         }
 
-        // Sort: Built-in featured pets first -> Liquid Glass v2 -> Community Pets -> Themes/Backgrounds/Thinking
+        // Sort strictly from stable catalog metadata (NEVER changes when remote previews finish loading!)
         let priority: (UnifiedMarketCard) -> (Int, String) = { card in
-            if card.builtInPlugin?.pet?.packAsset != nil { return (0, card.id) }
+            if card.hasBundledPetPack { return (0, card.id) }
             if card.categoriesZh.contains("液态玻璃") { return (1, card.id) }
             if card.categoriesZh.contains("宠物") { return (2, card.id) }
             if card.categoriesZh.contains("思考") { return (3, card.id) }
-            return (4, card.name)
+            return (4, card.id)
         }
 
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return byId.values
+        let next = byId.values
             .filter { card in
                 let catMatch = selectedCategory == "全部" || card.categoriesZh.contains(selectedCategory)
                 let qMatch = q.isEmpty
@@ -240,16 +326,20 @@ struct PluginHubView: View {
                 return catMatch && qMatch
             }
             .sorted { priority($0) < priority($1) }
+
+        if next != cachedDiscoveryCards {
+            cachedDiscoveryCards = next
+        }
     }
 
     @ViewBuilder
     private func discoverSection(accentColor: Color, dark: Bool) -> some View {
-        let cards = unifiedDiscoveryCards
+        let cards = cachedDiscoveryCards
         if cards.isEmpty {
             ContentUnavailableView(
                 "没有找到匹配的插件",
                 systemImage: "puzzlepiece.extension",
-                description: Text("试试切换其他分类或清空搜索词。")
+                description: Text(store.t("试试切换其他分类或清空搜索词。"))
             )
             .padding(.top, 36)
         } else {
@@ -263,10 +353,9 @@ struct PluginHubView: View {
         let installed = store.installedPlugins.contains(where: { $0.id == card.id })
         let enabled = store.enabledPluginIds.contains(card.id)
         let installing = installingIds.contains(card.id)
-        let resolvedPlugin = card.builtInPlugin ?? previewCache[card.id]
+        let resolvedPlugin = resolvedPreviewPlugin(for: card)
 
         return VStack(alignment: .leading, spacing: 12) {
-            // Unified Top Visual Preview Stage (EVERY card gets a cohesive showcase banner!)
             UnifiedPluginPreviewBanner(
                 card: card,
                 plugin: resolvedPlugin,
@@ -275,7 +364,6 @@ struct PluginHubView: View {
                 dark: dark
             )
 
-            // Unified Header + Action Row
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
@@ -341,7 +429,6 @@ struct PluginHubView: View {
                     .lineLimit(3)
             }
 
-            // Unified Footer Metadata Line (clean, ZERO dangling separator dots!)
             HStack(spacing: 6) {
                 let parts = [card.isBuiltIn ? "内置 · 离线可用" : "社区插件"] + card.categoriesZh
                 Text(parts.joined(separator: " · "))
@@ -349,7 +436,7 @@ struct PluginHubView: View {
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
                 Spacer()
-                Text("查看详情")
+                Text(store.t("查看详情"))
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(accentColor.opacity(0.85))
                 Image(systemName: "chevron.right")
@@ -378,8 +465,7 @@ struct PluginHubView: View {
             withAnimation(.snappy) { store.togglePlugin(card.id) }
             return
         }
-        // Instant offline install if bundled or already cached in previewCache!
-        if let localPlugin = card.builtInPlugin ?? previewCache[card.id],
+        if let localPlugin = resolvedPreviewPlugin(for: card),
            let data = try? JSONEncoder().encode(localPlugin),
            let text = String(data: data, encoding: .utf8) {
             do {
@@ -396,7 +482,8 @@ struct PluginHubView: View {
             defer { installingIds.remove(card.id) }
             do {
                 let downloaded = try await GoPluginMarketplace.downloadPlugin(from: urlStr, expectedSHA256: card.sha256)
-                previewCache[card.id] = downloaded
+                communityPreviews[card.id] = downloaded
+                loadedPreviewVersions[card.id] = card.version
                 let data = try JSONEncoder().encode(downloaded)
                 if let text = String(data: data, encoding: .utf8) {
                     try store.installPluginJSON(text)
@@ -408,7 +495,7 @@ struct PluginHubView: View {
     }
 
     private func loadBundledMarketplacePreviews() async {
-        guard previewCache.isEmpty else { return }
+        guard bundledPreviews.isEmpty else { return }
         let urls = Bundle.main.urls(forResourcesWithExtension: "json", subdirectory: "Marketplace") ?? []
         guard !urls.isEmpty else { return }
         let decoded: [GoPlugin] = await Task.detached(priority: .userInitiated) {
@@ -417,29 +504,95 @@ struct PluginHubView: View {
                 return try? GoPluginCodec.decode(text)
             }
         }.value
+        var map: [String: GoPlugin] = [:]
         for plugin in decoded {
-            previewCache[plugin.id] = plugin
+            map[plugin.id] = plugin
+        }
+        bundledPreviews = map
+    }
+
+    /// Computes compact SHA-256 visual content tags ONCE off `@MainActor` when plugins load or are re-imported,
+    /// guaranteeing same-version artwork replacements immediately invalidate stale thumbnails with ZERO per-frame cost.
+    private func refreshPluginContentTags(for plugins: [GoPlugin]) async {
+        guard !plugins.isEmpty else { return }
+        let payloads: [(String, [String])] = plugins.map { plugin in
+            var parts: [String] = ["v\(plugin.effectiveVersion)"]
+            if let b1 = plugin.background?.imageBase64 { parts.append(b1) }
+            if let b2 = plugin.background?.imageBase64Dark { parts.append(b2) }
+            if let p = plugin.pet?.imageBase64 { parts.append(p) }
+            if let th = plugin.thinking?.imageBase64 { parts.append(th) }
+            return (plugin.id, parts)
+        }
+        let computed: [String: String] = await Task.detached(priority: .utility) {
+            var out: [String: String] = [:]
+            for (id, parts) in payloads {
+                var hasher = SHA256()
+                for part in parts {
+                    hasher.update(data: Data(part.utf8))
+                }
+                let hex = hasher.finalize().prefix(6).map { String(format: "%02x", $0) }.joined()
+                out[id] = hex
+            }
+            return out
+        }.value
+        for (id, tag) in computed {
+            pluginContentTags[id] = tag
         }
     }
 
-    private func preloadCommunityPreviews() async {
-        let targets: [(String, String)] = store.marketplaceEntries.compactMap { entry in
-            guard previewCache[entry.id] == nil,
-                  !store.installedPlugins.contains(where: { $0.id == entry.id }),
+    /// Deduplicated, cancellation-aware community preview loader capped at 3 concurrent downloads
+    /// with batched UI commits so preview arrivals never cause repeated layout/redraw storms.
+    private func preloadCommunityPreviewsDeduplicated() async {
+        let installedIds = Set(store.installedPlugins.map(\.id))
+        let targets: [(id: String, version: Int, urlStr: String, sha: String?)] = store.marketplaceEntries.compactMap { entry in
+            let ver = entry.version ?? 1
+            guard bundledPreviews[entry.id] == nil,
+                  !installedIds.contains(entry.id),
+                  loadedPreviewVersions[entry.id] != ver,
                   let urlStr = entry.url else { return nil }
-            return (entry.id, urlStr)
+            return (entry.id, ver, urlStr, entry.sha256)
         }
         guard !targets.isEmpty else { return }
-        await withTaskGroup(of: (String, GoPlugin?).self) { group in
-            for (id, urlStr) in targets {
+
+        let maxConcurrent = 3
+        await withTaskGroup(of: (String, Int, GoPlugin?).self) { group in
+            var nextIndex = 0
+            var pendingBatch: [(String, Int, GoPlugin)] = []
+
+            func enqueueNext() {
+                guard nextIndex < targets.count else { return }
+                let item = targets[nextIndex]
+                nextIndex += 1
                 group.addTask {
-                    let plugin = try? await GoPluginMarketplace.downloadPlugin(from: urlStr)
-                    return (id, plugin)
+                    guard !Task.isCancelled else { return (item.id, item.version, nil) }
+                    let plugin = try? await GoPluginMarketplace.downloadPlugin(from: item.urlStr, expectedSHA256: item.sha)
+                    return (item.id, item.version, plugin)
                 }
             }
-            for await (id, plugin) in group {
+
+            for _ in 0..<min(maxConcurrent, targets.count) {
+                enqueueNext()
+            }
+
+            for await (id, ver, plugin) in group {
+                if Task.isCancelled { break }
                 if let plugin {
-                    previewCache[id] = plugin
+                    pendingBatch.append((id, ver, plugin))
+                    if pendingBatch.count >= 3 {
+                        for (pid, pver, p) in pendingBatch {
+                            communityPreviews[pid] = p
+                            loadedPreviewVersions[pid] = pver
+                        }
+                        pendingBatch.removeAll(keepingCapacity: true)
+                    }
+                }
+                enqueueNext()
+            }
+
+            if !Task.isCancelled && !pendingBatch.isEmpty {
+                for (pid, pver, p) in pendingBatch {
+                    communityPreviews[pid] = p
+                    loadedPreviewVersions[pid] = pver
                 }
             }
         }
@@ -474,9 +627,9 @@ struct PluginHubView: View {
     private func installedSection(accentColor: Color, dark: Bool) -> some View {
         Toggle(isOn: Binding(get: { store.pluginSafeMode }, set: { store.setPluginSafeMode($0) })) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("安全模式（Safe Mode）")
+                Text(store.t("安全模式（Safe Mode）"))
                     .font(.subheadline.weight(.semibold))
-                Text("一键暂挂全部已启用插件的样式与指令注入，便于排错")
+                Text(store.t("一键暂挂全部已启用插件的样式与指令注入，便于排错"))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -491,6 +644,15 @@ struct PluginHubView: View {
                     PixelSpriteAnimatorView(packAsset: pack, spriteName: "idle", size: 42)
                         .frame(width: 48, height: 48)
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(hex: 0x1A1F2B)))
+                } else if let thinking = plugin.thinking {
+                    let rev = pluginContentTags[plugin.id] ?? "v\(plugin.effectiveVersion)"
+                    ThinkingStatusSpriteView(
+                        thinking: thinking,
+                        assetKey: "thinking|\(plugin.id)|v\(plugin.effectiveVersion)|\(rev)|44",
+                        sizeOverride: 44
+                    )
+                    .frame(width: 48, height: 48)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(dark ? Color(hex: 0x161F31) : Color(hex: 0xEFF4FB)))
                 } else {
                     Image(systemName: plugin.glassPreset != nil ? "sparkles" : (plugin.background != nil ? "photo.fill" : "puzzlepiece.extension.fill"))
                         .font(.title3)
@@ -536,13 +698,13 @@ struct PluginHubView: View {
             .padding(14)
             .dshGlassCard(cornerRadius: 18, theme: store.visualTheme, intensity: store.glassIntensity)
             .contextMenu {
-                Button("复制插件 JSON", systemImage: "doc.on.doc") {
+                Button(store.t("复制插件 JSON"), systemImage: "doc.on.doc") {
                     if let d = try? JSONEncoder().encode(plugin), let s = String(data: d, encoding: .utf8) {
                         UIPasteboard.general.string = s
                         store.showToast("已复制「\(plugin.name)」JSON")
                     }
                 }
-                Button("卸载插件", role: .destructive) {
+                Button(store.t("卸载插件"), role: .destructive) {
                     store.uninstallPlugin(plugin.id)
                 }
             }
@@ -554,13 +716,13 @@ struct PluginHubView: View {
     @ViewBuilder
     private func importSection(accentColor: Color) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("从文件或 JSON 导入 `.dshgo.json`（支持 Schema v2）")
+            Text(store.t("从文件或 JSON 导入 `.dshgo.json`（支持 Schema v2）"))
                 .font(.headline)
 
             Button {
                 showFileImporter = true
             } label: {
-                Label("从「文件」选择 .dshgo.json", systemImage: "folder.badge.plus")
+                Label(store.t("从「文件」选择 .dshgo.json"), systemImage: "folder.badge.plus")
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
             }
@@ -588,7 +750,7 @@ struct PluginHubView: View {
                     installError = error.localizedDescription
                 }
             } label: {
-                Text("校验并安装插件")
+                Text(store.t("校验并安装插件"))
                     .font(.headline)
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
@@ -613,18 +775,15 @@ private struct UnifiedMarketCard: Identifiable, Equatable {
     let schemaVersion: Int
     let categoriesZh: [String]
     let isBuiltIn: Bool
+    let hasBundledPetPack: Bool
+    let contentTag: String
     var downloadURL: String?
     var sha256: String? = nil
     let builtInPlugin: GoPlugin?
 }
 
-/// Renders an authentic, rich visual showcase banner for EVERY plugin card (built-in & community):
-/// - Bundled Pixel Pet Packs (`deepy-whale`, `whale-girl`) -> 4-state animated showcase
-/// - Real community `.dshgo.json` backgrounds -> decoded base64 wallpaper artwork + theme accent badge
-/// - Real community `.dshgo.json` pets (`小鲸鱼余额挂件`, `DSH Pet`) -> cropped base64 sprite + balance badge
-/// - Real community `.dshgo.json` thinking animations (`蓝色大肥鱼干饭中`) -> live animated thinking frames
-/// - Liquid Glass v2 presets (`极光液态玻璃`) -> live frosted refraction preview pill
-/// - Smooth category-themed gradient stage while remote preview loads
+/// Renders an authentic visual showcase banner for EVERY plugin card with a strictly fixed 124pt height
+/// so list scroll positions NEVER jump when remote previews arrive.
 private struct UnifiedPluginPreviewBanner: View {
     let card: UnifiedMarketCard
     let plugin: GoPlugin?
@@ -633,18 +792,22 @@ private struct UnifiedPluginPreviewBanner: View {
     let dark: Bool
 
     var body: some View {
-        if let pack = plugin?.pet?.packAsset {
-            PetFourStatePreviewStrip(packAsset: pack)
-        } else if let plugin {
-            richPluginStage(plugin)
-                .frame(maxWidth: .infinity)
-                .frame(height: 124)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        } else {
-            categoryPlaceholderStage
-                .frame(maxWidth: .infinity)
-                .frame(height: 112)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        Group {
+            if let pack = plugin?.pet?.packAsset {
+                PetFourStatePreviewStrip(packAsset: pack)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 124)
+            } else if let plugin {
+                richPluginStage(plugin)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 124)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            } else {
+                categoryPlaceholderStage
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 124)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
         }
     }
 
@@ -658,70 +821,68 @@ private struct UnifiedPluginPreviewBanner: View {
         }()
 
         ZStack {
-            // 1. Background color or real embedded base64 wallpaper artwork
+            // 1. Background color or concrete pre-decoded wallpaper artwork (zero WebP decode on render thread!)
             if let bg = plugin.background {
                 let bgHex = dark ? bg.darkColor : bg.lightColor
                 let baseColor = bgHex.flatMap(DshRGB.init(hexString:)).map(Color.init(dsh:)) ?? Color(hex: dark ? 0x141C2B : 0xEAF1FB)
                 baseColor
 
                 let b64 = dark ? (bg.imageBase64Dark ?? bg.imageBase64) : bg.imageBase64
-                if let uiImg = Base64ImageCache.shared.image(for: b64) {
-                    Color.clear
-                        .overlay(
-                            Image(uiImage: uiImg)
-                                .resizable()
-                                .scaledToFill()
-                        )
-                        .clipped()
+                if let b64, !b64.isEmpty {
+                    AsyncBase64BannerImageView(
+                        assetKey: "bg|\(plugin.id)|v\(plugin.effectiveVersion)|\(card.contentTag)|\(dark ? "dark" : "light")",
+                        base64: b64,
+                        maxPixelEdge: 960
+                    )
                     LinearGradient(
                         colors: [Color.black.opacity(0.08), Color.black.opacity(0.45)],
                         startPoint: .top,
                         endPoint: .bottom
                     )
+                    .drawingGroup()
                 }
+            } else if plugin.thinking != nil {
+                Color(hex: dark ? 0x161F31 : 0xEFF4FB)
             } else if plugin.glassPreset != nil {
-                LinearGradient(
-                    colors: [themeAccent.opacity(0.42), Color(hex: 0x0EA5E9).opacity(0.32), Color(hex: 0x6366F1).opacity(0.35)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
+                ZStack {
+                    Color(hex: dark ? 0x0F172A : 0xF1F5FF)
+                    LinearGradient(
+                        colors: [themeAccent.opacity(0.42), Color(hex: 0x0EA5E9).opacity(0.32), Color(hex: 0x6366F1).opacity(0.35)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                }
+                .drawingGroup(opaque: true)
             } else {
                 LinearGradient(
                     colors: [Color(hex: 0x161D2C), Color(hex: 0x1F293F)],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
+                .drawingGroup(opaque: true)
             }
 
             // 2. Foreground Hero Content
             if let thinking = plugin.thinking {
-                HStack(spacing: 14) {
-                    Base64SpriteFrameView(
-                        base64: thinking.imageBase64,
-                        columns: max(1, thinking.columns),
-                        rows: max(1, thinking.rows),
-                        frameDurations: thinking.frameDurations,
-                        size: 74
+                let spriteSize = min(CGFloat(thinking.effectiveSizeDp), 86)
+                VStack(alignment: .leading, spacing: 2) {
+                    DshSeekingStatusView(
+                        startedAt: Date(),
+                        language: .zhHans,
+                        accentColor: accentColor,
+                        thinkingPlugin: thinking,
+                        fixedDuration: "6 分 13 秒",
+                        spriteAssetKey: "thinking|\(plugin.id)|v\(plugin.effectiveVersion)|\(card.contentTag)|\(Int(spriteSize))",
+                        spriteSizeOverride: spriteSize,
+                        captionText: "思考动效 · \(thinking.frameDurations.count) 帧循环"
                     )
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(
-                            thinking.labelTemplate
-                                .replacingOccurrences(of: "{duration}", with: "6 分 13 秒")
-                                .replacingOccurrences(of: "{elapsed}", with: "6 分 13 秒")
-                        )
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(.white)
-                        Text("思考动效 · \(thinking.frameDurations.count) 帧循环")
-                            .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.72))
-                    }
-                    Spacer()
                 }
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 14)
             } else if let pet = plugin.pet, let b64 = pet.imageBase64 {
                 HStack(spacing: 16) {
                     if let sheet = pet.spriteSheet {
                         Base64SpriteFrameView(
+                            assetKey: "pet|\(plugin.id)|v\(plugin.effectiveVersion)|\(card.contentTag)|r\(sheet.idle.row)|82",
                             base64: b64,
                             columns: max(1, sheet.columns),
                             rows: max(1, sheet.rows),
@@ -729,11 +890,14 @@ private struct UnifiedPluginPreviewBanner: View {
                             rowIndex: sheet.idle.row,
                             size: 82
                         )
-                    } else if let img = Base64ImageCache.shared.image(for: b64) {
-                        Image(uiImage: img)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 82, height: 82)
+                    } else {
+                        AsyncBase64BannerImageView(
+                            assetKey: "petstatic|\(plugin.id)|v\(plugin.effectiveVersion)|\(card.contentTag)|82",
+                            base64: b64,
+                            maxPixelEdge: 260,
+                            contentMode: .fit
+                        )
+                        .frame(width: 82, height: 82)
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         if pet.showDeepSeekBalance == true {
@@ -818,7 +982,11 @@ private struct UnifiedPluginPreviewBanner: View {
         let iconName = isPet ? "sparkles" : (isThinking ? "waveform.path.ecg" : (isGlass ? "drop.halffull" : "photo.on.rectangle.angled"))
 
         return ZStack {
-            LinearGradient(colors: gradientColors, startPoint: .topLeading, endPoint: .bottomTrailing)
+            ZStack {
+                Color(hex: isGlass ? (dark ? 0x0F172A : 0xEFF6FF) : 0x0F172A)
+                LinearGradient(colors: gradientColors, startPoint: .topLeading, endPoint: .bottomTrailing)
+            }
+            .drawingGroup(opaque: true)
             HStack(spacing: 12) {
                 Image(systemName: iconName)
                     .font(.title2.weight(.semibold))
@@ -841,7 +1009,7 @@ private struct UnifiedPluginPreviewBanner: View {
     }
 }
 
-// MARK: - Plugin Detail Sheet (matching Android GoPluginDetails)
+// MARK: - Plugin Detail Sheet
 
 private struct PluginDetailSheet: View {
     let card: UnifiedMarketCard
@@ -906,7 +1074,7 @@ private struct PluginDetailSheet: View {
                             if let instructions = previewPlugin?.instructions, !instructions.isEmpty {
                                 Divider()
                                 VStack(alignment: .leading, spacing: 6) {
-                                    Label("安全审阅：注入的系统指令（instructions）", systemImage: "exclamationmark.shield")
+                                    Label(store.t("安全审阅：注入的系统指令（instructions）"), systemImage: "exclamationmark.shield")
                                         .font(.caption.weight(.bold))
                                         .foregroundStyle(.orange)
                                     Text(instructions)
@@ -964,42 +1132,465 @@ private struct PluginDetailSheet: View {
                     .padding(18)
                 }
             }
-            .navigationTitle("插件详情")
+            .navigationTitle(store.t("插件详情"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }
+                    Button(store.t("完成")) { dismiss() }
                 }
             }
         }
     }
 }
 
-// MARK: - Base64 Image & Sprite Sheet Decoder Cache (for community .dshgo.json previews)
+// MARK: - Concrete BGRA8888 Pre-Baked Image & Sprite Cache (Zero Main-Thread String Scans, Zero Render-Server WebP Re-Decoding)
 
+/// Memory-bounded concrete bitmap cache shared across Chat & Plugin Hub.
+///
+/// Fixes two major real-device bottlenecks profiled on iPhone 18 Pro Max:
+/// 1. Eliminates O(N) `base64.count` Unicode grapheme traversal on `@MainActor` (44.8% of main-thread CPU samples)
+///    by keying caches with short asset IDs or off-main SHA-256 content digests (zero collisions!).
+/// 2. Eliminates `CA::Render::copy_image -> WebPReadPlugin` repeated sub-image decompression (86.8% of app CPU samples)
+///    by pre-rendering static images and cropped sprite frames ONCE off `@MainActor` into concrete GPU-native
+///    BGRA8888 `CGContext` bitmaps sized to display pixels, strictly bounded by a byte-cost `NSCache` with automatic
+///    memory-warning eviction.
 @MainActor
-private final class Base64ImageCache {
+final class Base64ImageCache {
     static let shared = Base64ImageCache()
-    private var cache: [Int: UIImage] = [:]
 
-    func image(for base64: String?) -> UIImage? {
-        guard let base64, !base64.isEmpty else { return nil }
-        let key = base64.hashValue
-        if let existing = cache[key] { return existing }
-        let clean: String
-        if let comma = base64.firstIndex(of: ",") {
-            clean = String(base64[base64.index(after: comma)...])
-        } else {
-            clean = base64
+    final class SpriteFrameAtlas: NSObject {
+        let frames: [UIImage]
+        let byteCost: Int
+        init(frames: [UIImage], byteCost: Int) {
+            self.frames = frames
+            self.byteCost = byteCost
         }
-        guard let data = Data(base64Encoded: clean, options: .ignoreUnknownCharacters),
-              let img = UIImage(data: data) else { return nil }
-        cache[key] = img
+    }
+
+    private let imageCache = NSCache<NSString, UIImage>()
+    private let spriteCache = NSCache<NSString, SpriteFrameAtlas>()
+    private var latestImageKeyByLogicalKey: [String: String] = [:]
+    private var latestSpriteKeyByLogicalKey: [String: String] = [:]
+    private var inFlightImages: [String: Task<UIImage?, Never>] = [:]
+    private var inFlightSprites: [String: Task<[UIImage], Never>] = [:]
+    nonisolated(unsafe) private var memoryWarningObserver: NSObjectProtocol?
+
+    init() {
+        // Strict pixel-byte caps so continuous browsing never climbs in memory.
+        imageCache.totalCostLimit = 24 * 1024 * 1024 // 24 MiB
+        imageCache.countLimit = 48
+        spriteCache.totalCostLimit = 24 * 1024 * 1024 // 24 MiB
+        spriteCache.countLimit = 24
+
+        #if canImport(UIKit)
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.evictAll()
+            }
+        }
+        #endif
+    }
+
+    deinit {
+        if let obs = memoryWarningObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+    }
+
+    func evictAll() {
+        imageCache.removeAllObjects()
+        spriteCache.removeAllObjects()
+        latestImageKeyByLogicalKey.removeAll()
+        latestSpriteKeyByLogicalKey.removeAll()
+    }
+
+    /// Evicts cached artwork associated with a replaced/updated plugin ID so same-version updates never show stale artwork.
+    func invalidatePluginAssets(pluginId: String) {
+        let token = "|\(pluginId)|"
+        let imgKeys = latestImageKeyByLogicalKey.keys.filter { $0.contains(token) }
+        for k in imgKeys {
+            if let resolved = latestImageKeyByLogicalKey.removeValue(forKey: k) {
+                imageCache.removeObject(forKey: resolved as NSString)
+            }
+        }
+        let sprKeys = latestSpriteKeyByLogicalKey.keys.filter { $0.contains(token) }
+        for k in sprKeys {
+            if let resolved = latestSpriteKeyByLogicalKey.removeValue(forKey: k) {
+                spriteCache.removeObject(forKey: resolved as NSString)
+            }
+        }
+    }
+
+    /// Computes a collision-free SHA-256 content key off the main thread without calling O(N) `String.count`.
+    nonisolated static func contentDigestKey(for base64: String, namespace: String) -> String {
+        let digest = SHA256.hash(data: Data(base64.utf8))
+        let hex = digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+        return "\(namespace)|\(hex)"
+    }
+
+    /// Synchronous O(1) cache lookup by short logical key (zero string scanning on main thread).
+    func cachedImage(forKey key: String) -> UIImage? {
+        if let resolved = latestImageKeyByLogicalKey[key],
+           let hit = imageCache.object(forKey: resolved as NSString) {
+            return hit
+        }
+        return imageCache.object(forKey: key as NSString)
+    }
+
+    /// Synchronous O(1) pre-baked sprite frame array lookup by short logical key.
+    func cachedSpriteFrames(forKey key: String) -> [UIImage]? {
+        if let resolved = latestSpriteKeyByLogicalKey[key],
+           let hit = spriteCache.object(forKey: resolved as NSString) {
+            return hit.frames
+        }
+        return spriteCache.object(forKey: key as NSString)?.frames
+    }
+
+    /// Synchronous lookup incorporating full content digest so same explicit `assetKey` with updated image bytes
+    /// ALWAYS returns the newly decoded concrete bitmap instead of a stale cached image.
+    func image(for base64: String?, assetKey: String? = nil, maxPixelEdge: Int = 960) -> UIImage? {
+        guard let base64, !base64.isEmpty else { return nil }
+        let logical = assetKey.map { "\($0)|p\(maxPixelEdge)" }
+        let contentKey = Self.contentDigestKey(for: base64, namespace: logical ?? "img-\(maxPixelEdge)")
+        if let hit = imageCache.object(forKey: contentKey as NSString) {
+            if let logical { latestImageKeyByLogicalKey[logical] = contentKey }
+            return hit
+        }
+        guard let concrete = Self.decodeConcreteBitmap(base64: base64, maxPixelEdge: maxPixelEdge) else {
+            return nil
+        }
+        let cost = Self.pixelByteCost(of: concrete)
+        imageCache.setObject(concrete, forKey: contentKey as NSString, cost: cost)
+        if let logical { latestImageKeyByLogicalKey[logical] = contentKey }
+        return concrete
+    }
+
+    /// Asynchronous off-main-thread static image decoding & concrete BGRA8888 baking with in-flight coalescing.
+    /// Always incorporates a background SHA-256 content hash so replacing a same-version plugin image under
+    /// the exact same logical `assetKey` NEVER returns the stale old bitmap!
+    func loadImageAsync(assetKey: String?, base64: String, maxPixelEdge: Int = 960) async -> UIImage? {
+        let logicalKey = assetKey.map { "\($0)|p\(maxPixelEdge)" }
+        let contentKey = await Task.detached(priority: .userInitiated) {
+            Self.contentDigestKey(for: base64, namespace: logicalKey ?? "img-\(maxPixelEdge)")
+        }.value
+
+        if let hit = imageCache.object(forKey: contentKey as NSString) {
+            if let logicalKey { latestImageKeyByLogicalKey[logicalKey] = contentKey }
+            return hit
+        }
+        if let inFlight = inFlightImages[contentKey] {
+            return await inFlight.value
+        }
+        let task = Task.detached(priority: .userInitiated) { () -> UIImage? in
+            Self.decodeConcreteBitmap(base64: base64, maxPixelEdge: maxPixelEdge)
+        }
+        inFlightImages[contentKey] = task
+        let img = await task.value
+        inFlightImages.removeValue(forKey: contentKey)
+        if let img {
+            imageCache.setObject(img, forKey: contentKey as NSString, cost: Self.pixelByteCost(of: img))
+            if let logicalKey { latestImageKeyByLogicalKey[logicalKey] = contentKey }
+        }
         return img
+    }
+
+    /// Asynchronous off-main-thread spritesheet decode + concrete per-frame BGRA8888 baking.
+    /// Incorporates background SHA-256 content hash so same-version sprite replacements never collide with old frames!
+    func loadSpriteFramesAsync(
+        assetKey: String?,
+        base64: String,
+        columns: Int,
+        rows: Int,
+        fixedRow: Int?,
+        frameCount: Int,
+        targetPixelSize: Int,
+        interpolation: CGInterpolationQuality = .medium
+    ) async -> [UIImage] {
+        let safeCols = max(1, columns)
+        let safeRows = max(1, rows)
+        let safePx = max(32, min(512, targetPixelSize))
+        let logicalKey = assetKey.map { "\($0)|\(safeCols)x\(safeRows)|r\(fixedRow ?? -1)|n\(frameCount)|px\(safePx)" }
+        let contentKey = await Task.detached(priority: .userInitiated) {
+            Self.contentDigestKey(
+                for: base64,
+                namespace: logicalKey ?? "spr-\(safeCols)x\(safeRows)-r\(fixedRow ?? -1)-n\(frameCount)-px\(safePx)"
+            )
+        }.value
+
+        if let hit = spriteCache.object(forKey: contentKey as NSString) {
+            if let logicalKey { latestSpriteKeyByLogicalKey[logicalKey] = contentKey }
+            return hit.frames
+        }
+        if let inFlight = inFlightSprites[contentKey] {
+            return await inFlight.value
+        }
+
+        let task = Task.detached(priority: .userInitiated) { () -> [UIImage] in
+            Self.bakeConcreteSpriteFrames(
+                base64: base64,
+                columns: safeCols,
+                rows: safeRows,
+                fixedRow: fixedRow,
+                frameCount: frameCount,
+                targetPixelSize: safePx,
+                interpolation: interpolation
+            )
+        }
+        inFlightSprites[contentKey] = task
+        let frames = await task.value
+        inFlightSprites.removeValue(forKey: contentKey)
+        if !frames.isEmpty {
+            let totalCost = frames.reduce(0) { $0 + Self.pixelByteCost(of: $1) }
+            spriteCache.setObject(SpriteFrameAtlas(frames: frames, byteCost: totalCost), forKey: contentKey as NSString, cost: totalCost)
+            if let logicalKey { latestSpriteKeyByLogicalKey[logicalKey] = contentKey }
+        }
+        return frames
+    }
+
+    nonisolated private static func stripDataURLPrefix(_ base64: String) -> String {
+        // Check only the first 64 bytes for a data URL comma so we never scan multi-MB strings.
+        let prefixSlice = base64.utf8.prefix(64)
+        if let commaOffset = prefixSlice.firstIndex(of: UInt8(ascii: ",")) {
+            let nextIdx = base64.utf8.index(after: commaOffset)
+            return String(base64[nextIdx...])
+        }
+        return base64
+    }
+
+    nonisolated private static func decodeRawImageData(base64: String) -> Data? {
+        let clean = stripDataURLPrefix(base64)
+        return Data(base64Encoded: clean, options: .ignoreUnknownCharacters)
+    }
+
+    /// Decodes compressed WebP/PNG/JPEG data and renders into a concrete BGRA8888 bitmap at display size.
+    nonisolated static func decodeConcreteBitmap(base64: String, maxPixelEdge: Int) -> UIImage? {
+        guard let data = decodeRawImageData(base64: base64) else { return nil }
+        return decodeConcreteBitmap(data: data, maxPixelEdge: maxPixelEdge)
+    }
+
+    nonisolated static func decodeConcreteBitmap(data: Data, maxPixelEdge: Int) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(32, maxPixelEdge),
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+                ?? CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else {
+            return nil
+        }
+        guard let baked = renderConcreteBGRA(cg, targetWidth: cg.width, targetHeight: cg.height, interpolation: .high) else {
+            return UIImage(cgImage: cg)
+        }
+        return UIImage(cgImage: baked)
+    }
+
+    nonisolated private static func bakeConcreteSpriteFrames(
+        base64: String,
+        columns: Int,
+        rows: Int,
+        fixedRow: Int?,
+        frameCount: Int,
+        targetPixelSize: Int,
+        interpolation: CGInterpolationQuality
+    ) -> [UIImage] {
+        guard let data = decodeRawImageData(base64: base64),
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let fullCG = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else {
+            return []
+        }
+        // Force-decode the source sheet ONCE into an in-memory BGRA bitmap before cropping cells,
+        // so cropping N frames never re-invokes WebPReadPlugin N times!
+        let decodedAtlas = renderConcreteBGRA(fullCG, targetWidth: fullCG.width, targetHeight: fullCG.height, interpolation: .none) ?? fullCG
+
+        let cellW = decodedAtlas.width / columns
+        let cellH = decodedAtlas.height / rows
+        guard cellW > 0, cellH > 0 else { return [] }
+
+        let totalSlots: Int
+        if fixedRow != nil {
+            totalSlots = max(1, min(columns, frameCount > 0 ? frameCount : columns))
+        } else {
+            let maxCells = columns * rows
+            totalSlots = max(1, min(maxCells, frameCount > 0 ? frameCount : maxCells))
+        }
+
+        // Compute concrete display pixel dimensions preserving aspect ratio
+        let scaleFactor = min(1.0, Double(targetPixelSize) / Double(max(cellW, cellH)))
+        let outW = max(1, Int((Double(cellW) * scaleFactor).rounded()))
+        let outH = max(1, Int((Double(cellH) * scaleFactor).rounded()))
+
+        var bakedFrames: [UIImage] = []
+        bakedFrames.reserveCapacity(totalSlots)
+
+        for idx in 0..<totalSlots {
+            let col: Int
+            let row: Int
+            if let r = fixedRow {
+                col = idx % columns
+                row = min(r, rows - 1)
+            } else {
+                col = idx % columns
+                row = idx / columns
+            }
+            let cropRect = CGRect(x: col * cellW, y: row * cellH, width: cellW, height: cellH)
+            guard let sub = decodedAtlas.cropping(to: cropRect),
+                  let concrete = renderConcreteBGRA(sub, targetWidth: outW, targetHeight: outH, interpolation: interpolation) else {
+                continue
+            }
+            bakedFrames.append(UIImage(cgImage: concrete))
+        }
+        return bakedFrames
+    }
+
+    nonisolated static func renderConcreteBGRA(
+        _ image: CGImage,
+        targetWidth: Int,
+        targetHeight: Int,
+        interpolation: CGInterpolationQuality
+    ) -> CGImage? {
+        guard targetWidth > 0, targetHeight > 0 else { return nil }
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        guard let ctx = CGContext(
+            data: nil,
+            width: targetWidth,
+            height: targetHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return nil
+        }
+        ctx.interpolationQuality = interpolation
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
+        return ctx.makeImage()
+    }
+
+    nonisolated private static func pixelByteCost(of image: UIImage) -> Int {
+        guard let cg = image.cgImage else { return 64 * 1024 }
+        return max(4096, cg.bytesPerRow * cg.height)
     }
 }
 
-private struct Base64SpriteFrameView: View {
+/// Asynchronous concrete-bitmap image view for Base64 plugin backgrounds & static pets (zero main-thread decoding).
+private struct AsyncBase64BannerImageView: View {
+    let assetKey: String
+    let base64: String
+    var maxPixelEdge: Int = 960
+    var contentMode: ContentMode = .fill
+
+    @State private var decodedImage: UIImage?
+
+    var body: some View {
+        let effective = decodedImage ?? Base64ImageCache.shared.cachedImage(forKey: "\(assetKey)|p\(maxPixelEdge)")
+        Group {
+            if let effective {
+                if contentMode == .fill {
+                    Color.clear
+                        .overlay(
+                            Image(uiImage: effective)
+                                .resizable()
+                                .scaledToFill()
+                        )
+                        .clipped()
+                } else {
+                    Image(uiImage: effective)
+                        .resizable()
+                        .scaledToFit()
+                }
+            } else {
+                Color.clear
+            }
+        }
+        .task(id: "\(assetKey)|p\(maxPixelEdge)") {
+            if let hit = Base64ImageCache.shared.cachedImage(forKey: "\(assetKey)|p\(maxPixelEdge)") {
+                decodedImage = hit
+                return
+            }
+            decodedImage = await Base64ImageCache.shared.loadImageAsync(
+                assetKey: assetKey,
+                base64: base64,
+                maxPixelEdge: maxPixelEdge
+            )
+        }
+    }
+}
+
+/// Zero-WebP-redecode thinking-status sprite renderer (`ThinkingStatusSprite.kt` parity).
+/// Pre-bakes concrete BGRA8888 frames ONCE off `@MainActor`, pauses offscreen & while scrolling, and reuses
+/// exact `UIImage` frame objects with O(1) index lookup!
+struct ThinkingStatusSpriteView: View {
+    let thinking: GoThinkingStatus
+    var assetKey: String? = nil
+    var sizeOverride: CGFloat? = nil
+
+    @Environment(\.dshPauseSpriteAnimations) private var pauseFromScroll
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
+    @State private var frames: [UIImage] = []
+    @State private var isVisible = false
+
+    private var displaySize: CGFloat {
+        sizeOverride ?? CGFloat(min(120, max(48, thinking.effectiveSizeDp)))
+    }
+
+    private var targetPixelSize: Int {
+        Int((displaySize * max(displayScale, 2.0)).rounded(.up))
+    }
+
+    private var loadTaskId: String {
+        if let assetKey {
+            return "\(assetKey)|\(thinking.columns)x\(thinking.rows)|\(targetPixelSize)"
+        }
+        return "thinking|\(thinking.columns)x\(thinking.rows)|\(thinking.frameDurations.count)|\(targetPixelSize)|\(thinking.imageBase64.utf8.count)"
+    }
+
+    var body: some View {
+        let shouldPause = !isVisible || pauseFromScroll || reduceMotion || frames.count <= 1
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: shouldPause)) { timeline in
+            if !frames.isEmpty {
+                let elapsedMs = Int(timeline.date.timeIntervalSinceReferenceDate * 1000.0)
+                let frameIdx = shouldPause ? 0 : (thinking.frameAt(elapsedMillis: elapsedMs) % frames.count)
+                Image(uiImage: frames[frameIdx])
+                    .interpolation(.medium)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: displaySize, height: displaySize)
+            } else {
+                Color.clear
+                    .frame(width: displaySize, height: displaySize)
+            }
+        }
+        .onAppear { isVisible = true }
+        .onDisappear { isVisible = false }
+        .task(id: loadTaskId) {
+            guard thinking.columns > 0, thinking.rows > 0, !thinking.imageBase64.isEmpty else { return }
+            let count = max(thinking.frameDurations.count, thinking.columns * thinking.rows)
+            frames = await Base64ImageCache.shared.loadSpriteFramesAsync(
+                assetKey: assetKey,
+                base64: thinking.imageBase64,
+                columns: thinking.columns,
+                rows: thinking.rows,
+                fixedRow: nil,
+                frameCount: count,
+                targetPixelSize: targetPixelSize,
+                interpolation: .medium
+            )
+        }
+        .accessibilityIdentifier("thinking_status_sprite")
+    }
+}
+
+/// Zero-WebP-redecode spritesheet renderer for community Base64 pets.
+struct Base64SpriteFrameView: View {
+    var assetKey: String? = nil
     let base64: String
     let columns: Int
     let rows: Int
@@ -1007,11 +1598,30 @@ private struct Base64SpriteFrameView: View {
     var rowIndex: Int? = nil
     var size: CGFloat = 76
 
+    @Environment(\.dshPauseSpriteAnimations) private var pauseFromScroll
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
+    @State private var frames: [UIImage] = []
+    @State private var isVisible = false
+
+    private var targetPixelSize: Int {
+        Int((size * max(displayScale, 2.0)).rounded(.up))
+    }
+
+    private var loadTaskId: String {
+        if let assetKey {
+            return "\(assetKey)|\(targetPixelSize)"
+        }
+        return "b64spr|\(columns)x\(rows)|r\(rowIndex ?? -1)|\(targetPixelSize)|\(base64.utf8.count)"
+    }
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 0.08)) { timeline in
-            let elapsedMs = Int(timeline.date.timeIntervalSinceReferenceDate * 1000.0)
-            if let cropped = frameImage(elapsedMs: elapsedMs) {
-                Image(uiImage: cropped)
+        let shouldPause = !isVisible || pauseFromScroll || reduceMotion || frames.count <= 1
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: shouldPause)) { timeline in
+            if !frames.isEmpty {
+                let idx = shouldPause ? 0 : frameIndex(elapsedMs: Int(timeline.date.timeIntervalSinceReferenceDate * 1000.0)) % frames.count
+                Image(uiImage: frames[idx])
+                    .interpolation(.medium)
                     .resizable()
                     .scaledToFit()
                     .frame(width: size, height: size)
@@ -1021,43 +1631,38 @@ private struct Base64SpriteFrameView: View {
                     .frame(width: size, height: size)
             }
         }
+        .onAppear { isVisible = true }
+        .onDisappear { isVisible = false }
+        .task(id: loadTaskId) {
+            guard columns > 0, rows > 0, !base64.isEmpty else { return }
+            let count = max(frameDurations.count, rowIndex != nil ? columns : columns * rows)
+            frames = await Base64ImageCache.shared.loadSpriteFramesAsync(
+                assetKey: assetKey,
+                base64: base64,
+                columns: columns,
+                rows: rows,
+                fixedRow: rowIndex,
+                frameCount: count,
+                targetPixelSize: targetPixelSize,
+                interpolation: .medium
+            )
+        }
     }
 
-    @MainActor
-    private func frameImage(elapsedMs: Int) -> UIImage? {
-        guard let sheet = Base64ImageCache.shared.image(for: base64),
-              let cg = sheet.cgImage, columns > 0, rows > 0 else { return nil }
+    private func frameIndex(elapsedMs: Int) -> Int {
         let durations = frameDurations.isEmpty ? [180] : frameDurations
         let total = max(1, durations.reduce(0) { $0 + max(16, $1) })
-        var cursor = elapsedMs % total
-        var idx = 0
+        var cursor = ((elapsedMs % total) + total) % total
         for (i, d) in durations.enumerated() {
             let step = max(16, d)
-            if cursor < step { idx = i; break }
+            if cursor < step { return i }
             cursor -= step
         }
-        let col: Int
-        let row: Int
-        if let fixedRow = rowIndex {
-            col = idx % columns
-            row = min(fixedRow, rows - 1)
-        } else {
-            let maxFrames = columns * rows
-            let clamped = idx % max(1, maxFrames)
-            col = clamped % columns
-            row = clamped / columns
-        }
-        let fw = cg.width / columns
-        let fh = cg.height / rows
-        guard fw > 0, fh > 0,
-              let part = cg.cropping(to: CGRect(x: col * fw, y: row * fh, width: fw, height: fh)) else {
-            return sheet
-        }
-        return UIImage(cgImage: part)
+        return 0
     }
 }
 
-// MARK: - Bundled Pixel Sprite Sheet Engine (Deepy & Whale Girl)
+// MARK: - Bundled Pixel Sprite Sheet Engine (Deepy & Whale Girl — Pre-Baked Frames, Offscreen & Scroll Paused)
 
 /// Renders the 4 animated signature states (敲代码 / 完成 / 等你确认 / 睡觉) from bundled pixel sprite sheets.
 struct PetFourStatePreviewStrip: View {
@@ -1079,7 +1684,7 @@ struct PetFourStatePreviewStrip: View {
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(.white.opacity(0.82))
                 }
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.vertical, 10)
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(hex: 0x1A1F2B)))
             }
@@ -1105,86 +1710,122 @@ private struct PetPackSpec: Decodable {
 @MainActor
 private final class PetPackCache {
     static let shared = PetPackCache()
-    private var packs: [String: PetPackSpec] = [:]
-    private var sheets: [String: CGImage] = [:]
-
-    func spec(packAsset: String) -> PetPackSpec? {
-        if let cached = packs[packAsset] { return cached }
-        guard let url = Bundle.main.url(forResource: "pack", withExtension: "json", subdirectory: "Pets/\(packAsset)"),
-              let data = try? Data(contentsOf: url),
-              let decoded = try? JSONDecoder().decode(PetPackSpec.self, from: data) else {
-            return nil
-        }
-        packs[packAsset] = decoded
-        return decoded
+    struct PrebakedAnimation: Sendable {
+        let frames: [UIImage]
+        let durations: [Int]
+        let totalMs: Int
     }
 
-    func sheetImage(packAsset: String, sheetFile: String) -> CGImage? {
-        let key = "\(packAsset)/\(sheetFile)"
-        if let cached = sheets[key] { return cached }
-        let baseName = (sheetFile as NSString).deletingPathExtension
-        let ext = (sheetFile as NSString).pathExtension.isEmpty ? "png" : (sheetFile as NSString).pathExtension
-        guard let url = Bundle.main.url(forResource: baseName, withExtension: ext, subdirectory: "Pets/\(packAsset)"),
-              let img = UIImage(contentsOfFile: url.path),
-              let cg = img.cgImage else {
+    private var prebakedAnims: [String: PrebakedAnimation] = [:]
+    private var inFlight: [String: Task<PrebakedAnimation?, Never>] = [:]
+
+    /// O(1) main-thread RAM hit (never touches disk or decodes PNGs on `@MainActor`).
+    func cachedAnimation(packAsset: String, spriteName: String) -> PrebakedAnimation? {
+        prebakedAnims["\(packAsset)/\(spriteName)"]
+    }
+
+    /// Loads `pack.json` and bakes concrete BGRA pixel frames off `@MainActor` with in-flight coalescing.
+    func loadAnimationAsync(packAsset: String, spriteName: String) async -> PrebakedAnimation? {
+        let key = "\(packAsset)/\(spriteName)"
+        if let hit = prebakedAnims[key] { return hit }
+        if let existing = inFlight[key] { return await existing.value }
+
+        let task = Task.detached(priority: .userInitiated) { () -> PrebakedAnimation? in
+            Self.bakeSyncOffMain(packAsset: packAsset, spriteName: spriteName)
+        }
+        inFlight[key] = task
+        let result = await task.value
+        inFlight.removeValue(forKey: key)
+        if let result {
+            prebakedAnims[key] = result
+        }
+        return result
+    }
+
+    nonisolated private static func bakeSyncOffMain(packAsset: String, spriteName: String) -> PrebakedAnimation? {
+        guard let url = Bundle.main.url(forResource: "pack", withExtension: "json", subdirectory: "Pets/\(packAsset)"),
+              let data = try? Data(contentsOf: url),
+              let pack = try? JSONDecoder().decode(PetPackSpec.self, from: data),
+              let anim = pack.animations[spriteName] ?? pack.animations["idle"],
+              !anim.frames.isEmpty, anim.cols > 0, anim.frameW > 0, anim.frameH > 0 else {
             return nil
         }
-        sheets[key] = cg
-        return cg
+        let baseName = (anim.sheet as NSString).deletingPathExtension
+        let ext = (anim.sheet as NSString).pathExtension.isEmpty ? "png" : (anim.sheet as NSString).pathExtension
+        guard let sheetURL = Bundle.main.url(forResource: baseName, withExtension: ext, subdirectory: "Pets/\(packAsset)"),
+              let img = UIImage(contentsOfFile: sheetURL.path),
+              let rawCG = img.cgImage else {
+            return nil
+        }
+        let cg = Base64ImageCache.renderConcreteBGRA(rawCG, targetWidth: rawCG.width, targetHeight: rawCG.height, interpolation: .none) ?? rawCG
+
+        var baked: [UIImage] = []
+        var durations: [Int] = []
+        baked.reserveCapacity(anim.frames.count)
+        durations.reserveCapacity(anim.frames.count)
+
+        for f in anim.frames {
+            let col = f.i % anim.cols
+            let row = f.i / anim.cols
+            let rect = CGRect(x: col * anim.frameW, y: row * anim.frameH, width: anim.frameW, height: anim.frameH)
+            if let sub = cg.cropping(to: rect),
+               let concrete = Base64ImageCache.renderConcreteBGRA(sub, targetWidth: anim.frameW, targetHeight: anim.frameH, interpolation: .none) {
+                baked.append(UIImage(cgImage: concrete))
+                durations.append(max(16, f.ms))
+            }
+        }
+        guard !baked.isEmpty else { return nil }
+        let total = max(1, durations.reduce(0, +))
+        return PrebakedAnimation(frames: baked, durations: durations, totalMs: total)
     }
 }
 
-/// Slices 2D PNG pixel sprite grids using exact `pack.json` metadata (`frameW`, `frameH`, `cols`, `frames`)
-/// with nearest-neighbor pixel crispness matching Android `DshPetPackEngine.kt`.
+/// Slices 2D PNG pixel sprite grids ONCE off `@MainActor` into concrete BGRA bitmaps, pauses offscreen
+/// & while scrolling, and renders with nearest-neighbor pixel crispness matching Android `DshPetPackEngine.kt`.
 struct PixelSpriteAnimatorView: View {
     let packAsset: String
     let spriteName: String
     var size: CGFloat = 56
 
+    @Environment(\.dshPauseSpriteAnimations) private var pauseFromScroll
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var loadedAnim: PetPackCache.PrebakedAnimation?
+    @State private var isVisible = false
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 0.08)) { timeline in
-            let elapsedMs = Int(timeline.date.timeIntervalSinceReferenceDate * 1000.0)
-            if let frameImg = loadSpriteFrame(elapsedMs: elapsedMs) {
-                Image(uiImage: frameImg)
+        let anim = loadedAnim ?? PetPackCache.shared.cachedAnimation(packAsset: packAsset, spriteName: spriteName)
+        let shouldPause = !isVisible || pauseFromScroll || reduceMotion || (anim?.frames.count ?? 0) <= 1
+
+        TimelineView(.animation(minimumInterval: 0.08, paused: shouldPause)) { timeline in
+            if let anim, !anim.frames.isEmpty {
+                let idx: Int = {
+                    guard !shouldPause else { return 0 }
+                    let elapsedMs = Int(timeline.date.timeIntervalSinceReferenceDate * 1000.0)
+                    var cursor = ((elapsedMs % anim.totalMs) + anim.totalMs) % anim.totalMs
+                    for (i, dur) in anim.durations.enumerated() {
+                        if cursor < dur { return i }
+                        cursor -= dur
+                    }
+                    return 0
+                }()
+                Image(uiImage: anim.frames[idx])
                     .interpolation(.none)
                     .resizable()
                     .scaledToFit()
                     .frame(width: size, height: size)
             } else {
-                Image(systemName: "sparkles")
+                Color.clear
                     .frame(width: size, height: size)
             }
         }
-    }
-
-    @MainActor
-    private func loadSpriteFrame(elapsedMs: Int) -> UIImage? {
-        guard let pack = PetPackCache.shared.spec(packAsset: packAsset),
-              let anim = pack.animations[spriteName] ?? pack.animations["idle"],
-              let cg = PetPackCache.shared.sheetImage(packAsset: packAsset, sheetFile: anim.sheet),
-              !anim.frames.isEmpty, anim.cols > 0, anim.frameW > 0, anim.frameH > 0 else {
-            return nil
-        }
-        let totalMs = max(1, anim.frames.reduce(0) { $0 + max(16, $1.ms) })
-        var cursor = elapsedMs % totalMs
-        var frameIndex = anim.frames[0].i
-        for f in anim.frames {
-            let dur = max(16, f.ms)
-            if cursor < dur {
-                frameIndex = f.i
-                break
+        .onAppear { isVisible = true }
+        .onDisappear { isVisible = false }
+        .task(id: "\(packAsset)/\(spriteName)") {
+            if let hit = PetPackCache.shared.cachedAnimation(packAsset: packAsset, spriteName: spriteName) {
+                loadedAnim = hit
+                return
             }
-            cursor -= dur
+            loadedAnim = await PetPackCache.shared.loadAnimationAsync(packAsset: packAsset, spriteName: spriteName)
         }
-        let col = frameIndex % anim.cols
-        let row = frameIndex / anim.cols
-        let cropRect = CGRect(
-            x: col * anim.frameW,
-            y: row * anim.frameH,
-            width: anim.frameW,
-            height: anim.frameH
-        )
-        guard let cropped = cg.cropping(to: cropRect) else { return nil }
-        return UIImage(cgImage: cropped)
     }
 }

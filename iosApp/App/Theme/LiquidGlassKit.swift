@@ -20,7 +20,7 @@ public extension DswSpringSpec {
     }
 }
 
-/// Minimalist two-line menu icon matching Android `DshChatChrome.kt` (`=`).
+/// Minimalist two-line menu icon matching reference top-left `=` button.
 struct DshTwoLineMenuIcon: View {
     var body: some View {
         Image(systemName: "equal")
@@ -28,75 +28,246 @@ struct DshTwoLineMenuIcon: View {
     }
 }
 
+/// Dashed-circle pen icon for Incognito / Temporary Chat (matching reference Fig. 1 top-right).
+struct DshTemporaryChatIcon: View {
+    var isActive: Bool = false
+    var accent: Color = .blue
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .strokeBorder(
+                    isActive ? accent : Color.primary.opacity(0.68),
+                    style: StrokeStyle(lineWidth: 1.4, lineCap: .round, dash: [2.2, 3.0])
+                )
+                .frame(width: 20, height: 20)
+            Image(systemName: "pencil")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(isActive ? accent : .primary)
+                .offset(x: 1, y: -1)
+        }
+    }
+}
+
+/// Live real-time conversation icon (sleek side-profile speaking silhouette + 2 sound wave arcs,
+/// matching reference Fig. 1 / Fig. 4 bottom-right button).
+struct DshLiveVoiceIcon: View {
+    var body: some View {
+        DshLiveVoiceShape()
+            .stroke(style: StrokeStyle(lineWidth: 1.38, lineCap: .round, lineJoin: .round))
+            .frame(width: 22, height: 22)
+    }
+}
+
+private struct DshLiveVoiceShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        var path = Path()
+
+        // Smooth minimalist speaking profile facing right (forehead -> nose -> lips -> chin -> neck)
+        path.move(to: CGPoint(x: w * 0.20, y: h * 0.15))
+        // Forehead to brow
+        path.addCurve(
+            to: CGPoint(x: w * 0.36, y: h * 0.34),
+            control1: CGPoint(x: w * 0.32, y: h * 0.17),
+            control2: CGPoint(x: w * 0.36, y: h * 0.25)
+        )
+        // Nose bridge out to soft nose tip
+        path.addCurve(
+            to: CGPoint(x: w * 0.44, y: h * 0.47),
+            control1: CGPoint(x: w * 0.37, y: h * 0.39),
+            control2: CGPoint(x: w * 0.45, y: h * 0.43)
+        )
+        // Under nose to upper lip
+        path.addQuadCurve(
+            to: CGPoint(x: w * 0.38, y: h * 0.52),
+            control: CGPoint(x: w * 0.43, y: h * 0.50)
+        )
+        // Speaking lip to soft chin
+        path.addCurve(
+            to: CGPoint(x: w * 0.39, y: h * 0.67),
+            control1: CGPoint(x: w * 0.43, y: h * 0.56),
+            control2: CGPoint(x: w * 0.42, y: h * 0.63)
+        )
+        // Smooth jawline curving into throat
+        path.addCurve(
+            to: CGPoint(x: w * 0.16, y: h * 0.85),
+            control1: CGPoint(x: w * 0.36, y: h * 0.74),
+            control2: CGPoint(x: w * 0.24, y: h * 0.78)
+        )
+
+        // Inner sound wave arc cleanly separated from the mouth (explicit move avoids CGPath arc chords)
+        path.move(to: CGPoint(x: w * 0.60, y: h * 0.43))
+        path.addQuadCurve(
+            to: CGPoint(x: w * 0.60, y: h * 0.69),
+            control: CGPoint(x: w * 0.70, y: h * 0.56)
+        )
+
+        // Outer sound wave arc
+        path.move(to: CGPoint(x: w * 0.74, y: h * 0.34))
+        path.addQuadCurve(
+            to: CGPoint(x: w * 0.74, y: h * 0.78),
+            control: CGPoint(x: w * 0.88, y: h * 0.56)
+        )
+
+        return path
+    }
+}
+
+/// Ambient backdrop mood synced to Chat (deep cobalt), Task (indigo-violet), and Live Voice (electric sapphire).
+enum DshBackdropMood: Equatable {
+    case chat
+    case task
+    case live
+}
+
 /// Adaptive Apple Liquid Glass backdrop canvas:
-/// - Light: pure porcelain-white canvas with soft bottom-right sky-blue refractive halo (matching Android `20_apple_glass_hero_light.png`).
-/// - Dark: deep obsidian-sapphire abyss (`#060A14` -> `#0C172B`) with rich cold aurora depth (matching Android `21_apple_glass_hero_dark.png`).
-/// - Plugin Runtime: renders active `GoBackground` image/color/motion overlay when enabled!
+/// - Dark: pure tranquil OLED obsidian top canvas with a rich bottom-anchored aurora glow
+///   (cobalt blue in Chat mode, indigo-violet in Task mode, electric sapphire in Live mode).
+/// - Light: crisp pure white upper canvas with a soft sky-blue horizon halo in Chat mode,
+///   a richer diagonal cornflower-indigo dual cloud in Task mode, and an entry lime-emerald-cyan
+///   Halftone Dot-Matrix energy wave that dissolves smoothly into the Task aurora.
+/// - Plugin Runtime: renders active `GoBackground` image/color/motion overlay when enabled.
 struct DshAuroraBackdrop: View {
     let theme: AppVisualTheme
     let accent: DshAccent
     var pluginBackground: GoBackground? = nil
+    var mood: DshBackdropMood = .chat
+    var showBottomAura: Bool = true
+    var taskWaveTrigger: Int = 0
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var activeWaveStart: Date? = nil
 
     var body: some View {
         let dark = colorScheme == .dark
         ZStack {
             if theme.isLiquidGlass {
-                switch theme {
-                case .obsidianOptical:
-                    LinearGradient(
-                        colors: dark ? [Color(hex: 0x05070B), Color(hex: 0x0D111A)] : [Color(hex: 0xF4F6FA), Color(hex: 0xE8EDF6)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                case .glacierFrosted:
-                    LinearGradient(
-                        colors: dark ? [Color(hex: 0x09111E), Color(hex: 0x101E34)] : [Color(hex: 0xF5F9FF), Color(hex: 0xE6F0FC)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                case .liquidAurora:
-                    LinearGradient(
-                        colors: dark ? [Color(hex: 0x050914), Color(hex: 0x0B152C)] : [Color(hex: 0xFAFCFF), Color(hex: 0xECF3FF)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                default:
-                    // liquidClear default: pure crisp light / deep abyss dark
-                    LinearGradient(
-                        colors: dark ? [Color(hex: 0x050811), Color(hex: 0x091326)] : [Color(hex: 0xFFFFFF), Color(hex: 0xF3F7FF)],
-                        startPoint: .top,
-                        endPoint: .bottomTrailing
-                    )
-                }
+                // Flatten the static base canvas + vertical wash + 3 Gaussian radial clouds into a single
+                // Metal-rasterized texture (`.drawingGroup(opaque: true)`), eliminating repeated CPU
+                // `CG::DisplayListExecutor::drawGradient` work when foreground lists or sheets scroll.
+                ZStack {
+                    switch theme {
+                    case .obsidianOptical:
+                        (dark ? Color(hex: 0x000000) : Color(hex: 0xF7F8FB))
+                    case .glacierFrosted:
+                        LinearGradient(
+                            colors: dark ? [Color(hex: 0x030712), Color(hex: 0x0B1528)] : [Color(hex: 0xF8FBFF), Color(hex: 0xEAF2FC)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    case .liquidAurora:
+                        LinearGradient(
+                            colors: dark ? [Color(hex: 0x000000), Color(hex: 0x060B1A)] : [Color(hex: 0xFFFFFF), Color(hex: 0xF1F5FF)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    default:
+                        // liquidClear default: pure OLED black in dark mode, clean white in light mode
+                        (dark ? Color(hex: 0x000000) : Color(hex: 0xFFFFFF))
+                    }
 
-                // Calibrated refractive aurora orbs (bottom-right primary halo matching Android 20/21)
-                GeometryReader { geo in
-                    let topOpacity = theme == .liquidAurora ? (dark ? 0.28 : 0.24) : (dark ? 0.16 : 0.12)
-                    let bottomOpacity = theme == .liquidAurora ? (dark ? 0.36 : 0.34) : (dark ? 0.28 : 0.24)
+                    // Bottom-anchored ambient aurora rendered via single-pass RadialGradients (ZERO offscreen Gaussian blur
+                    // passes and ZERO idle repeatForever GPU ticks so ProMotion OLED can drop to 1–10 Hz when idle!).
+                    if showBottomAura || dark {
+                        GeometryReader { geo in
+                            let w = geo.size.width
+                            let h = geo.size.height
 
-                    Circle()
-                        .fill(Color(dsh: accent.glowColor(dark: dark)).opacity(topOpacity))
-                        .frame(width: geo.size.width * 0.85, height: geo.size.width * 0.85)
-                        .blur(radius: 95)
-                        .offset(x: -geo.size.width * 0.28, y: -geo.size.height * 0.20)
+                            let primaryOrbColor: Color = {
+                                switch mood {
+                                case .chat:
+                                    return dark ? Color(hex: 0x1D4ED8) : Color(hex: 0x93C5FD)
+                                case .task:
+                                    return dark ? Color(hex: 0x4338CA) : Color(hex: 0x6366F1)
+                                case .live:
+                                    return dark ? Color(hex: 0x2563EB) : Color(hex: 0x0284C7)
+                                }
+                            }()
+                            let secondaryOrbColor: Color = {
+                                switch mood {
+                                case .chat:
+                                    return dark ? Color(hex: 0x1E3A8A) : Color(hex: 0xBAE6FD)
+                                case .task:
+                                    return dark ? Color(hex: 0x6D28D9) : Color(hex: 0x60A5FA)
+                                case .live:
+                                    return dark ? Color(hex: 0x0EA5E9) : Color(hex: 0x38BDF8)
+                                }
+                            }()
+                            let accentOrbColor: Color = {
+                                switch mood {
+                                case .chat:
+                                    return dark ? Color(hex: 0x0284C7) : Color(hex: 0xDBEAFE)
+                                case .task:
+                                    return dark ? Color(hex: 0x4F46E5) : Color(hex: 0xA5B4FC)
+                                case .live:
+                                    return dark ? Color(hex: 0x38BDF8) : Color(hex: 0x7DD3FC)
+                                }
+                            }()
 
-                    Circle()
-                        .fill(Color(dsh: accent.seedColor(dark: dark)).opacity(bottomOpacity))
-                        .frame(width: geo.size.width * 0.96, height: geo.size.width * 0.96)
-                        .blur(radius: 105)
-                        .offset(x: geo.size.width * 0.26, y: geo.size.height * 0.54)
+                            let primaryAlpha: Double = dark
+                                ? (showBottomAura ? (mood == .live ? 0.44 : (mood == .task ? 0.40 : 0.32)) : 0.12)
+                                : (mood == .task ? 0.32 : 0.24)
+                            let secondaryAlpha: Double = dark
+                                ? (showBottomAura ? (mood == .task ? 0.30 : 0.22) : 0.07)
+                                : (mood == .task ? 0.28 : 0.19)
+                            let accentAlpha: Double = dark
+                                ? (showBottomAura ? 0.18 : 0.05)
+                                : (mood == .task ? 0.22 : 0.14)
 
-                    if theme == .liquidAurora {
-                        Circle()
-                            .fill(Color(hex: 0x7C3AED).opacity(dark ? 0.20 : 0.14))
-                            .frame(width: geo.size.width * 0.65, height: geo.size.width * 0.65)
-                            .blur(radius: 90)
-                            .offset(x: geo.size.width * 0.42, y: geo.size.height * 0.08)
+                            // Seamless atmospheric vertical base wash (zero edges)
+                            LinearGradient(
+                                stops: [
+                                    .init(color: Color.clear, location: 0.0),
+                                    .init(color: Color.clear, location: 0.34),
+                                    .init(color: accentOrbColor.opacity(accentAlpha * 0.22), location: 0.62),
+                                    .init(color: secondaryOrbColor.opacity(secondaryAlpha * 0.48), location: 0.84),
+                                    .init(color: primaryOrbColor.opacity(primaryAlpha * 0.62), location: 1.0),
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+
+                            // 3 Gaussian-falloff circular clouds stretched via scaleEffect so alpha reaches EXACT 0.0
+                            // BEFORE touching the circle boundary — mathematically ZERO hard clipped arcs, 0% idle CPU!
+                            let primaryD = max(w * 1.48, h * 0.72)
+                            Self.gaussianAuroraCloud(color: primaryOrbColor, alpha: primaryAlpha, diameter: primaryD)
+                                .scaleEffect(x: mood == .task ? 1.32 : 1.24, y: mood == .task ? 0.84 : 0.76)
+                                .position(
+                                    x: w * (mood == .task ? 0.66 : 0.50),
+                                    y: h * (mood == .task ? 0.88 : 0.94)
+                                )
+
+                            let secD = max(w * 1.34, h * 0.64)
+                            Self.gaussianAuroraCloud(color: secondaryOrbColor, alpha: secondaryAlpha, diameter: secD)
+                                .scaleEffect(x: mood == .task ? 1.28 : 1.18, y: mood == .task ? 0.80 : 0.72)
+                                .position(
+                                    x: w * (mood == .task ? 0.24 : 0.72),
+                                    y: h * (mood == .task ? 0.92 : 0.86)
+                                )
+
+                            let accD = max(w * 1.18, h * 0.56)
+                            Self.gaussianAuroraCloud(color: accentOrbColor, alpha: accentAlpha, diameter: accD)
+                                .scaleEffect(x: 1.12, y: 0.92)
+                                .position(
+                                    x: w * (mood == .task ? 0.84 : 0.22),
+                                    y: h * (mood == .task ? 0.70 : 0.88)
+                                )
+                        }
+                        .animation(.easeInOut(duration: 0.55), value: mood)
+                        .animation(.easeInOut(duration: 0.32), value: showBottomAura)
                     }
                 }
+                .drawingGroup(opaque: true)
+
+                // Task Mode Entry Signature: Lime-Emerald-Cyan Halftone Dot-Matrix Wave dissolving into Indigo Aurora
+                if showBottomAura && mood == .task && !reduceMotion, let waveStart = activeWaveStart {
+                    DshTaskDotMatrixWaveOverlay(startDate: waveStart, isDark: dark)
+                        .allowsHitTesting(false)
+                }
             } else {
-                (dark ? Color(hex: 0x0D1017) : Color(hex: 0xF7F8FA))
+                (dark ? Color(hex: 0x0A0C10) : Color(hex: 0xF7F8FA))
             }
 
             // Active Plugin Background Layer (GoBackground)
@@ -105,6 +276,51 @@ struct DshAuroraBackdrop: View {
             }
         }
         .ignoresSafeArea()
+        .onChange(of: taskWaveTrigger) { _, _ in
+            triggerTaskWave()
+        }
+        .onChange(of: mood) { oldMood, newMood in
+            if newMood == .task && oldMood != .task {
+                triggerTaskWave()
+            } else if newMood != .task {
+                activeWaveStart = nil
+            }
+        }
+    }
+
+    /// Produces a 7-stop Gaussian bell-curve radial cloud whose alpha reaches exact `0.0` at 98% radius,
+    /// eliminating any hard elliptical clip edges when stretched via `.scaleEffect` while requiring zero blur passes.
+    private static func gaussianAuroraCloud(color: Color, alpha: Double, diameter: CGFloat) -> some View {
+        Circle()
+            .fill(
+                RadialGradient(
+                    stops: [
+                        .init(color: color.opacity(alpha), location: 0.00),
+                        .init(color: color.opacity(alpha * 0.80), location: 0.18),
+                        .init(color: color.opacity(alpha * 0.50), location: 0.36),
+                        .init(color: color.opacity(alpha * 0.24), location: 0.55),
+                        .init(color: color.opacity(alpha * 0.08), location: 0.74),
+                        .init(color: color.opacity(alpha * 0.015), location: 0.90),
+                        .init(color: color.opacity(0.0), location: 0.98),
+                    ],
+                    center: .center,
+                    startRadius: 0,
+                    endRadius: diameter * 0.49
+                )
+            )
+            .frame(width: diameter, height: diameter)
+    }
+
+    private func triggerTaskWave() {
+        guard !reduceMotion, showBottomAura, mood == .task else { return }
+        let now = Date()
+        activeWaveStart = now
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1950))
+            if activeWaveStart == now {
+                activeWaveStart = nil
+            }
+        }
     }
 
     @ViewBuilder
@@ -141,29 +357,165 @@ struct DshAuroraBackdrop: View {
     }
 }
 
-#if canImport(UIKit)
-private final class DshWallpaperImageCache: @unchecked Sendable {
-    static let shared = DshWallpaperImageCache()
-    private let cache = NSCache<NSString, UIImage>()
+/// Shared optical blur-dissolve transition matching Gemini's silky mode-switch headline & chrome morph.
+private struct DshBlurDissolveModifier: ViewModifier {
+    let blurRadius: CGFloat
+    let opacity: Double
+    let scale: CGFloat
 
-    private init() {
-        cache.countLimit = 8
+    func body(content: Content) -> some View {
+        content
+            .blur(radius: blurRadius)
+            .opacity(opacity)
+            .scaleEffect(scale)
     }
+}
+
+extension AnyTransition {
+    static var dshBlurDissolve: AnyTransition {
+        .modifier(
+            active: DshBlurDissolveModifier(blurRadius: 8, opacity: 0, scale: 0.965),
+            identity: DshBlurDissolveModifier(blurRadius: 0, opacity: 1, scale: 1.0)
+        )
+    }
+
+    static var dshSubtleBlurDissolve: AnyTransition {
+        .modifier(
+            active: DshBlurDissolveModifier(blurRadius: 5, opacity: 0, scale: 0.92),
+            identity: DshBlurDissolveModifier(blurRadius: 0, opacity: 1, scale: 1.0)
+        )
+    }
+}
+
+/// Gemini-style Task-mode entry signature:
+/// Blooms a lime-emerald-cyan radiant wash overlaid with a pulsing radial Halftone Dot-Matrix grid
+/// from the bottom horizon, then smoothly shifts hue to turquoise-indigo and dissolves cleanly into
+/// the steady-state Task aurora (self-terminates after ~1.85s for zero steady-state CPU usage).
+private struct DshTaskDotMatrixWaveOverlay: View {
+    let startDate: Date
+    let isDark: Bool
+
+    private static let totalDuration: Double = 1.85
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
+            let elapsed = max(0, context.date.timeIntervalSince(startDate))
+            let t = min(1.0, elapsed / Self.totalDuration)
+            Canvas { ctx, size in
+                guard t < 0.999 else { return }
+
+                let w = size.width
+                let h = size.height
+                let origin = CGPoint(x: w * 0.5, y: h * 0.90)
+
+                // Smooth rise (0 -> 0.22) and gentle dissolve (0.62 -> 1.0)
+                let fadeIn = smoothstep(0.0, 0.20, t)
+                let washFadeOut = 1.0 - smoothstep(0.62, 1.0, t)
+                let dotsFadeOut = 1.0 - smoothstep(0.46, 0.88, t)
+                let washLife = fadeIn * washFadeOut
+                let dotsLife = fadeIn * dotsFadeOut
+
+                // Color shift: Lime-Green (0..0.42) -> Emerald-Cyan (0.42..0.72) -> Cornflower-Indigo (0.72..1.0)
+                let hueMix = smoothstep(0.32, 0.80, t)
+                let innerColor = blendRGB(
+                    from: isDark ? (0.29, 0.87, 0.50) : (0.76, 0.96, 0.44),
+                    to: isDark ? (0.22, 0.74, 0.97) : (0.38, 0.68, 0.98),
+                    t: hueMix
+                )
+                let midColor = blendRGB(
+                    from: isDark ? (0.06, 0.72, 0.51) : (0.34, 0.88, 0.56),
+                    to: isDark ? (0.39, 0.40, 0.95) : (0.50, 0.55, 0.97),
+                    t: hueMix
+                )
+
+                // 1. Soft lime -> emerald -> cyan -> indigo radial bloom from bottom horizon
+                if washLife > 0.005 {
+                    let bloomRadius = max(w, h * 0.66) * (0.72 + 0.34 * smoothstep(0.0, 0.75, t))
+                    let grad = Gradient(stops: [
+                        .init(color: innerColor.opacity((isDark ? 0.44 : 0.54) * washLife), location: 0.0),
+                        .init(color: midColor.opacity((isDark ? 0.30 : 0.38) * washLife), location: 0.46),
+                        .init(color: midColor.opacity(0.0), location: 1.0),
+                    ])
+                    ctx.fill(
+                        Path(CGRect(origin: .zero, size: size)),
+                        with: .radialGradient(grad, center: origin, startRadius: 8, endRadius: bloomRadius)
+                    )
+                }
+
+                // 2. Pulsing Halftone Dot-Matrix Lattice sweeping upward across the lower half
+                if dotsLife > 0.005 {
+                    let spacing: CGFloat = 10.5
+                    let topBound = h * 0.40
+                    let startY = floor(topBound / spacing) * spacing
+                    let cols = Int(ceil(w / spacing)) + 1
+                    let offsetX = (w - CGFloat(cols - 1) * spacing) * 0.5
+                    let maxReach = max(w * 0.78, h * 0.52)
+                    let waveFront = maxReach * (0.24 + 0.92 * smoothstep(0.0, 0.82, t))
+                    let dotTint: Color = isDark
+                        ? blendRGB(from: (0.65, 0.98, 0.78), to: (0.65, 0.85, 1.0), t: hueMix)
+                        : Color.white
+
+                    var y = startY
+                    while y <= h + spacing {
+                        let dy = origin.y - y
+                        let vertFactor = clamp01(1.0 - max(0, (h * 0.82 - y)) / (h * 0.40))
+                        if vertFactor > 0.01 {
+                            for c in 0..<cols {
+                                let x = offsetX + CGFloat(c) * spacing
+                                let dx = x - origin.x
+                                let dist = hypot(dx, dy * 1.08)
+                                let radialEnv = clamp01(1.0 - dist / maxReach)
+                                guard radialEnv > 0.02 else { continue }
+
+                                // Soft expanding ring wave + inner glow fill
+                                let bandDist = abs(dist - waveFront)
+                                let ringBoost = exp(-pow(Double(bandDist) / Double(maxReach * 0.24), 2.0))
+                                let coreFill = smoothstep(Double(waveFront) + Double(maxReach * 0.14), Double(waveFront) - Double(maxReach * 0.18), Double(dist))
+                                let strength = Double(radialEnv) * Double(vertFactor) * (0.42 * coreFill + 0.78 * ringBoost) * dotsLife
+                                guard strength > 0.03 else { continue }
+
+                                let radius = CGFloat(0.65 + min(1.0, strength) * 2.55)
+                                let rect = CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)
+                                let alpha = min(isDark ? 0.62 : 0.76, strength * (isDark ? 0.78 : 0.92))
+                                ctx.fill(Path(ellipseIn: rect), with: .color(dotTint.opacity(alpha)))
+                            }
+                        }
+                        y += spacing
+                    }
+                }
+            }
+        }
+        .ignoresSafeArea()
+    }
+
+    private func smoothstep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
+        guard edge1 != edge0 else { return x >= edge1 ? 1 : 0 }
+        let u = min(1.0, max(0.0, (x - edge0) / (edge1 - edge0)))
+        return u * u * (3.0 - 2.0 * u)
+    }
+
+    private func clamp01(_ v: CGFloat) -> CGFloat {
+        min(1.0, max(0.0, v))
+    }
+
+    private func blendRGB(from a: (Double, Double, Double), to b: (Double, Double, Double), t: Double) -> Color {
+        Color(
+            red: a.0 + (b.0 - a.0) * t,
+            green: a.1 + (b.1 - a.1) * t,
+            blue: a.2 + (b.2 - a.2) * t
+        )
+    }
+}
+
+#if canImport(UIKit)
+@MainActor
+private final class DshWallpaperImageCache {
+    static let shared = DshWallpaperImageCache()
+    private init() {}
 
     func image(for base64: String?) -> UIImage? {
         guard let raw = base64, !raw.isEmpty else { return nil }
-        let key = "\(raw.count):\(raw.prefix(24)):\(raw.suffix(24))" as NSString
-        if let hit = cache.object(forKey: key) { return hit }
-        let payload: String
-        if let comma = raw.firstIndex(of: ","), raw.hasPrefix("data:") {
-            payload = String(raw[raw.index(after: comma)...])
-        } else {
-            payload = raw
-        }
-        guard let data = Data(base64Encoded: payload, options: .ignoreUnknownCharacters),
-              let img = UIImage(data: data) else { return nil }
-        cache.setObject(img, forKey: key)
-        return img
+        return Base64ImageCache.shared.image(for: raw, maxPixelEdge: 1440)
     }
 }
 #endif
@@ -218,6 +570,7 @@ struct DshLiquidGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
             return hex.flatMap { DshRGB(hexString: $0) }.map { Color(dsh: $0) }
         }()
         let effectiveTint = accentTint ?? pluginTintColor
+        let isScrollingContentCard = (spec == DswGlassTokens.card)
 
         if !theme.isLiquidGlass || reduceTransparency {
             content
@@ -229,6 +582,34 @@ struct DshLiquidGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
                         (dark ? Color.white : Color.black).opacity(dark ? 0.12 : 0.08),
                         lineWidth: 0.75
                     )
+                )
+        } else if isScrollingContentCard {
+            // Apple iOS 26/27 Liquid Glass HIG & 120 Hz ProMotion optimization:
+            // Reserve live `.glassEffect()` backdrop refraction for floating navigation chrome (`chrome`/`floating`/`pill`),
+            // and render repeating ScrollView content cards (`DswGlassTokens.card`) in a single GPU pass with zero offscreen passes!
+            let cardFill: Color = {
+                if let effectiveTint {
+                    return effectiveTint.opacity(dark ? 0.18 : 0.11)
+                }
+                let baseAlpha: Double = {
+                    switch intensity {
+                    case .light: return dark ? 0.06 : 0.72
+                    case .balanced: return dark ? 0.085 : 0.84
+                    case .frosted: return dark ? 0.12 : 0.92
+                    }
+                }()
+                return dark ? Color(hex: 0x1C2436).opacity(min(0.92, baseAlpha * 6.5)) : Color.white.opacity(baseAlpha)
+            }()
+            content
+                .background(shape.fill(cardFill))
+                .overlay(
+                    // Solid hairline border avoids CoreGraphics `CG::DisplayListExecutor::drawGradient`
+                    // CPU rasterization on every scrolling card entering the 120Hz viewport.
+                    shape.strokeBorder(
+                        (pluginRimColor ?? (dark ? Color.white : Color.black)).opacity(dark ? 0.16 : 0.06),
+                        lineWidth: 0.75
+                    )
+                    .allowsHitTesting(false)
                 )
         } else if #available(iOS 26.0, *) {
             content
@@ -449,6 +830,7 @@ struct DshGlassCircleButton: View {
     var foreground: Color = .primary
     var size: CGFloat = 42
     var useTwoLineMenu: Bool = false
+    var interactive: Bool = true
     let action: () -> Void
 
     var body: some View {
@@ -463,7 +845,7 @@ struct DshGlassCircleButton: View {
             }
             .foregroundStyle(foreground)
             .frame(width: size, height: size)
-            .dshGlass(in: Circle(), spec: DswGlassTokens.chrome, theme: theme, tint: tint, interactive: true)
+            .dshGlass(in: Circle(), spec: DswGlassTokens.chrome, theme: theme, tint: tint, interactive: interactive)
         }
         .buttonStyle(.plain)
     }
@@ -486,6 +868,10 @@ struct VendorIconView: View {
                     .resizable()
                     .scaledToFit()
                     .foregroundStyle(.primary)
+            case .claude:
+                Image("BrandClaude")
+                    .resizable()
+                    .scaledToFit()
             case .anthropic:
                 Image("BrandAnthropic")
                     .resizable()
@@ -571,3 +957,168 @@ struct VendorIconView: View {
         .frame(width: size, height: size)
     }
 }
+
+// MARK: - App-Wide Tap-Outside Keyboard Dismissal (Works Across ScrollViews, Empty Canvas & Sheets)
+
+@MainActor
+enum DshKeyboardDismiss {
+    private static var suppressedUntil: Date = .distantPast
+
+    static var isSuppressed: Bool {
+        Date() < suppressedUntil
+    }
+
+    /// Briefly suppresses the window-level tap-to-dismiss recognizer when a button intentionally
+    /// transfers focus into a text field (e.g. Edit message, `@` mention, or prompt chip).
+    static func suppressBriefly(seconds: TimeInterval = 0.25) {
+        suppressedUntil = Date().addingTimeInterval(seconds)
+    }
+
+    /// Reliably resigns the active UIKit first responder across all windows (handles both single-line
+    /// `UITextField` and SwiftUI multi-line `TextField(..., axis: .vertical)` / `UITextView`).
+    static func dismiss() {
+        #if canImport(UIKit)
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder),
+            to: nil,
+            from: nil,
+            for: nil
+        )
+        #endif
+    }
+}
+
+#if canImport(UIKit)
+private extension UIResponder {
+    @MainActor private weak static var _dshCurrentFirstResponder: UIResponder?
+
+    @MainActor
+    static var dshCurrentFirstResponder: UIResponder? {
+        _dshCurrentFirstResponder = nil
+        UIApplication.shared.sendAction(#selector(dshCaptureFirstResponder), to: nil, from: nil, for: nil)
+        return _dshCurrentFirstResponder
+    }
+
+    @objc private func dshCaptureFirstResponder() {
+        MainActor.assumeIsolated {
+            UIResponder._dshCurrentFirstResponder = self
+        }
+    }
+}
+
+/// Zero-size invisible bridge that installs one non-blocking `UITapGestureRecognizer` on the hosting
+/// `UIWindow`, so tapping anywhere outside an active text input reliably dismisses the keyboard across
+/// the main chat canvas, messages `ScrollView`, drawer, full-screen covers, and sheets.
+struct DshKeyboardDismissWindowInstaller: UIViewRepresentable {
+    func makeUIView(context: Context) -> DshKeyboardDismissProbeView {
+        let view = DshKeyboardDismissProbeView()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ uiView: DshKeyboardDismissProbeView, context: Context) {
+        uiView.installOnWindowIfNeeded()
+    }
+}
+
+final class DshKeyboardDismissProbeView: UIView {
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        installOnWindowIfNeeded()
+    }
+
+    func installOnWindowIfNeeded() {
+        guard let window else { return }
+        DshWindowKeyboardDismissHandler.shared.attach(to: window)
+    }
+}
+
+@MainActor
+private final class DshWindowKeyboardDismissHandler: NSObject, UIGestureRecognizerDelegate {
+    static let shared = DshWindowKeyboardDismissHandler()
+    private static let recognizerName = "DSHWindowKeyboardDismissTap"
+
+    func attach(to window: UIWindow) {
+        if window.gestureRecognizers?.contains(where: { $0.name == Self.recognizerName }) == true {
+            return
+        }
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleWindowTap))
+        tap.name = Self.recognizerName
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesBegan = false
+        tap.delaysTouchesEnded = false
+        tap.delegate = self
+        window.addGestureRecognizer(tap)
+    }
+
+    @objc private func handleWindowTap() {
+        guard !DshKeyboardDismiss.isSuppressed else { return }
+        // Defer one runloop tick so any SwiftUI Button action on this tap runs first
+        // (allowing buttons like Edit / `@` tools to call `DshKeyboardDismiss.suppressBriefly()`).
+        DispatchQueue.main.async {
+            guard !DshKeyboardDismiss.isSuppressed else { return }
+            DshKeyboardDismiss.dismiss()
+        }
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard let window = gestureRecognizer.view as? UIWindow,
+              let responder = UIResponder.dshCurrentFirstResponder,
+              isTextInputResponder(responder) else {
+            return false
+        }
+        // Keep keyboard open when tapping inside (or right on the rim of) the active text input itself
+        if let responderView = responder as? UIView, responderView.window === window {
+            let pointInWindow = touch.location(in: window)
+            let frameInWindow = responderView.convert(responderView.bounds, to: window).insetBy(dx: -10, dy: -8)
+            if frameInWindow.contains(pointInWindow) {
+                return false
+            }
+        }
+        // Keep keyboard open when tapping another text field, native UIControl, or text selection/edit UI
+        if shouldIgnoreTouchView(touch.view) {
+            return false
+        }
+        return true
+    }
+
+    private func isTextInputResponder(_ responder: UIResponder) -> Bool {
+        if responder is UITextField || responder is UISearchBar { return true }
+        if let tv = responder as? UITextView { return tv.isEditable }
+        return responder is UITextInput
+    }
+
+    private func shouldIgnoreTouchView(_ view: UIView?) -> Bool {
+        var current = view
+        while let v = current {
+            if v is UITextField || v is UISearchBar {
+                return true
+            }
+            if let tv = v as? UITextView {
+                if tv.isEditable { return true }
+            } else if v is UITextInput {
+                return true
+            }
+            let typeName = String(describing: type(of: v))
+            if typeName.contains("TextSelection")
+                || typeName.contains("EditMenu")
+                || typeName.contains("CalloutBar")
+                || typeName.contains("TextLoupe")
+                || typeName.contains("Keyboard")
+                || typeName.contains("InputSet") {
+                return true
+            }
+            current = v.superview
+        }
+        return false
+    }
+}
+#endif

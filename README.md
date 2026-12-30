@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B%20(arm64)-0EA5E9?style=flat-square&logo=android&logoColor=white&labelColor=1E293B"></a>
   <a href="./iosApp"><img alt="iOS 18+ SwiftUI" src="https://img.shields.io/badge/iOS-18%2B%20SwiftUI%20Liquid%20Glass-6366F1?style=flat-square&logo=apple&logoColor=white&labelColor=1E293B"></a>
-  <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="最新版本 v1.2.0" src="https://img.shields.io/badge/%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC-v1.2.0-2563EB?style=flat-square&labelColor=1E293B"></a>
+  <a href="https://github.com/mionio233-collab/dsharness-go/releases/latest"><img alt="最新版本 v1.3.1" src="https://img.shields.io/badge/%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC-v1.3.1%20(iOS)-2563EB?style=flat-square&labelColor=1E293B"></a>
   <a href="https://github.com/mionio233-collab/dsh-go-plugins"><img alt="插件广场 Schema v2" src="https://img.shields.io/badge/%E6%8F%92%E4%BB%B6%E5%B9%BF%E5%9C%BA-Schema%20v2%20Liquid%20Glass-0284C7?style=flat-square&labelColor=1E293B"></a>
   <a href="https://github.com/Xiamen-Menggenda-Technology-Co-Ltd/DSH-Go-workspace-site/releases/tag/plugin-v0.6.4-desktop.16"><img alt="桌面互联插件" src="https://img.shields.io/badge/%E6%A1%8C%E9%9D%A2%E6%8F%92%E4%BB%B6-0.6.4--desktop.16-0F766E?style=flat-square&labelColor=1E293B"></a>
 </p>
@@ -30,7 +30,7 @@
 <br>
 
 <a id="download"></a>
-<h3 align="center">下载 DSHarness Go v1.2.0（Android &amp; iOS 双端）</h3>
+<h3 align="center">下载 DSHarness Go（iOS v1.3.1 / Android v1.1.0）</h3>
 
 <p align="center">
   <b>Android（Kotlin + Jetpack Compose）与 iOS（Swift 6 + SwiftUI 原生 Liquid Glass）现已同步开源！</b><br>

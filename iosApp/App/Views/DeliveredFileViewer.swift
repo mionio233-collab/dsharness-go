@@ -28,19 +28,28 @@ struct DeliveredFileViewer: View {
     @State private var svgBgMode: Int = 0 // 0=light, 1=dark, 2=checker
     @State private var imageScale: CGFloat = 1.0
     @State private var imageRotation: Double = 0
+    #if canImport(UIKit)
+    @State private var loadedPreviewImage: UIImage?
+    @State private var isLoadingPreviewImage = false
+    #endif
     @State private var softWrap = true
     @State private var copied = false
     @State private var savedPhoto = false
     @State private var mediaPlayer: AVPlayer?
     @State private var isPlayingAudio = false
     @State private var audioRate: Float = 1.0
+    @State private var useSystemQuickLook = false
+    @State private var parsedOffice: ParsedOfficeDocument?
+    @State private var selectedSheetIdx = 0
+    @State private var selectedSlideIdx = 0
 
     private var fileURL: URL? {
-        file.localURLString.flatMap(URL.init(string:))
+        file.resolvedLocalURL
     }
 
     private var textContent: String {
         if let inline = file.inlineContent { return inline }
+        if file.kind == .office, let plain = parsedOffice?.plainText, !plain.isEmpty { return plain }
         if let url = fileURL, let str = try? String(contentsOf: url, encoding: .utf8) { return str }
         return ""
     }
@@ -65,11 +74,11 @@ struct DeliveredFileViewer: View {
                         } else {
                             VStack(spacing: 0) {
                                 HStack(spacing: 8) {
-                                    Text("背景底色").font(.caption).foregroundStyle(.secondary)
+                                    Text(store.t("背景底色")).font(.caption).foregroundStyle(.secondary)
                                     Picker("", selection: $svgBgMode) {
-                                        Text("浅色").tag(0)
-                                        Text("深色").tag(1)
-                                        Text("透明格").tag(2)
+                                        Text(store.t("浅色")).tag(0)
+                                        Text(store.t("深色")).tag(1)
+                                        Text(store.t("透明格")).tag(2)
                                     }
                                     .pickerStyle(.segmented)
                                     .frame(maxWidth: 210)
@@ -88,8 +97,27 @@ struct DeliveredFileViewer: View {
                             ContentUnavailableView("无法加载 PDF 文档", systemImage: "doc.richtext")
                         }
                     case .office:
-                        if let url = fileURL {
+                        if useSystemQuickLook, let url = fileURL {
                             QuickLookPreviewBridge(url: url).ignoresSafeArea(edges: .bottom)
+                        } else if let parsed = parsedOffice {
+                            officeDocumentReaderView(parsed)
+                        } else if let url = fileURL {
+                            VStack(spacing: 12) {
+                                ProgressView()
+                                Text("正在解析办公文档…")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .task(id: url.path) {
+                                let name = file.name
+                                let loaded: ParsedOfficeDocument? = await Task.detached(priority: .userInitiated) {
+                                    guard let data = try? Data(contentsOf: url) else { return nil }
+                                    return OfficeDocumentParser.parse(data: data, fileName: name)
+                                }.value
+                                parsedOffice = loaded
+                                selectedSheetIdx = 0
+                                selectedSlideIdx = 0
+                            }
                         } else {
                             ContentUnavailableView("无法预览该办公文档", systemImage: "doc.text.magnifyingglass")
                         }
@@ -153,6 +181,14 @@ struct DeliveredFileViewer: View {
                     Button(store.t("关闭")) { dismiss() }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    if file.kind == .office && fileURL != nil {
+                        Button {
+                            withAnimation(.snappy) { useSystemQuickLook.toggle() }
+                        } label: {
+                            Image(systemName: useSystemQuickLook ? "doc.text.magnifyingglass" : "rectangle.expand.vertical")
+                        }
+                        .accessibilityLabel(useSystemQuickLook ? "内置阅读" : "系统 QuickLook")
+                    }
                     if file.kind == .html || file.kind == .svg || file.kind == .csv || file.kind == .markdown {
                         Button {
                             withAnimation(.snappy) { showSource.toggle() }
@@ -271,22 +307,326 @@ struct DeliveredFileViewer: View {
 
     private func csvTableView(_ csv: String) -> some View {
         let rows = parseRFC4180CSV(csv)
-        return ScrollView([.vertical, .horizontal]) {
-            VStack(alignment: .leading, spacing: 1) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { rIdx, cols in
-                    HStack(spacing: 1) {
-                        ForEach(Array(cols.enumerated()), id: \.offset) { _, cell in
-                            Text(cell)
-                                .font(rIdx == 0 ? .caption.weight(.bold) : .caption)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 8)
-                                .frame(minWidth: 110, alignment: .leading)
-                                .background(rIdx == 0 ? Color.primary.opacity(0.09) : Color.primary.opacity(0.03))
+        return officeSheetGridView(rows: rows)
+    }
+
+    // MARK: - Rich In-App Office Document Reader (Word / PPT / Excel)
+
+    @ViewBuilder
+    private func officeDocumentReaderView(_ doc: ParsedOfficeDocument) -> some View {
+        switch doc.type {
+        case .word:
+            if let html = doc.htmlSource, !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                DebouncedHTMLWebView(html: html, fileURL: fileURL, isSVG: false, svgBgMode: 0)
+                    .ignoresSafeArea(edges: .bottom)
+            } else {
+                officeWordBlocksView(doc)
+            }
+        case .presentation:
+            officeSlideDeckView(doc)
+        case .spreadsheet:
+            officeSpreadsheetView(doc)
+        }
+    }
+
+    private func officeWordBlocksView(_ doc: ParsedOfficeDocument) -> some View {
+        let accent = Color(dsh: store.activeAccent.seed)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: "doc.richtext.fill")
+                        .foregroundStyle(Color(hex: 0x2563EB))
+                    Text(doc.formatBadge)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(file.formattedSize)
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.bottom, 4)
+
+                if doc.wordBlocks.isEmpty {
+                    ContentUnavailableView("文档暂无可显示文本内容", systemImage: "doc.text")
+                        .padding(.vertical, 40)
+                } else {
+                    ForEach(doc.wordBlocks) { block in
+                        switch block {
+                        case let .heading(_, level, text):
+                            Text(text)
+                                .font(level <= 1 ? .title3.weight(.bold) : (level == 2 ? .headline.weight(.semibold) : .subheadline.weight(.semibold)))
+                                .foregroundStyle(level <= 1 ? .primary : (level == 2 ? accent : .primary.opacity(0.9)))
+                                .padding(.top, level <= 1 ? 8 : 4)
+                                .textSelection(.enabled)
+                        case let .paragraph(_, text):
+                            Text(text)
+                                .font(.body)
+                                .lineSpacing(5)
+                                .foregroundStyle(.primary.opacity(0.92))
+                                .textSelection(.enabled)
+                        case let .bullet(_, text):
+                            HStack(alignment: .top, spacing: 8) {
+                                Text("•")
+                                    .font(.body.weight(.bold))
+                                    .foregroundStyle(accent)
+                                Text(text)
+                                    .font(.body)
+                                    .lineSpacing(4)
+                                    .foregroundStyle(.primary.opacity(0.92))
+                                    .textSelection(.enabled)
+                            }
+                            .padding(.leading, 6)
+                        case let .table(_, rows):
+                            officeSheetGridView(rows: rows, compact: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75))
+                        case .divider:
+                            Divider().padding(.vertical, 4)
                         }
                     }
                 }
             }
-            .padding(12)
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .dshGlassCard(cornerRadius: 22, theme: store.visualTheme, intensity: store.glassIntensity)
+            .padding(14)
+        }
+    }
+
+    private func officeSlideDeckView(_ doc: ParsedOfficeDocument) -> some View {
+        let slides = doc.slides
+        let accent = Color(dsh: store.activeAccent.seed)
+        return VStack(spacing: 12) {
+            if slides.isEmpty {
+                ContentUnavailableView("演示文稿暂无幻灯片内容", systemImage: "rectangle.on.rectangle.angled")
+            } else {
+                let safeIdx = min(max(0, selectedSlideIdx), slides.count - 1)
+                HStack {
+                    Label(doc.formatBadge, systemImage: "rectangle.on.rectangle.angled")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.orange)
+                    Spacer()
+                    Text("第 \(safeIdx + 1) / \(slides.count) 页")
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Color.primary.opacity(0.07)))
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+
+                TabView(selection: $selectedSlideIdx) {
+                    ForEach(Array(slides.enumerated()), id: \.offset) { idx, slide in
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 14) {
+                                // 16:9 Slide Card
+                                VStack(alignment: .leading, spacing: 12) {
+                                    RoundedRectangle(cornerRadius: 2)
+                                        .fill(idx == 0 ? Color(hex: 0x38BDF8) : Color(hex: 0x2563EB))
+                                        .frame(height: 5)
+
+                                    Text(slide.title)
+                                        .font(idx == 0 ? .title2.weight(.bold) : .headline.weight(.bold))
+                                        .foregroundStyle(idx == 0 ? .white : .primary)
+                                        .textSelection(.enabled)
+
+                                    if !slide.bullets.isEmpty {
+                                        VStack(alignment: .leading, spacing: 8) {
+                                            ForEach(Array(slide.bullets.enumerated()), id: \.offset) { _, item in
+                                                HStack(alignment: .top, spacing: 8) {
+                                                    Circle()
+                                                        .fill(idx == 0 ? Color(hex: 0x38BDF8) : accent)
+                                                        .frame(width: 6, height: 6)
+                                                        .padding(.top, 7)
+                                                    Text(item.hasPrefix("• ") ? String(item.dropFirst(2)) : item)
+                                                        .font(.subheadline)
+                                                        .lineSpacing(4)
+                                                        .foregroundStyle(idx == 0 ? Color.white.opacity(0.90) : .primary.opacity(0.90))
+                                                        .textSelection(.enabled)
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    ForEach(Array(slide.tables.enumerated()), id: \.offset) { _, tbl in
+                                        officeSheetGridView(rows: tbl, compact: true)
+                                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    }
+
+                                    Spacer(minLength: 10)
+                                    HStack {
+                                        Spacer()
+                                        Text("\(idx + 1) / \(slides.count)")
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundStyle(idx == 0 ? Color.white.opacity(0.55) : .secondary)
+                                    }
+                                }
+                                .padding(18)
+                                .frame(maxWidth: .infinity, minHeight: 240, alignment: .topLeading)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                        .fill(idx == 0 ? Color(hex: 0x0F172A) : Color(.secondarySystemBackground))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
+                                )
+                                .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
+
+                                if let notes = slide.notes, !notes.isEmpty {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Label("演讲者备注", systemImage: "text.bubble")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(accent)
+                                        Text(notes)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .textSelection(.enabled)
+                                    }
+                                    .padding(14)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .dshGlassCard(cornerRadius: 16, theme: store.visualTheme, intensity: store.glassIntensity)
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 6)
+                        }
+                        .tag(idx)
+                    }
+                }
+                #if os(iOS)
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                #endif
+
+                if slides.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(Array(slides.enumerated()), id: \.offset) { idx, s in
+                                let active = idx == safeIdx
+                                Button {
+                                    withAnimation(.snappy) { selectedSlideIdx = idx }
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("P\(idx + 1)")
+                                            .font(.caption2.weight(.bold).monospacedDigit())
+                                            .foregroundStyle(active ? .white : accent)
+                                        Text(s.title)
+                                            .font(.caption2)
+                                            .foregroundStyle(active ? .white.opacity(0.92) : .secondary)
+                                            .lineLimit(1)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .frame(width: 96, alignment: .leading)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .fill(active ? accent : Color.primary.opacity(0.06))
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                    }
+                    .padding(.bottom, 10)
+                }
+            }
+        }
+    }
+
+    private func officeSpreadsheetView(_ doc: ParsedOfficeDocument) -> some View {
+        let sheets = doc.sheets
+        let accent = Color(dsh: store.activeAccent.seed)
+        return VStack(spacing: 0) {
+            if sheets.isEmpty {
+                ContentUnavailableView("表格暂无数据", systemImage: "tablecells")
+            } else {
+                let safeIdx = min(max(0, selectedSheetIdx), sheets.count - 1)
+                let sheet = sheets[safeIdx]
+                HStack(spacing: 8) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(Array(sheets.enumerated()), id: \.offset) { idx, s in
+                                let active = idx == safeIdx
+                                Button {
+                                    withAnimation(.snappy) { selectedSheetIdx = idx }
+                                } label: {
+                                    Text(s.name)
+                                        .font(.caption.weight(active ? .semibold : .medium))
+                                        .foregroundStyle(active ? .white : .primary)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(Capsule().fill(active ? accent : Color.primary.opacity(0.07)))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    Text("\(sheet.rows.count) 行 × \(sheet.columnCount) 列")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+
+                officeSheetGridView(rows: sheet.rows)
+            }
+        }
+    }
+
+    private func officeSheetGridView(rows: [[String]], compact: Bool = false) -> some View {
+        let colCount = max(1, rows.map(\.count).max() ?? 1)
+        return ScrollView([.vertical, .horizontal]) {
+            VStack(alignment: .leading, spacing: 1) {
+                if !compact {
+                    // Column letter header ruler (A, B, C...)
+                    HStack(spacing: 1) {
+                        Text("#")
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(width: 36, height: 24)
+                            .background(Color.primary.opacity(0.06))
+                        ForEach(0..<colCount, id: \.self) { cIdx in
+                            Text(OfficeDocumentGenerator.excelColumnLetter(cIdx))
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(minWidth: 112, minHeight: 24, alignment: .center)
+                                .background(Color.primary.opacity(0.06))
+                        }
+                    }
+                }
+                ForEach(Array(rows.enumerated()), id: \.offset) { rIdx, cols in
+                    HStack(spacing: 1) {
+                        if !compact {
+                            Text("\(rIdx + 1)")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 36, alignment: .center)
+                                .padding(.vertical, 8)
+                                .background(Color.primary.opacity(0.05))
+                        }
+                        ForEach(0..<colCount, id: \.self) { cIdx in
+                            let cell = cIdx < cols.count ? cols[cIdx] : ""
+                            Text(cell)
+                                .font(rIdx == 0 ? .caption.weight(.bold) : .caption)
+                                .foregroundStyle(rIdx == 0 ? Color.white : Color.primary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .frame(minWidth: compact ? 92 : 112, alignment: .leading)
+                                .background(
+                                    rIdx == 0
+                                        ? Color(hex: 0x1D4ED8)
+                                        : (rIdx % 2 == 0 ? Color.primary.opacity(0.045) : Color.primary.opacity(0.015))
+                                )
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .padding(compact ? 0 : 12)
         }
     }
 
@@ -364,36 +704,70 @@ struct DeliveredFileViewer: View {
     @ViewBuilder
     private var imageZoomView: some View {
         #if canImport(UIKit)
-        if let url = fileURL, let data = try? Data(contentsOf: url), let uiImg = UIImage(data: data) {
-            ScrollView([.horizontal, .vertical]) {
-                Image(uiImage: uiImg)
-                    .resizable()
-                    .scaledToFit()
-                    .rotationEffect(.degrees(imageRotation))
-                    .scaleEffect(imageScale)
-                    .gesture(
-                        MagnifyGesture()
-                            .onChanged { val in
-                                imageScale = min(max(val.magnification, 1.0), 5.0)
+        Group {
+            if let uiImg = loadedPreviewImage {
+                GeometryReader { geo in
+                    ScrollView([.horizontal, .vertical], showsIndicators: false) {
+                        Image(uiImage: uiImg)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(
+                                width: max(geo.size.width * imageScale, geo.size.width),
+                                height: max(geo.size.height * imageScale, geo.size.height)
+                            )
+                            .rotationEffect(.degrees(imageRotation))
+                            .gesture(
+                                MagnifyGesture()
+                                    .onChanged { val in
+                                        imageScale = min(max(val.magnification, 1.0), 5.0)
+                                    }
+                            )
+                            .onTapGesture(count: 2) {
+                                withAnimation(.snappy) { imageScale = imageScale > 1.2 ? 1.0 : 2.5 }
                             }
-                    )
-                    .onTapGesture(count: 2) {
-                        withAnimation(.snappy) { imageScale = imageScale > 1.2 ? 1.0 : 2.4 }
                     }
-                    .padding()
+                }
+            } else if isLoadingPreviewImage {
+                ProgressView()
+            } else {
+                ContentUnavailableView("无法解码图片", systemImage: "photo.badge.exclamationmark")
             }
-        } else {
-            ContentUnavailableView("无法解码图片", systemImage: "photo.badge.exclamationmark")
+        }
+        .task(id: file.id) {
+            guard let url = fileURL else {
+                loadedPreviewImage = nil
+                return
+            }
+            isLoadingPreviewImage = true
+            let img: UIImage? = await Task.detached(priority: .userInitiated) {
+                guard let data = try? Data(contentsOf: url) else { return nil }
+                return UIImage(data: data)
+            }.value
+            loadedPreviewImage = img
+            isLoadingPreviewImage = false
         }
         #endif
     }
 
     private func saveImageToPhotos() {
         #if canImport(UIKit)
-        guard let url = fileURL, let data = try? Data(contentsOf: url), let img = UIImage(data: data) else { return }
-        UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
-        savedPhoto = true
-        store.showToast("已保存到系统相册")
+        if let img = loadedPreviewImage {
+            UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
+            savedPhoto = true
+            store.showToast("已保存到系统相册")
+            return
+        }
+        guard let url = fileURL else { return }
+        Task {
+            let img: UIImage? = await Task.detached(priority: .userInitiated) {
+                guard let data = try? Data(contentsOf: url) else { return nil }
+                return UIImage(data: data)
+            }.value
+            guard let img else { return }
+            UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
+            savedPhoto = true
+            store.showToast("已保存到系统相册")
+        }
         #endif
     }
 
@@ -403,7 +777,7 @@ struct DeliveredFileViewer: View {
         return List {
             Section("压缩包内容（\(entries.count) 项）") {
                 if entries.isEmpty {
-                    Text("未能读取压缩包条目或文件为空").foregroundStyle(.secondary)
+                    Text(store.t("未能读取压缩包条目或文件为空")).foregroundStyle(.secondary)
                 } else {
                     ForEach(Array(entries.enumerated()), id: \.offset) { _, item in
                         HStack {
@@ -523,7 +897,11 @@ private struct PDFKitViewer: UIViewRepresentable {
         v.document = PDFDocument(url: url)
         return v
     }
-    func updateUIView(_ uiView: PDFView, context: Context) {}
+    func updateUIView(_ uiView: PDFView, context: Context) {
+        if uiView.document?.documentURL != url {
+            uiView.document = PDFDocument(url: url)
+        }
+    }
 }
 
 private struct QuickLookPreviewBridge: UIViewControllerRepresentable {
@@ -534,10 +912,15 @@ private struct QuickLookPreviewBridge: UIViewControllerRepresentable {
         vc.dataSource = context.coordinator
         return vc
     }
-    func updateUIViewController(_ vc: QLPreviewController, context: Context) {}
+    func updateUIViewController(_ vc: QLPreviewController, context: Context) {
+        if context.coordinator.url != url {
+            context.coordinator.url = url
+            vc.reloadData()
+        }
+    }
 
     final class Coordinator: NSObject, QLPreviewControllerDataSource {
-        let url: URL
+        var url: URL
         init(url: URL) { self.url = url }
         func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
         func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem {

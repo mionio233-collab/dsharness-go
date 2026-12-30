@@ -69,20 +69,20 @@ struct ShareCardSheet: View {
 
                         // Toggle & rounds chips
                         HStack(spacing: 8) {
-                            Toggle("含提问", isOn: $includeQuestion)
+                            Toggle(store.t("含提问"), isOn: $includeQuestion)
                                 .toggleStyle(.button)
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
                                 .onChange(of: includeQuestion) { _, _ in renderSnapshot() }
-                            Toggle("含统计", isOn: $includeMeta)
+                            Toggle(store.t("含统计"), isOn: $includeMeta)
                                 .toggleStyle(.button)
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
                                 .onChange(of: includeMeta) { _, _ in renderSnapshot() }
                             Picker("轮数", selection: $maxRounds) {
-                                Text("1 轮").tag(1)
-                                Text("2 轮").tag(2)
-                                Text("4 轮").tag(4)
+                                Text(store.t("1 轮")).tag(1)
+                                Text(store.t("2 轮")).tag(2)
+                                Text(store.t("4 轮")).tag(4)
                             }
                             .pickerStyle(.menu)
                             .onChange(of: maxRounds) { _, _ in renderSnapshot() }
@@ -119,7 +119,7 @@ struct ShareCardSheet: View {
                                     item: transferable,
                                     preview: SharePreview(conversation.title, image: transferable)
                                 ) {
-                                    Label("分享图片", systemImage: "square.and.arrow.up")
+                                    Label(store.t("分享图片"), systemImage: "square.and.arrow.up")
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(.white)
                                         .frame(maxWidth: .infinity)
@@ -132,7 +132,7 @@ struct ShareCardSheet: View {
                     .padding(18)
                 }
             }
-            .navigationTitle("分享快照卡")
+            .navigationTitle(store.t("分享快照卡"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -187,20 +187,53 @@ struct ShareCardSheet: View {
 
                 ForEach(displayMessages) { msg in
                     if msg.role == .user {
-                        Text(msg.content)
-                            .font(.subheadline)
-                            .foregroundStyle(isDarkText ? Color(hex: 0x1E293B) : .white)
-                            .padding(11)
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                            .background(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .fill(accent.opacity(isDarkText ? 0.12 : 0.24))
-                            )
+                        let userInk = isDarkText ? Color(hex: 0x1E293B) : Color.white
+                        Group {
+                            if MathMarkdownParser.containsMath(msg.content, detectBareLaTeX: true) {
+                                MathRichTextView(
+                                    text: msg.content,
+                                    font: .subheadline,
+                                    basePointSize: 15,
+                                    lineSpacing: 3.5,
+                                    inkColor: userInk,
+                                    interpretMarkdown: false,
+                                    detectBareLaTeX: true,
+                                    allowSelection: false,
+                                    compactDisplayMath: true
+                                )
+                            } else {
+                                Text(msg.content)
+                                    .font(.subheadline)
+                                    .foregroundStyle(userInk)
+                            }
+                        }
+                        .padding(11)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(accent.opacity(isDarkText ? 0.12 : 0.24))
+                        )
                     } else {
-                        Text(msg.content.isEmpty ? "暂无回复内容" : msg.content)
-                            .font(.footnote)
-                            .foregroundStyle(isDarkText ? Color(hex: 0x111827) : .white.opacity(0.94))
+                        let assistantInk = isDarkText ? Color(hex: 0x111827) : Color.white.opacity(0.94)
+                        let bodyText = msg.content.isEmpty ? "暂无回复内容" : msg.content
+                        if MathMarkdownParser.containsMath(bodyText) {
+                            MathRichTextView(
+                                text: bodyText,
+                                font: .footnote,
+                                basePointSize: 13.5,
+                                lineSpacing: 3.5,
+                                inkColor: assistantInk,
+                                interpretMarkdown: true,
+                                allowSelection: false,
+                                compactDisplayMath: true
+                            )
                             .lineLimit(14)
+                        } else {
+                            Text(bodyText)
+                                .font(.footnote)
+                                .foregroundStyle(assistantInk)
+                                .lineLimit(14)
+                        }
                     }
                 }
 

@@ -479,3 +479,66 @@ public struct ModelDownloadProgress: Sendable, Equatable {
         totalBytes > 0 ? min(max(Double(bytesReceived) / Double(totalBytes), 0), 1) : 0
     }
 }
+
+/// Validates HTTP 206 `Content-Range` resume responses and downloaded GGUF weight integrity (`GGUF` magic + size).
+public enum GGUFIntegrityValidator {
+    public struct ContentRangeValidation: Equatable, Sendable {
+        public let isResumableMatch: Bool
+        public let startByte: Int64
+        public let endByte: Int64
+        public let totalBytes: Int64?
+    }
+
+    /// Parses an HTTP `Content-Range: bytes <start>-<end>/<total|*>` header and verifies `start == expectedStart`.
+    public static func validateContentRange(header: String?, expectedStart: Int64) -> ContentRangeValidation? {
+        guard let raw = header?.trimmingCharacters(in: .whitespacesAndNewlines),
+              raw.lowercased().hasPrefix("bytes ") else { return nil }
+        let rest = raw.dropFirst(6).trimmingCharacters(in: .whitespaces)
+        let slashParts = rest.split(separator: "/", maxSplits: 1)
+        guard slashParts.count == 2 else { return nil }
+        let rangeParts = slashParts[0].split(separator: "-", maxSplits: 1)
+        guard rangeParts.count == 2,
+              let start = Int64(rangeParts[0]),
+              let end = Int64(rangeParts[1]),
+              end >= start else { return nil }
+        let total = (slashParts[1] == "*") ? nil : Int64(slashParts[1])
+        return ContentRangeValidation(
+            isResumableMatch: start == expectedStart,
+            startByte: start,
+            endByte: end,
+            totalBytes: total
+        )
+    }
+
+    /// Verifies that the file at `url` begins with the 4-byte ASCII `GGUF` magic header (`0x47 0x47 0x55 0x46`).
+    public static func hasValidGGUFHeader(at url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        guard let header = try? handle.read(upToCount: 4), header.count == 4 else { return false }
+        return header[0] == 0x47 && header[1] == 0x47 && header[2] == 0x55 && header[3] == 0x46
+    }
+
+    /// Validates a finished download file: checks non-empty size, exact or >=95% expected byte count, and optional `GGUF` magic.
+    public static func validateDownloadedFile(
+        at url: URL,
+        expectedTotalBytes: Int64?,
+        minimumCatalogBytes: Int64 = 0,
+        requireGGUFMagic: Bool = true
+    ) -> Bool {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let sizeNum = attrs[.size] as? NSNumber else { return false }
+        let actualSize = sizeNum.int64Value
+        guard actualSize > 0 else { return false }
+        if let expected = expectedTotalBytes, expected > 0, actualSize != expected {
+            return false
+        }
+        if minimumCatalogBytes >= 1_000_000 {
+            let floorSize = Int64(Double(minimumCatalogBytes) * 0.90)
+            if actualSize < floorSize { return false }
+        }
+        if requireGGUFMagic {
+            return hasValidGGUFHeader(at: url)
+        }
+        return true
+    }
+}

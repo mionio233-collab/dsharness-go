@@ -14,18 +14,40 @@ struct WorkspaceFilesView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var colorScheme
 
+    private struct EditingRemoteTarget: Identifiable, Equatable {
+        var id: String { "\(rootId)::\(path)" }
+        let rootId: String
+        let path: String
+        let displayName: String
+    }
+
     @State private var sourceMode = 0 // 0=Local Sandbox, 1=Remote Desktop
+    @State private var selectedLocalFolderId: String = ChatConversation.defaultSandboxBindingId
     @State private var currentSubpath = ""
-    @State private var entries: [(name: String, relativePath: String, isDirectory: Bool, sizeBytes: Int64, modifiedAt: Date?, url: URL)] = []
+    @State private var entries: [WorkspaceFileEntry] = []
+    @State private var entriesOwnerFolderId: String = ChatConversation.defaultSandboxBindingId
+    @State private var localLoadGeneration: UInt64 = 0
+    @State private var isLoadingLocal = false
+    @State private var localLoadTask: Task<Void, Never>?
     @State private var remoteEntries: [RemoteDirectoryEntry] = []
+    @State private var remoteEntriesOwnerRootId: String = ""
+    @State private var remoteLoadGeneration: UInt64 = 0
+    @State private var isLoadingRemoteList = false
+    @State private var remoteLoadTask: Task<Void, Never>?
     @State private var selectedRootId: String = ""
     @State private var showNewFolder = false
     @State private var showNewFile = false
+    @State private var pendingCreateFolderId: String = ChatConversation.defaultSandboxBindingId
+    @State private var pendingCreateSubpath: String = ""
     @State private var showImporter = false
+    @State private var showExternalFolderImporter = false
     @State private var draftName = ""
     @State private var draftFileContent = ""
     @State private var loadingRemoteFile = false
-    @State private var editingRemotePath: String?
+    @State private var loadingFileName: String?
+    @State private var inlineError: String?
+    @State private var previewFile: DeliveredFile?
+    @State private var editingRemoteTarget: EditingRemoteTarget?
     @State private var editingRemoteContent = ""
 
     var body: some View {
@@ -36,16 +58,58 @@ struct WorkspaceFilesView: View {
             DshAuroraBackdrop(theme: store.visualTheme, accent: store.resolvedAccent(dark: dark), pluginBackground: store.activePluginBackground)
 
             VStack(spacing: 10) {
-                if store.desktopCredential != nil {
+                if store.hasActiveDesktopConnection {
                     Picker("文件来源", selection: $sourceMode) {
-                        Text("手机沙箱工作区").tag(0)
-                        Text("电脑端工作区").tag(1)
+                        Text(store.t("手机沙箱工作区")).tag(0)
+                        Text(store.t("电脑端工作区")).tag(1)
                     }
                     .pickerStyle(.segmented)
                     .padding(.horizontal, 16)
                     .onChange(of: sourceMode) { _, mode in
                         currentSubpath = ""
-                        if mode == 1 { Task { await loadRemote() } } else { reloadLocal() }
+                        inlineError = nil
+                        entries = []
+                        remoteEntries = []
+                        if mode == 1 { reloadRemote() } else { reloadLocal() }
+                    }
+                }
+
+                // Local Workspace Folder Switcher (Default Sandbox + Isolated Workspaces + External iOS Folders)
+                if sourceMode == 0 && !store.folders.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            let defaultSel = selectedLocalFolderId == ChatConversation.defaultSandboxBindingId
+                            Button {
+                                selectedLocalFolderId = ChatConversation.defaultSandboxBindingId
+                                currentSubpath = ""
+                                reloadLocal()
+                            } label: {
+                                Label(store.t("默认沙箱"), systemImage: "tray.full.fill")
+                                    .font(.caption.weight(defaultSel ? .bold : .medium))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .dshGlassCapsule(theme: store.visualTheme, tint: defaultSel ? accentColor : nil)
+                            }
+                            .buttonStyle(.plain)
+
+                            ForEach(store.folders) { folder in
+                                let sel = selectedLocalFolderId == folder.id
+                                Button {
+                                    selectedLocalFolderId = folder.id
+                                    currentSubpath = ""
+                                    reloadLocal()
+                                } label: {
+                                    Label(folder.name, systemImage: folder.isExternal ? "externaldrive.fill" : "folder.fill")
+                                        .font(.caption.weight(sel ? .bold : .medium))
+                                        .foregroundStyle(sel ? (folder.isExternal ? Color.blue : accentColor) : .primary)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .dshGlassCapsule(theme: store.visualTheme, tint: sel ? (folder.isExternal ? .blue : accentColor) : nil)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 16)
                     }
                 }
 
@@ -58,7 +122,8 @@ struct WorkspaceFilesView: View {
                                 Button {
                                     selectedRootId = root.id
                                     currentSubpath = ""
-                                    Task { await loadRemote() }
+                                    inlineError = nil
+                                    reloadRemote()
                                 } label: {
                                     Label(root.name, systemImage: "externaldrive.fill")
                                         .font(.caption.weight(sel ? .bold : .medium))
@@ -79,16 +144,16 @@ struct WorkspaceFilesView: View {
                         Button {
                             let comps = currentSubpath.split(separator: "/").dropLast()
                             currentSubpath = comps.joined(separator: "/")
-                            if sourceMode == 0 { reloadLocal() } else { Task { await loadRemote() } }
+                            if sourceMode == 0 { reloadLocal() } else { reloadRemote() }
                         } label: {
-                            Label("上级", systemImage: "chevron.left")
+                            Label(store.t("上级"), systemImage: "chevron.left")
                                 .font(.caption.weight(.semibold))
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.mini)
                     }
                     Image(systemName: "folder.fill").font(.caption).foregroundStyle(accentColor)
-                    Text(currentSubpath.isEmpty ? "工作区根目录 /" : "/\(currentSubpath)")
+                    Text(currentSubpath.isEmpty ? "\(activeLocalFolderTitle) /" : "\(activeLocalFolderTitle)/\(currentSubpath)")
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -102,35 +167,102 @@ struct WorkspaceFilesView: View {
                 .dshGlassCapsule(theme: store.visualTheme, intensity: store.glassIntensity)
                 .padding(.horizontal, 16)
 
+                if let err = inlineError {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        Text(err)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .lineLimit(3)
+                        Spacer()
+                        Button { inlineError = nil } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.orange.opacity(0.12)))
+                    .padding(.horizontal, 16)
+                }
+
                 if sourceMode == 0 {
                     localListView(accentColor: accentColor)
                 } else {
                     remoteListView(accentColor: accentColor)
                 }
             }
+
+            if loadingRemoteFile, let name = loadingFileName {
+                VStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.regular)
+                    Text("\(store.t("正在从电脑加载")) \(name)…")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.horizontal, 22)
+                .padding(.vertical, 16)
+                .dshGlassCard(cornerRadius: 20, theme: store.visualTheme, intensity: store.glassIntensity)
+                .shadow(color: .black.opacity(0.18), radius: 18, y: 8)
+                .padding(.horizontal, 36)
+            }
         }
-        .navigationTitle(store.t("文件"))
+        .sheet(item: $previewFile) { file in
+            DeliveredFileViewer(file: file).environment(store)
+        }
+        .navigationTitle(store.isDesktopMode && sourceMode == 1 ? store.t("电脑端文件") : store.t("文件"))
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { reloadLocal() }
+        .onAppear {
+            selectedLocalFolderId = store.activeConversation.boundFolderId ?? ChatConversation.defaultSandboxBindingId
+            if store.isDesktopMode && store.hasActiveDesktopConnection {
+                sourceMode = 1
+                reloadRemote()
+            } else {
+                sourceMode = 0
+                reloadLocal()
+            }
+        }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if sourceMode == 0 {
                     Menu {
-                        Button { draftName = ""; showNewFolder = true } label: {
-                            Label("新建文件夹", systemImage: "folder.badge.plus")
+                        Button { showExternalFolderImporter = true } label: {
+                            Label(store.t("绑定手机真实文件夹"), systemImage: "folder.badge.gearshape")
                         }
-                        Button { draftName = "note.md"; draftFileContent = "# 新笔记\n"; showNewFile = true } label: {
-                            Label("新建文本 / 代码文件", systemImage: "doc.badge.plus")
+                        Divider()
+                        Button {
+                            draftName = ""
+                            pendingCreateFolderId = selectedLocalFolderId
+                            pendingCreateSubpath = currentSubpath
+                            showNewFolder = true
+                        } label: {
+                            Label(store.t("新建文件夹"), systemImage: "folder.badge.plus")
+                        }
+                        Button {
+                            draftName = "note.md"
+                            draftFileContent = "# 新笔记\n"
+                            pendingCreateFolderId = selectedLocalFolderId
+                            pendingCreateSubpath = currentSubpath
+                            showNewFile = true
+                        } label: {
+                            Label(store.t("新建文本 / 代码文件"), systemImage: "doc.badge.plus")
                         }
                         Button { showImporter = true } label: {
-                            Label("从「文件」导入到当前目录", systemImage: "square.and.arrow.down")
+                            Label(store.t("从「文件」导入到当前目录"), systemImage: "square.and.arrow.down")
                         }
                     } label: {
                         Image(systemName: "plus")
                     }
                 }
                 Button {
-                    if sourceMode == 0 { reloadLocal() } else { Task { await loadRemote() } }
+                    if sourceMode == 0 { reloadLocal() } else { reloadRemote() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
@@ -138,14 +270,17 @@ struct WorkspaceFilesView: View {
         }
         .alert("新建文件夹", isPresented: $showNewFolder) {
             TextField("文件夹名称", text: $draftName)
-            Button("创建") {
-                let target = currentSubpath.isEmpty ? draftName : "\(currentSubpath)/\(draftName)"
+            Button(store.t("创建")) {
+                let targetSubpath = pendingCreateSubpath.isEmpty ? draftName : "\(pendingCreateSubpath)/\(draftName)"
+                let targetFolderId = pendingCreateFolderId
                 Task {
-                    _ = await store.sandboxEngine.runTerminalCommand("mkdir \(target)", permission: .auto)
-                    reloadLocal()
+                    await store.runLocalWorkspaceFileOp(subpath: "", folderId: targetFolderId, command: "mkdir \(targetSubpath)")
+                    if selectedLocalFolderId == targetFolderId {
+                        reloadLocal()
+                    }
                 }
             }
-            Button("取消", role: .cancel) {}
+            Button(store.t("取消"), role: .cancel) {}
         }
         .sheet(isPresented: $showNewFile) {
             NavigationStack {
@@ -156,18 +291,19 @@ struct WorkspaceFilesView: View {
                         .frame(height: 220)
                         .font(.callout.monospaced())
                 }
-                .navigationTitle("新建文件")
+                .navigationTitle(store.t("新建文件"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) { Button("取消") { showNewFile = false } }
+                    ToolbarItem(placement: .topBarLeading) { Button(store.t("取消")) { showNewFile = false } }
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("保存") {
-                            let target = currentSubpath.isEmpty ? draftName : "\(currentSubpath)/\(draftName)"
+                        Button(store.t("保存")) {
+                            let targetPath = pendingCreateSubpath.isEmpty ? draftName : "\(pendingCreateSubpath)/\(draftName)"
+                            let targetFolderId = pendingCreateFolderId
                             Task {
-                                let json = try? JSONSerialization.data(withJSONObject: ["path": target, "content": draftFileContent])
-                                let str = json.flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-                                _ = await store.sandboxEngine.executeTool(name: "write_file", argumentsJSON: str, permission: .auto)
-                                reloadLocal()
+                                await store.writeLocalWorkspaceFile(relativePath: targetPath, content: draftFileContent, folderId: targetFolderId)
+                                if selectedLocalFolderId == targetFolderId {
+                                    reloadLocal()
+                                }
                                 showNewFile = false
                             }
                         }
@@ -176,23 +312,26 @@ struct WorkspaceFilesView: View {
                 }
             }
         }
-        .sheet(isPresented: Binding(get: { editingRemotePath != nil }, set: { if !$0 { editingRemotePath = nil } })) {
+        .sheet(item: $editingRemoteTarget) { target in
             NavigationStack {
                 TextEditor(text: $editingRemoteContent)
                     .font(.system(.footnote, design: .monospaced))
                     .padding(12)
-                    .navigationTitle(editingRemotePath ?? "编辑远端文件")
+                    .navigationTitle(target.displayName)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
-                        ToolbarItem(placement: .topBarLeading) { Button("取消") { editingRemotePath = nil } }
+                        ToolbarItem(placement: .topBarLeading) { Button(store.t("取消")) { editingRemoteTarget = nil } }
                         ToolbarItem(placement: .topBarTrailing) {
-                            Button("保存到电脑") {
-                                guard let p = editingRemotePath else { return }
+                            Button(store.t("保存到电脑")) {
+                                // Strictly write back to the immutable `(target.rootId, target.path)` captured at load time!
+                                let immutableRoot = target.rootId
+                                let immutablePath = target.path
+                                let contentToSave = editingRemoteContent
                                 Task {
                                     do {
-                                        try await store.desktopClient.writeRemoteFile(rootId: selectedRootId, path: p, content: editingRemoteContent)
-                                        store.showToast("已保存到电脑端：\(p)")
-                                        editingRemotePath = nil
+                                        try await store.desktopClient.writeRemoteFile(rootId: immutableRoot, path: immutablePath, content: contentToSave)
+                                        store.showToast("已保存到电脑端：\(immutablePath)")
+                                        editingRemoteTarget = nil
                                     } catch {
                                         store.showToast("保存失败：\(error.localizedDescription)")
                                     }
@@ -204,63 +343,55 @@ struct WorkspaceFilesView: View {
             }
         }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.item]) { result in
-            if case let .success(url) = result, url.startAccessingSecurityScopedResource() {
-                defer { url.stopAccessingSecurityScopedResource() }
-                store.importFileToWorkspace(url, subpath: currentSubpath)
-                reloadLocal()
+            if case let .success(url) = result {
+                let subpath = currentSubpath
+                let folderId = selectedLocalFolderId
+                Task {
+                    let imported = await store.importFileToWorkspaceAsync(url, subpath: subpath, folderId: folderId)
+                    if imported != nil, selectedLocalFolderId == folderId, currentSubpath == subpath {
+                        reloadLocal()
+                    }
+                }
+            }
+        }
+        .fileImporter(isPresented: $showExternalFolderImporter, allowedContentTypes: [.folder]) { result in
+            if case let .success(url) = result {
+                do {
+                    let bound = try store.bindExternalFolder(url: url, bindToActive: true)
+                    selectedLocalFolderId = bound.id
+                    currentSubpath = ""
+                    reloadLocal()
+                } catch {
+                    inlineError = "绑定外部文件夹失败：\(error.localizedDescription)"
+                }
             }
         }
     }
 
+    private var activeLocalFolderTitle: String {
+        if sourceMode == 1 { return store.t("电脑目录") }
+        if selectedLocalFolderId == ChatConversation.defaultSandboxBindingId { return store.t("默认沙箱") }
+        return store.folders.first(where: { $0.id == selectedLocalFolderId })?.name ?? store.t("工作区根目录")
+    }
+
     @ViewBuilder
     private func localListView(accentColor: Color) -> some View {
-        let imageEntries = entries.filter { !$0.isDirectory && DeliveredFileKind.infer(from: $0.name) == .image }
-        if entries.isEmpty {
+        let rowOwnerFolderId = entriesOwnerFolderId
+        if isLoadingLocal && entries.isEmpty {
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if entries.isEmpty {
             ContentUnavailableView(
                 "当前目录为空",
                 systemImage: "folder",
-                description: Text("点击右上角 + 可新建文件夹/文件或导入文档；模型交付的 HTML、代码、SVG、PDF 和图片都会保存在这里。")
+                description: Text(store.t("点击右上角 + 可新建文件夹/文件或导入文档；模型交付的 HTML、代码、SVG、PDF 和图片都会保存在这里。"))
             )
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
-                    // Session Media Thumbnail Strip (matching Android LocalFilesScreen)
-                    if !imageEntries.isEmpty {
-                        Text("工作区图片（\(imageEntries.count)）")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 10) {
-                                ForEach(imageEntries, id: \.relativePath) { imgEntry in
-                                    Button {
-                                        store.activeDeliveredFile = DeliveredFile(
-                                            id: imgEntry.relativePath,
-                                            name: imgEntry.name,
-                                            relativePath: imgEntry.relativePath,
-                                            sizeBytes: imgEntry.sizeBytes,
-                                            kind: .image,
-                                            localURLString: imgEntry.url.absoluteString
-                                        )
-                                    } label: {
-                                        #if canImport(UIKit)
-                                        if let d = try? Data(contentsOf: imgEntry.url), let ui = UIImage(data: d) {
-                                            Image(uiImage: ui)
-                                                .resizable()
-                                                .scaledToFill()
-                                                .frame(width: 78, height: 78)
-                                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                        }
-                                        #endif
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                    }
-
                     ForEach(entries, id: \.relativePath) { entry in
                         let kind = DeliveredFileKind.infer(from: entry.name)
-                        let iconColor = entry.isDirectory ? Color.orange : colorForKind(kind, fallback: accentColor)
+                        let iconColor = entry.isDirectory ? Color.orange : colorForFileName(entry.name, kind: kind, fallback: accentColor)
                         let isPluginPack = entry.name.lowercased().hasSuffix(".dshgo.json")
 
                         Button {
@@ -268,22 +399,31 @@ struct WorkspaceFilesView: View {
                                 currentSubpath = entry.relativePath
                                 reloadLocal()
                             } else {
-                                store.activeDeliveredFile = DeliveredFile(
-                                    id: entry.relativePath,
-                                    name: entry.name,
-                                    relativePath: entry.relativePath,
-                                    sizeBytes: entry.sizeBytes,
-                                    kind: kind,
-                                    localURLString: entry.url.absoluteString
-                                )
+                                let relPath = entry.relativePath
+                                let name = entry.name
+                                let sizeBytes = entry.sizeBytes
+                                let folderId = rowOwnerFolderId
+                                let loadGen = localLoadGeneration
+                                Task {
+                                    loadingRemoteFile = true
+                                    loadingFileName = name
+                                    defer {
+                                        loadingRemoteFile = false
+                                        loadingFileName = nil
+                                    }
+                                    let file = await store.prepareLocalFileForPreviewAsync(
+                                        relativePath: relPath,
+                                        name: name,
+                                        sizeBytes: sizeBytes,
+                                        folderId: folderId
+                                    )
+                                    guard localLoadGeneration == loadGen else { return }
+                                    previewFile = file
+                                }
                             }
                         } label: {
                             HStack(spacing: 12) {
-                                Image(systemName: entry.isDirectory ? "folder.fill" : fileIcon(kind))
-                                    .font(.title3)
-                                    .foregroundStyle(iconColor)
-                                    .frame(width: 38, height: 38)
-                                    .background(RoundedRectangle(cornerRadius: 10).fill(iconColor.opacity(0.14)))
+                                localEntryLeadingVisual(entry: entry, kind: kind, iconColor: iconColor, folderId: rowOwnerFolderId)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(entry.name)
                                         .font(.subheadline.weight(.semibold))
@@ -301,7 +441,7 @@ struct WorkspaceFilesView: View {
                                 }
                                 Spacer()
                                 if isPluginPack {
-                                    Button("安装插件") {
+                                    Button(store.t("安装插件")) {
                                         if let raw = try? String(contentsOf: entry.url, encoding: .utf8) {
                                             do {
                                                 try store.installPluginJSON(raw)
@@ -323,17 +463,22 @@ struct WorkspaceFilesView: View {
                             .dshGlassCard(cornerRadius: 18, theme: store.visualTheme, intensity: store.glassIntensity, interactive: true)
                         }
                         .buttonStyle(.plain)
+                        .disabled(isLoadingLocal)
                         .contextMenu {
                             if isPluginPack {
-                                Button("安装为 DSH 插件", systemImage: "puzzlepiece.extension") {
+                                Button(store.t("安装为 DSH 插件"), systemImage: "puzzlepiece.extension") {
                                     if let raw = try? String(contentsOf: entry.url, encoding: .utf8) {
                                         try? store.installPluginJSON(raw)
                                     }
                                 }
                             }
-                            Button("删除", role: .destructive) {
-                                try? FileManager.default.removeItem(at: entry.url)
-                                reloadLocal()
+                            Button(store.t("删除"), role: .destructive) {
+                                let immutableFolderId = rowOwnerFolderId
+                                let immutablePath = entry.relativePath
+                                store.deleteLocalWorkspaceEntry(relativePath: immutablePath, folderId: immutableFolderId)
+                                if selectedLocalFolderId == immutableFolderId {
+                                    reloadLocal()
+                                }
                             }
                         }
                     }
@@ -344,10 +489,46 @@ struct WorkspaceFilesView: View {
     }
 
     @ViewBuilder
+    private func localEntryLeadingVisual(
+        entry: WorkspaceFileEntry,
+        kind: DeliveredFileKind,
+        iconColor: Color,
+        folderId: String
+    ) -> some View {
+        #if canImport(UIKit)
+        if !entry.isDirectory, kind == .image {
+            AsyncWorkspaceThumbnailView(
+                cacheKey: "ws-\(folderId)-\(entry.relativePath)-\(entry.sizeBytes)",
+                relativePath: entry.relativePath,
+                folderId: folderId,
+                fallbackIcon: fileIcon(for: entry.name, kind: kind),
+                iconColor: iconColor
+            )
+        } else {
+            Image(systemName: entry.isDirectory ? "folder.fill" : fileIcon(for: entry.name, kind: kind))
+                .font(.title3)
+                .foregroundStyle(iconColor)
+                .frame(width: 40, height: 40)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(iconColor.opacity(0.14)))
+        }
+        #else
+        Image(systemName: entry.isDirectory ? "folder.fill" : fileIcon(for: entry.name, kind: kind))
+            .font(.title3)
+            .foregroundStyle(iconColor)
+            .frame(width: 40, height: 40)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(iconColor.opacity(0.14)))
+        #endif
+    }
+
+    @ViewBuilder
     private func remoteListView(accentColor: Color) -> some View {
+        let rowOwnerRootId = remoteEntriesOwnerRootId
         ScrollView {
             LazyVStack(spacing: 10) {
-                if remoteEntries.isEmpty {
+                if isLoadingRemoteList && remoteEntries.isEmpty {
+                    ProgressView()
+                        .padding(.top, 48)
+                } else if remoteEntries.isEmpty {
                     ContentUnavailableView("电脑工作区暂无可见条目", systemImage: "externaldrive.connected.to.line.below")
                         .padding(.top, 40)
                 } else {
@@ -356,14 +537,14 @@ struct WorkspaceFilesView: View {
                         Button {
                             if item.isDirectory {
                                 currentSubpath = item.path
-                                Task { await loadRemote() }
+                                reloadRemote()
                             } else {
-                                Task { await openRemoteFile(item) }
+                                Task { await openRemoteFile(item, rootId: rowOwnerRootId, loadGen: remoteLoadGeneration) }
                             }
                         } label: {
                             HStack(spacing: 12) {
-                                Image(systemName: item.isDirectory ? "folder.fill" : fileIcon(kind))
-                                    .foregroundStyle(item.isDirectory ? .orange : colorForKind(kind, fallback: accentColor))
+                                Image(systemName: item.isDirectory ? "folder.fill" : fileIcon(for: item.name, kind: kind))
+                                    .foregroundStyle(item.isDirectory ? .orange : colorForFileName(item.name, kind: kind, fallback: accentColor))
                                     .frame(width: 28)
                                 Text(item.name)
                                     .font(.subheadline.weight(.medium))
@@ -381,15 +562,20 @@ struct WorkspaceFilesView: View {
                             .dshGlassCard(cornerRadius: 16, theme: store.visualTheme, intensity: store.glassIntensity)
                         }
                         .buttonStyle(.plain)
+                        .disabled(isLoadingRemoteList)
                         .contextMenu {
                             if !item.isDirectory {
-                                Button("在线编辑文本") {
-                                    Task { await editRemoteFile(item) }
+                                Button(store.t("在线编辑文本")) {
+                                    Task { await editRemoteFile(item, rootId: rowOwnerRootId, loadGen: remoteLoadGeneration) }
                                 }
-                                Button("删除远端文件", role: .destructive) {
+                                Button(store.t("删除远端文件"), role: .destructive) {
+                                    let immutableRoot = rowOwnerRootId
+                                    let immutablePath = item.path
                                     Task {
-                                        try? await store.desktopClient.deleteRemoteEntry(rootId: selectedRootId, path: item.path)
-                                        await loadRemote()
+                                        try? await store.desktopClient.deleteRemoteEntry(rootId: immutableRoot, path: immutablePath)
+                                        if selectedRootId == immutableRoot {
+                                            reloadRemote()
+                                        }
                                     }
                                 }
                             }
@@ -401,54 +587,129 @@ struct WorkspaceFilesView: View {
         }
     }
 
-    private func openRemoteFile(_ item: RemoteDirectoryEntry) async {
+    private func openRemoteFile(_ item: RemoteDirectoryEntry, rootId: String, loadGen: UInt64) async {
+        guard !loadingRemoteFile, !rootId.isEmpty else { return }
+        inlineError = nil
         loadingRemoteFile = true
-        defer { loadingRemoteFile = false }
+        loadingFileName = item.name
+        defer {
+            loadingRemoteFile = false
+            loadingFileName = nil
+        }
         do {
-            let data = try await store.desktopClient.readRemoteFile(rootId: selectedRootId, path: item.path)
-            let cacheURL = FileManager.default.temporaryDirectory.appendingPathComponent("remote-\(item.name)")
+            let (data, contentType) = try await store.desktopClient.readRemoteFileWithMetadata(rootId: rootId, path: item.path)
+            guard remoteLoadGeneration == loadGen else { return }
+            let previewDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("dsh-remote-preview/\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: previewDir, withIntermediateDirectories: true)
+            let safeName = item.name.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+            let cacheURL = previewDir.appendingPathComponent(safeName.isEmpty ? "file" : safeName)
             try data.write(to: cacheURL, options: .atomic)
-            let inlineText = String(data: data, encoding: .utf8)
-            store.activeDeliveredFile = DeliveredFile(
-                id: "remote-\(item.path)",
+            let resolvedKind = DeliveredFileKind.infer(from: item.name, mimeType: contentType)
+            let isTextKind: Bool = switch resolvedKind {
+            case .html, .svg, .code, .markdown, .csv, .text: true
+            default: false
+            }
+            let inlineText = isTextKind ? String(data: data, encoding: .utf8) : nil
+            previewFile = DeliveredFile(
+                id: "remote-\(rootId)-\(item.path)-\(UUID().uuidString)",
                 name: item.name,
                 relativePath: item.path,
                 sizeBytes: Int64(data.count),
+                kind: resolvedKind,
                 localURLString: cacheURL.absoluteString,
                 inlineContent: inlineText
             )
         } catch {
+            guard remoteLoadGeneration == loadGen else { return }
+            inlineError = "读取远端文件失败：\(error.localizedDescription)"
             store.showToast("读取远端文件失败：\(error.localizedDescription)")
         }
     }
 
-    private func editRemoteFile(_ item: RemoteDirectoryEntry) async {
+    private func editRemoteFile(_ item: RemoteDirectoryEntry, rootId: String, loadGen: UInt64) async {
+        guard !rootId.isEmpty else { return }
         loadingRemoteFile = true
         defer { loadingRemoteFile = false }
         do {
-            let data = try await store.desktopClient.readRemoteFile(rootId: selectedRootId, path: item.path)
+            let data = try await store.desktopClient.readRemoteFile(rootId: rootId, path: item.path)
+            // Discard late response if user already switched away from this root/directory!
+            guard remoteLoadGeneration == loadGen, selectedRootId == rootId else { return }
             guard let text = String(data: data, encoding: .utf8) else {
                 store.showToast("仅支持编辑 UTF-8 文本或代码文件")
                 return
             }
             editingRemoteContent = text
-            editingRemotePath = item.path
+            editingRemoteTarget = EditingRemoteTarget(rootId: rootId, path: item.path, displayName: item.name)
         } catch {
+            guard remoteLoadGeneration == loadGen else { return }
             store.showToast("读取远端文件失败：\(error.localizedDescription)")
         }
     }
 
     private func reloadLocal() {
-        entries = store.listWorkspaceEntries(subpath: currentSubpath)
+        let subpath = currentSubpath
+        let folderId = selectedLocalFolderId
+        localLoadGeneration &+= 1
+        let gen = localLoadGeneration
+        localLoadTask?.cancel()
+        // Immediately clear stale rows from previous folder/subpath so old rows can NEVER be acted on during load.
+        entries = []
+        entriesOwnerFolderId = folderId
+        isLoadingLocal = true
+        localLoadTask = Task {
+            let loaded = await store.listWorkspaceEntriesAsync(subpath: subpath, folderId: folderId)
+            guard !Task.isCancelled, localLoadGeneration == gen else { return }
+            entriesOwnerFolderId = folderId
+            entries = loaded
+            isLoadingLocal = false
+        }
     }
 
-    private func loadRemote() async {
-        if selectedRootId.isEmpty {
-            if store.remoteRoots.isEmpty { await store.refreshRemoteSessions() }
-            selectedRootId = store.remoteRoots.first?.id ?? ""
+    private func reloadRemote() {
+        remoteLoadGeneration &+= 1
+        let gen = remoteLoadGeneration
+        remoteLoadTask?.cancel()
+        remoteEntries = []
+        isLoadingRemoteList = true
+        let subpath = currentSubpath
+        remoteLoadTask = Task {
+            if selectedRootId.isEmpty {
+                if store.remoteRoots.isEmpty { await store.refreshRemoteSessions() }
+                guard !Task.isCancelled, remoteLoadGeneration == gen else { return }
+                selectedRootId = store.remoteRoots.first?.id ?? ""
+            }
+            let targetRootId = selectedRootId
+            guard !targetRootId.isEmpty else {
+                isLoadingRemoteList = false
+                return
+            }
+            let fetched = (try? await store.desktopClient.fetchRemoteEntries(rootId: targetRootId, path: subpath)) ?? []
+            guard !Task.isCancelled, remoteLoadGeneration == gen else { return }
+            remoteEntriesOwnerRootId = targetRootId
+            remoteEntries = fetched
+            isLoadingRemoteList = false
         }
-        guard !selectedRootId.isEmpty else { return }
-        remoteEntries = (try? await store.desktopClient.fetchRemoteEntries(rootId: selectedRootId, path: currentSubpath)) ?? []
+    }
+
+    private func fileIcon(for name: String, kind: DeliveredFileKind) -> String {
+        if kind == .office {
+            let lower = name.lowercased()
+            if lower.hasSuffix(".ppt") || lower.hasSuffix(".pptx") || lower.hasSuffix(".key") { return "rectangle.on.rectangle.angled" }
+            if lower.hasSuffix(".xls") || lower.hasSuffix(".xlsx") || lower.hasSuffix(".numbers") { return "tablecells.fill" }
+            return "doc.richtext.fill"
+        }
+        return fileIcon(kind)
+    }
+
+    private func colorForFileName(_ name: String, kind: DeliveredFileKind, fallback: Color) -> Color {
+        if kind == .office {
+            let lower = name.lowercased()
+            if lower.hasSuffix(".ppt") || lower.hasSuffix(".pptx") || lower.hasSuffix(".key") { return .orange }
+            if lower.hasSuffix(".xls") || lower.hasSuffix(".xlsx") || lower.hasSuffix(".numbers") { return .green }
+            return Color(hex: 0x2563EB)
+        }
+        return colorForKind(kind, fallback: fallback)
     }
 
     private func fileIcon(_ kind: DeliveredFileKind) -> String {
@@ -482,3 +743,398 @@ struct WorkspaceFilesView: View {
         }
     }
 }
+
+// MARK: - Task Mode Folder Binding & Real Directory Permission Sheet
+
+struct TaskFolderPickerSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var showExternalImporter = false
+    @State private var showCreateSandbox = false
+    @State private var newSandboxFolderName = ""
+    @State private var errorMessage: String?
+
+    var body: some View {
+        let dark = colorScheme == .dark
+        let accent = Color(dsh: store.resolvedAccent(dark: dark).seedColor(dark: dark))
+        let boundId = store.activeConversation.boundFolderId
+        let sortedFolders = store.folders.sorted { a, b in
+            if a.isExternal != b.isExternal { return a.isExternal }
+            if a.isPinned != b.isPinned { return a.isPinned }
+            return a.createdAt > b.createdAt
+        }
+
+        NavigationStack {
+            ZStack {
+                DshAuroraBackdrop(
+                    theme: store.visualTheme,
+                    accent: store.resolvedAccent(dark: dark),
+                    pluginBackground: store.activePluginBackground,
+                    mood: .task
+                )
+
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 18) {
+                        Text(store.t("任务模式将在已绑定目录内读取、创建与修改文件，并严格遵守你选择的文件读写权限。"))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 4)
+
+                        if let err = errorMessage {
+                            HStack(spacing: 8) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                                Text(err)
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                                Spacer()
+                            }
+                            .padding(12)
+                            .background(RoundedRectangle(cornerRadius: 14).fill(Color.orange.opacity(0.12)))
+                        }
+
+                        // 1. Bind Real iOS External Directory (On My iPhone / iCloud Drive via Security-Scoped Bookmark)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(store.t("绑定手机真实目录"))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 4)
+
+                            Button {
+                                errorMessage = nil
+                                showExternalImporter = true
+                            } label: {
+                                HStack(spacing: 14) {
+                                    Image(systemName: "folder.badge.plus")
+                                        .font(.title3.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 44, height: 44)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                                .fill(LinearGradient(colors: [Color(hex: 0x3B82F6), Color(hex: 0x6366F1)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                        )
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(store.t("从「文件」选择真实文件夹"))
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.primary)
+                                        Text(store.t("支持「我的 iPhone / iCloud 云盘」，通过系统授权直接读写修改"))
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .multilineTextAlignment(.leading)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .padding(14)
+                                .dshGlassCard(cornerRadius: 20, theme: store.visualTheme, intensity: store.glassIntensity, interactive: true)
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        // 2. Select Bound / Sandbox Workspace Folder
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text(store.t("选择任务工作目录"))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button {
+                                    withAnimation(.snappy(duration: 0.2)) {
+                                        showCreateSandbox.toggle()
+                                    }
+                                } label: {
+                                    Label(store.t("新建沙箱文件夹"), systemImage: "plus")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(accent)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 4)
+
+                            if showCreateSandbox {
+                                HStack(spacing: 8) {
+                                    TextField(store.t("输入新文件夹名称（如 笔记 / 项目A）"), text: $newSandboxFolderName)
+                                        .font(.subheadline)
+                                        .submitLabel(.done)
+                                        .onSubmit { createAndBindSandbox() }
+                                    Button(store.t("创建并绑定")) {
+                                        createAndBindSandbox()
+                                    }
+                                    .font(.caption.weight(.semibold))
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(accent)
+                                    .disabled(newSandboxFolderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                }
+                                .padding(12)
+                                .dshGlassCard(cornerRadius: 16, theme: store.visualTheme, intensity: store.glassIntensity)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
+                            }
+
+                            VStack(spacing: 8) {
+                                ForEach(sortedFolders) { folder in
+                                    let isSelected = boundId == folder.id
+                                    Button {
+                                        #if canImport(UIKit)
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        #endif
+                                        store.bindActiveConversationToFolder(folder.id)
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: folder.isExternal ? "externaldrive.fill" : "folder.fill")
+                                                .font(.title3)
+                                                .foregroundStyle(folder.isExternal ? Color.blue : accent)
+                                                .frame(width: 36, height: 36)
+                                                .background(
+                                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                        .fill((folder.isExternal ? Color.blue : accent).opacity(0.14))
+                                                )
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                HStack(spacing: 6) {
+                                                    Text(folder.name)
+                                                        .font(.subheadline.weight(.semibold))
+                                                        .foregroundStyle(.primary)
+                                                        .lineLimit(1)
+                                                    Text(folder.isExternal ? store.t("真实目录") : store.t("沙箱目录"))
+                                                        .font(.system(size: 10, weight: .semibold))
+                                                        .foregroundStyle(folder.isExternal ? .blue : accent)
+                                                        .padding(.horizontal, 6)
+                                                        .padding(.vertical, 2)
+                                                        .background(Capsule().fill((folder.isExternal ? Color.blue : accent).opacity(0.14)))
+                                                }
+                                                Text(folder.isExternal ? (folder.displayPath ?? store.t("手机真实目录 · 已授权读写")) : "DSHWorkspace/Workspaces/\(folder.name)")
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer()
+                                            if isSelected {
+                                                Image(systemName: "checkmark.circle.fill")
+                                                    .font(.title3)
+                                                    .foregroundStyle(folder.isExternal ? Color.blue : accent)
+                                            }
+                                        }
+                                        .padding(13)
+                                        .dshGlassCard(cornerRadius: 18, theme: store.visualTheme, intensity: store.glassIntensity, interactive: true)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                                .strokeBorder(isSelected ? (folder.isExternal ? Color.blue : accent).opacity(0.75) : .clear, lineWidth: 1.4)
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+
+                                // Default built-in Sandbox Workspace option
+                                let defaultSelected = boundId == ChatConversation.defaultSandboxBindingId
+                                Button {
+                                    #if canImport(UIKit)
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    #endif
+                                    store.bindActiveConversationToDefaultSandbox()
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "tray.full.fill")
+                                            .font(.title3)
+                                            .foregroundStyle(.indigo)
+                                            .frame(width: 36, height: 36)
+                                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.indigo.opacity(0.14)))
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(store.t("默认沙箱工作区"))
+                                                .font(.subheadline.weight(.semibold))
+                                                .foregroundStyle(.primary)
+                                            Text(store.t("App 内置隔离目录，随时可用无需额外授权"))
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        if defaultSelected {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .font(.title3)
+                                                .foregroundStyle(.indigo)
+                                        }
+                                    }
+                                    .padding(13)
+                                    .dshGlassCard(cornerRadius: 18, theme: store.visualTheme, intensity: store.glassIntensity, interactive: true)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                            .strokeBorder(defaultSelected ? Color.indigo.opacity(0.75) : .clear, lineWidth: 1.4)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+
+                        // 3. File Read/Write Permission Level
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(store.t("文件读写与修改权限"))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 4)
+
+                            VStack(spacing: 8) {
+                                ForEach(LocalPermissionMode.allCases) { mode in
+                                    let sel = store.permissionMode == mode
+                                    let tint = permissionColor(mode)
+                                    Button {
+                                        #if canImport(UIKit)
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        #endif
+                                        store.setPermissionMode(mode)
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: permissionIcon(mode))
+                                                .font(.subheadline.weight(.semibold))
+                                                .foregroundStyle(tint)
+                                                .frame(width: 32, height: 32)
+                                                .background(Circle().fill(tint.opacity(0.15)))
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(store.t(mode.labelZh))
+                                                    .font(.subheadline.weight(.semibold))
+                                                    .foregroundStyle(.primary)
+                                                Text(store.t(mode.subtitleZh))
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.secondary)
+                                                    .multilineTextAlignment(.leading)
+                                            }
+                                            Spacer()
+                                            if sel {
+                                                Image(systemName: "checkmark.circle.fill")
+                                                    .font(.body)
+                                                    .foregroundStyle(tint)
+                                            }
+                                        }
+                                        .padding(12)
+                                        .dshGlassCard(cornerRadius: 16, theme: store.visualTheme, intensity: store.glassIntensity, interactive: true)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                                .strokeBorder(sel ? tint.opacity(0.72) : .clear, lineWidth: 1.3)
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                    .padding(18)
+                }
+            }
+            .navigationTitle(store.t("绑定任务文件夹"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(store.t("关闭")) { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(store.t("开始任务")) {
+                        if store.activeBoundWorkspace == nil {
+                            store.bindActiveConversationToDefaultSandbox()
+                        }
+                        dismiss()
+                    }
+                    .bold()
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .fileImporter(isPresented: $showExternalImporter, allowedContentTypes: [.folder]) { result in
+            switch result {
+            case let .success(url):
+                do {
+                    _ = try store.bindExternalFolder(url: url, bindToActive: true)
+                    errorMessage = nil
+                } catch {
+                    errorMessage = "授权外部文件夹失败：\(error.localizedDescription)"
+                }
+            case let .failure(err):
+                errorMessage = "选择文件夹失败：\(err.localizedDescription)"
+            }
+        }
+    }
+
+    private func createAndBindSandbox() {
+        let trimmed = newSandboxFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        _ = store.createFolder(name: trimmed, bindToActive: true)
+        newSandboxFolderName = ""
+        withAnimation(.snappy(duration: 0.2)) { showCreateSandbox = false }
+    }
+
+    private func permissionIcon(_ mode: LocalPermissionMode) -> String {
+        switch mode {
+        case .readOnly: return "eye.fill"
+        case .ask: return "hand.raised.fill"
+        case .auto: return "wand.and.stars"
+        case .fullAccess: return "bolt.shield.fill"
+        }
+    }
+
+    private func permissionColor(_ mode: LocalPermissionMode) -> Color {
+        switch mode {
+        case .readOnly: return .gray
+        case .ask: return .orange
+        case .auto: return .blue
+        case .fullAccess: return .green
+        }
+    }
+}
+
+#if canImport(UIKit)
+/// Cache-first, off-main-thread ImageIO thumbnail view for workspace files.
+/// Never reads raw full-resolution image files on `@MainActor`; checks `NSCache` first and downsamples via `CGImageSourceCreateWithURL` on cache miss.
+private struct AsyncWorkspaceThumbnailView: View {
+    @Environment(AppStore.self) private var store
+    let cacheKey: String
+    let relativePath: String
+    let folderId: String
+    let fallbackIcon: String
+    let iconColor: Color
+
+    @State private var loadedImage: UIImage?
+
+    var body: some View {
+        let displayImage = loadedImage ?? DshThumbnailCache.shared.cachedThumbnail(forKey: cacheKey, maxPixelSize: 120)
+        Group {
+            if let displayImage {
+                Image(uiImage: displayImage)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 40, height: 40)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6)
+                    )
+            } else {
+                Image(systemName: fallbackIcon)
+                    .font(.title3)
+                    .foregroundStyle(iconColor)
+                    .frame(width: 40, height: 40)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(iconColor.opacity(0.14)))
+            }
+        }
+        .task(id: cacheKey) {
+            if let cached = DshThumbnailCache.shared.cachedThumbnail(forKey: cacheKey, maxPixelSize: 120) {
+                loadedImage = cached
+                return
+            }
+            guard let ctx = store.resolveLocalThumbnailContext(relativePath: relativePath, folderId: folderId) else {
+                return
+            }
+            let thumb = await DshThumbnailCache.shared.thumbnailAsync(
+                forURL: ctx.fileURL,
+                scopeRoot: ctx.scopeRoot,
+                isSecurityScoped: ctx.isScoped,
+                cacheKey: cacheKey,
+                maxPixelSize: 120
+            )
+            guard !Task.isCancelled else { return }
+            loadedImage = thumb
+        }
+    }
+}
+#endif

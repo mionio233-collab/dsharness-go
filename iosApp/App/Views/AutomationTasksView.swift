@@ -49,11 +49,11 @@ struct AutomationTasksView: View {
                             HStack(spacing: 10) {
                                 Image(systemName: "bell.badge.fill").foregroundStyle(.orange)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("开启定时与结果通知").font(.subheadline.weight(.semibold))
-                                    Text("iOS 到点通知点击即可立即运行任务并推送完成报告").font(.caption2).foregroundStyle(.secondary)
+                                    Text(store.t("开启定时与结果通知")).font(.subheadline.weight(.semibold))
+                                    Text(store.t("iOS 到点通知点击即可立即运行任务并推送完成报告")).font(.caption2).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                Button("开启") {
+                                Button(store.t("开启")) {
                                     Task {
                                         notifAuthorized = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
                                     }
@@ -69,7 +69,7 @@ struct AutomationTasksView: View {
                         if selectedTab == 2 {
                             let runs = filteredRuns
                             if runs.isEmpty {
-                                ContentUnavailableView("暂无运行记录", systemImage: "clock.arrow.circlepath", description: Text("点击任务卡片上的「立即执行」或等待定时触发即可查看完整对话与报告。"))
+                                ContentUnavailableView("暂无运行记录", systemImage: "clock.arrow.circlepath", description: Text(store.t("点击任务卡片上的「立即执行」或等待定时触发即可查看完整对话与报告。")))
                                     .padding(.top, 42)
                             } else {
                                 ForEach(runs) { run in
@@ -87,7 +87,7 @@ struct AutomationTasksView: View {
                             }
                         }
 
-                        Text("说明：iOS 后台受系统 `BGTaskScheduler` 窗口调控；你也可以在系统「快捷指令 → 个人自动化」中绑定“运行 DSHarness 自动化任务”实现分钟级精准定时。")
+                        Text(store.t("说明：iOS 后台受系统 `BGTaskScheduler` 窗口调控；你也可以在系统「快捷指令 → 个人自动化」中绑定“运行 DSHarness 自动化任务”实现分钟级精准定时。"))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 4)
@@ -114,8 +114,8 @@ struct AutomationTasksView: View {
             AutomationEditorSheet(existing: task).environment(store)
         }
         .alert("删除自动化任务", isPresented: Binding(get: { pendingDeleteTask != nil }, set: { if !$0 { pendingDeleteTask = nil } })) {
-            Button("取消", role: .cancel) { pendingDeleteTask = nil }
-            Button("删除", role: .destructive) {
+            Button(store.t("取消"), role: .cancel) { pendingDeleteTask = nil }
+            Button(store.t("删除"), role: .destructive) {
                 if let t = pendingDeleteTask {
                     store.deleteAutomationTask(t.id)
                     pendingDeleteTask = nil
@@ -144,16 +144,16 @@ struct AutomationTasksView: View {
             Image(systemName: "clock.badge.checkmark")
                 .font(.system(size: 40))
                 .foregroundStyle(accentColor)
-            Text("还没有自动化任务")
+            Text(store.t("还没有自动化任务"))
                 .font(.headline)
-            Text("配置周期日程（每日简报、定时巡检、内容汇总），执行时将调用真实多轮工具链并保存完整会话报告。")
+            Text(store.t("配置周期日程（每日简报、定时巡检、内容汇总），执行时将调用真实多轮工具链并保存完整会话报告。"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             Button {
                 showCreate = true
             } label: {
-                Label("创建第一个自动化任务", systemImage: "plus")
+                Label(store.t("创建第一个自动化任务"), systemImage: "plus")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 18)
@@ -193,14 +193,14 @@ struct AutomationTasksView: View {
                 Button {
                     Task { await store.runAutomationNow(task) }
                 } label: {
-                    Label("立即执行", systemImage: "play.fill")
+                    Label(store.t("立即执行"), systemImage: "play.fill")
                         .font(.caption.weight(.semibold))
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(accentColor)
                 .controlSize(.small)
 
-                Button("编辑") { editingTask = task }
+                Button(store.t("编辑")) { editingTask = task }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
 
@@ -254,7 +254,7 @@ struct AutomationTasksView: View {
                     store.selectConversation(cid)
                     dismiss()
                 } label: {
-                    Label("打开完整会话", systemImage: "bubble.left.and.text.bubble.right")
+                    Label(store.t("打开完整会话"), systemImage: "bubble.left.and.text.bubble.right")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(accentColor)
                 }
@@ -294,12 +294,12 @@ private struct AutomationEditorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("任务信息") {
+                Section(store.t("任务信息")) {
                     TextField("任务名称（如：每日 AI 资讯早报）", text: $title)
                     TextField("执行指令 / Prompt", text: $prompt, axis: .vertical)
                         .lineLimit(3...6)
                 }
-                Section("执行模型与工作区") {
+                Section(store.t("执行模型与工作区")) {
                     Picker("供应商", selection: $providerId) {
                         ForEach(store.providers) { p in
                             Text(p.name).tag(p.id)
@@ -316,13 +316,13 @@ private struct AutomationEditorSheet: View {
                         }
                     }
                     Picker("结果归档工作区", selection: $folderId) {
-                        Text("未分组").tag("")
+                        Text(store.t("未分组")).tag("")
                         ForEach(store.folders) { f in
                             Text(f.name).tag(f.id)
                         }
                     }
                 }
-                Section("触发计划") {
+                Section(store.t("触发计划")) {
                     Picker("周期", selection: $schedule) {
                         ForEach(AutomationScheduleKind.allCases) { kind in
                             Text(kind.labelZh).tag(kind)
@@ -353,10 +353,10 @@ private struct AutomationEditorSheet: View {
                         }
                     }
                 }
-                Section("执行权限（工具白名单）") {
-                    Toggle("允许写入工作区文件", isOn: $allowWrite)
-                    Toggle("允许联网抓取", isOn: $allowNetwork)
-                    Toggle("允许调用生图模型", isOn: $allowImageGeneration)
+                Section(store.t("执行权限（工具白名单）")) {
+                    Toggle(store.t("允许写入工作区文件"), isOn: $allowWrite)
+                    Toggle(store.t("允许联网抓取"), isOn: $allowNetwork)
+                    Toggle(store.t("允许调用生图模型"), isOn: $allowImageGeneration)
                 }
                 if let errorMsg {
                     Section { Text(errorMsg).foregroundStyle(.red).font(.caption) }
@@ -365,9 +365,9 @@ private struct AutomationEditorSheet: View {
             .navigationTitle(existing == nil ? "新建自动化任务" : "编辑自动化任务")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .topBarLeading) { Button(store.t("取消")) { dismiss() } }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("保存") { save() }.bold()
+                    Button(store.t("保存")) { save() }.bold()
                 }
             }
             .onAppear {

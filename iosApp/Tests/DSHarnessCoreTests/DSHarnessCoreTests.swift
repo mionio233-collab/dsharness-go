@@ -203,7 +203,7 @@ struct DSHarnessCoreTests {
         #expect(!lsRes.isError && lsRes.output.contains("demo.html"))
 
         // 5. Vendor brand detection prioritizes modelId over providerName & formats names crisply
-        #expect(ModelVendorBrand.detect(modelId: "claude-haiku-5-5", providerName: "DeepSeek") == .anthropic)
+        #expect(ModelVendorBrand.detect(modelId: "claude-haiku-5-5", providerName: "DeepSeek") == .claude)
         #expect(ModelVendorBrand.detect(modelId: "glm-5.4", providerName: "DeepSeek") == .zhipu)
         #expect(ModelVendorBrand.detect(modelId: "deepseek-v4.1-flash-1214", providerName: "azusan") == .deepseek)
         #expect(ModelVendorBrand.detectProvider(name: "azusan", baseURL: "https://api.azusan.art/v1") == .generic)
@@ -272,5 +272,1969 @@ struct DSHarnessCoreTests {
         #expect(frostedSpec.tintAlphaLight > lightSpec.tintAlphaLight)
         #expect(L10n.t("主题与液态玻璃", lang: .en) == "Theme & Liquid Glass")
         #expect(L10n.t("主题与液态玻璃", lang: .zhHans) == "主题与液态玻璃")
+    }
+
+    @Test("7-language L10n resolution, regional tags, speech locales, and 100% translation table parity")
+    func sevenLanguageLocalizationParity() {
+        // 1. All 8 cases: system + 7 explicit languages
+        #expect(AppLanguagePreference.allCases.count == 8)
+        #expect(ResolvedLanguage.allCases.count == 7)
+
+        // 2. System locale resolution (including Traditional Chinese regions & international fallback)
+        #expect(L10n.resolve(.system, preferredLanguages: ["zh-Hans-CN"]) == .zhHans)
+        #expect(L10n.resolve(.system, preferredLanguages: ["zh-Hant-TW"]) == .zhHant)
+        #expect(L10n.resolve(.system, preferredLanguages: ["zh-HK"]) == .zhHant)
+        #expect(L10n.resolve(.system, preferredLanguages: ["en-US"]) == .en)
+        #expect(L10n.resolve(.system, preferredLanguages: ["ja-JP"]) == .ja)
+        #expect(L10n.resolve(.system, preferredLanguages: ["ko-KR"]) == .ko)
+        #expect(L10n.resolve(.system, preferredLanguages: ["es-MX"]) == .es)
+        #expect(L10n.resolve(.system, preferredLanguages: ["fr-CA"]) == .fr)
+        #expect(L10n.resolve(.system, preferredLanguages: ["de-DE"]) == .en)
+
+        // 3. Explicit preferences resolve to matching locale and speech identifiers
+        let explicitCases: [AppLanguagePreference] = [.zhHans, .zhHant, .en, .ja, .ko, .es, .fr]
+        for pref in explicitCases {
+            #expect(pref.localeIdentifier != nil)
+            #expect(pref.speechLocaleIdentifier != nil)
+            #expect(!pref.label.isEmpty)
+        }
+
+        // 4. 100% parity across all keys in every language
+        let keys = L10n.allKeys
+        #expect(keys.count >= 390)
+        for key in keys {
+            for pref in explicitCases {
+                let translated = L10n.t(key, lang: pref)
+                #expect(!translated.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+
+        // 5. Spot-check translations across all 7 languages
+        let followSystemLabels = Set(explicitCases.map { L10n.t("跟随系统", lang: $0) })
+        #expect(followSystemLabels.count == 7)
+        #expect(L10n.t("设置", lang: .zhHans) == "设置")
+        #expect(L10n.t("设置", lang: .zhHant) == "設定")
+        #expect(L10n.t("设置", lang: .en) == "Settings")
+        #expect(L10n.t("设置", lang: .ja) == "設定")
+        #expect(L10n.t("设置", lang: .ko) == "설정")
+        #expect(L10n.t("设置", lang: .es) == "Ajustes")
+        #expect(L10n.t("设置", lang: .fr) == "Réglages")
+    }
+
+    @Test("Gemini-parity UX helpers: time greetings, contextual follow-ups, modify styles, and speech Markdown cleaner")
+    func geminiParityAdvisorTests() {
+        #expect(ChatFollowUpAdvisor.greetingKey(for: 8) == "早安")
+        #expect(ChatFollowUpAdvisor.greetingKey(for: 14) == "下午好")
+        #expect(ChatFollowUpAdvisor.greetingKey(for: 20) == "晚上好")
+        #expect(ChatFollowUpAdvisor.greetingKey(for: 2) == "夜深了")
+
+        let codeMsg = ChatMessage(role: .assistant, content: "Here is code:\n```swift\nlet x = 1\n```")
+        let enSuggestions = ChatFollowUpAdvisor.suggestions(for: codeMsg, lang: .en)
+        #expect(enSuggestions.count == 3)
+        #expect(enSuggestions.contains("Add unit tests"))
+
+        let jaSuggestions = ChatFollowUpAdvisor.suggestions(for: codeMsg, lang: .ja)
+        #expect(jaSuggestions.count == 3)
+        #expect(jaSuggestions.contains("ユニットテストを追加"))
+
+        let spoken = ChatFollowUpAdvisor.stripMarkdownForSpeech("# Title\nHello **world**! See [docs](https://example.com)\n```js\nconsole.log(1)\n```")
+        #expect(spoken.contains("Title"))
+        #expect(spoken.contains("Hello world!"))
+        #expect(spoken.contains("docs"))
+        #expect(!spoken.contains("```"))
+        #expect(!spoken.contains("https://"))
+
+        for style in ResponseModifyStyle.allCases {
+            for pref in [AppLanguagePreference.zhHans, .zhHant, .en, .ja, .ko, .es, .fr] {
+                #expect(!style.instruction(in: pref).isEmpty)
+            }
+        }
+    }
+
+    @Test("Account wire protocol decodes server login session without online field and parses desktop QR")
+    func accountWireProtocolTests() throws {
+        // Exact JSON shape returned by https://api.azusan.art/dsh-go-account/api/v1/auth/login (no `online` field!)
+        let sessionJSON = """
+        {
+          "user": {"id":"u1","username":"tester","email":"test@example.com","nickname":"Test","bio":"Bio","createdAt":1,"updatedAt":2,"emailVerified":true,"hasAvatar":false,"avatarVersion":""},
+          "device": {"id":"phone-1","kind":"android","name":"iPhone","platform":"ios","createdAt":1,"lastSeenAt":2},
+          "accessToken": "fresh-access",
+          "refreshToken": "fresh-refresh"
+        }
+        """
+        let decoded = try JSONDecoder().decode(AccountSessionResponse.self, from: Data(sessionJSON.utf8))
+        #expect(decoded.user.username == "tester")
+        #expect(decoded.device.id == "phone-1")
+        #expect(decoded.device.online == false)
+        #expect(!decoded.device.isComputer)
+
+        let pcJSON = """
+        {"id":"pc-1","kind":"pc","name":"MacBook","platform":"darwin","createdAt":1,"lastSeenAt":2,"online":true}
+        """
+        let pc = try JSONDecoder().decode(AccountDevice.self, from: Data(pcJSON.utf8))
+        #expect(pc.isComputer)
+        #expect(pc.online)
+
+        let qrStr = "dsharness-go://account-login?v=1&id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&token=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&server=https%3A%2F%2Fapi.azusan.art%2Fdsh-go-account"
+        let qr = try #require(AccountLoginQR.parse(qrStr))
+        #expect(qr.serverUrl == AccountClient.defaultServer)
+        #expect(qr.id == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+
+        let previewJSON = """
+        {"computerName":"My Mac","confirmationCode":"123456","expiresAt":9999999999999}
+        """
+        let preview = try JSONDecoder().decode(AccountQRLoginPreview.self, from: Data(previewJSON.utf8))
+        #expect(preview.deviceName == "My Mac")
+        #expect(preview.confirmCode == "123456")
+    }
+
+    @Test("Desktop native API wire protocol decodes Int64 sessions, null titles, workspaces, roots, and event-sourced history")
+    func desktopNativeProtocolTests() throws {
+        // 1. Exact GET /chat/sessions payload (Int64 updatedAt, null title, subagent filter)
+        let sessionsJSON = """
+        {
+          "items": [
+            {
+              "id": "sess-1",
+              "rootId": "root-1",
+              "cwd": "/Users/demo/project",
+              "updatedAt": 1735353000123,
+              "running": true,
+              "blank": false,
+              "title": null,
+              "workspaceId": "ws-1",
+              "workspaceTitle": "主工作区"
+            },
+            {
+              "id": "sess-sub",
+              "rootId": "root-1",
+              "cwd": "/Users/demo/project",
+              "updatedAt": 1735353000456,
+              "running": false,
+              "blank": false,
+              "title": "Subagent",
+              "origin": "subagent",
+              "parentSessionId": "sess-1"
+            }
+          ]
+        }
+        """
+        struct SessionList: Decodable { let items: [RemoteSessionSummary] }
+        let sList = try JSONDecoder().decode(SessionList.self, from: Data(sessionsJSON.utf8))
+        #expect(sList.items.count == 2)
+        #expect(sList.items[0].title == "新会话")
+        #expect(sList.items[0].updatedAtMs == 1735353000123)
+        #expect(sList.items[0].running == true)
+        #expect(sList.items[0].workspaceTitle == "主工作区")
+        #expect(sList.items[1].isSubagent == true)
+
+        // 2. Exact GET /roots payload (`label` field, not `name`)
+        let rootJSON = """
+        {"id":"r1","label":"可乐12315维权证据","createdAt":1735350000000}
+        """
+        let root = try JSONDecoder().decode(RemoteWorkspaceRoot.self, from: Data(rootJSON.utf8))
+        #expect(root.name == "可乐12315维权证据")
+
+        // 3. Exact GET /chat/sessions/:id/messages event-sourced ChatHistory payload
+        let historyJSON = """
+        {
+          "events": [
+            {"event":{"type":"turn/start","seq":1,"time":1735353000000,"data":{"turn":1}}},
+            {"event":{"type":"user/message","seq":2,"time":1735353000100,"data":{"source":{"kind":"user"},"content":"总结这个项目"}}},
+            {"event":{"type":"tool/call","seq":3,"time":1735353000500,"data":{"turn":1,"callId":"c1","name":"read","arguments":"{\\"path\\":\\"README.md\\"}"}}},
+            {"event":{"type":"tool/result","seq":4,"time":1735353000700,"data":{"turn":1,"callId":"c1","message":{"toolCallId":"c1","isError":false,"content":"# Demo"}}}},
+            {"event":{"type":"assistant/message","seq":5,"time":1735353002500,"data":{"turn":1,"model":"deepseek-reasoner","usage":{"inputTokens":120,"outputTokens":80,"totalTokens":200,"cacheReadTokens":60},"message":{"content":[{"type":"reasoning","text":"先读 README"},{"type":"text","text":"这是一个 SwiftUI 项目。"}]}}}},
+            {"event":{"type":"deliverables/presented","seq":6,"time":1735353002600,"data":{"turn":1,"files":[{"path":"report.html","description":"报告"}]}}},
+            {"event":{"type":"turn/end","seq":7,"time":1735353003000,"data":{"turn":1,"reason":{"kind":"completed"}}}}
+          ],
+          "hasMore": true,
+          "projections": {
+            "values": {
+              "todos": [{"content":"检查代码","status":"completed"}]
+            }
+          }
+        }
+        """
+        let parsed = RemoteHistoryParser.parse(data: Data(historyJSON.utf8), sessionId: "sess-1")
+        #expect(parsed.hasMore == true)
+        #expect(parsed.earliestSeq == 1)
+        #expect(parsed.todos.count == 1)
+        #expect(parsed.todos[0].content == "检查代码")
+        #expect(parsed.messages.count == 2)
+        #expect(parsed.messages[0].role == .user)
+        #expect(parsed.messages[0].content == "总结这个项目")
+        #expect(parsed.messages[1].role == .assistant)
+        #expect(parsed.messages[1].reasoning == "先读 README")
+        #expect(parsed.messages[1].content == "这是一个 SwiftUI 项目。")
+        #expect(parsed.messages[1].tokenCount == 200)
+        #expect(parsed.messages[1].toolCalls.count == 1)
+        #expect(parsed.messages[1].deliveredFiles.count == 1)
+        #expect(parsed.messages[1].deliveredFiles[0].name == "report.html")
+
+        // 4. UserQuestionAnswerItem wire encoding matches router.ts (`id`, `selected`, `custom`)
+        let answer = UserQuestionAnswerItem(id: "q1", header: "H", question: "Q", selected: ["Opt A"], customText: "Extra")
+        let encoded = try JSONEncoder().encode(answer)
+        let obj = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        #expect(obj["id"] as? String == "q1")
+        #expect(obj["selected"] as? [String] == ["Opt A"])
+        #expect(obj["custom"] as? String == "Extra")
+
+        // 5. GET /api/v1/settings/models returns { groups, failures } WITHOUT a `current` field
+        let settingsModelsJSON = """
+        {
+          "groups": [
+            {
+              "id": "deepseek",
+              "name": "DeepSeek",
+              "models": [
+                {"id": "deepseek-reasoner", "name": "DeepSeek Reasoner", "contextWindow": 131072}
+              ]
+            }
+          ],
+          "failures": []
+        }
+        """
+        let catalog = try JSONDecoder().decode(RemoteSessionModels.self, from: Data(settingsModelsJSON.utf8))
+        #expect(catalog.groups.count == 1)
+        #expect(catalog.current.provider == "deepseek")
+        #expect(catalog.current.model == "deepseek-reasoner")
+
+        // 6. PinnedEventWebSocket RFC 6455 Sec-WebSocket-Accept + exact Host/Origin/Cookie upgrade headers
+        #expect(PinnedEventWebSocket.expectedAccept(for: "dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+        let reqData = PinnedEventWebSocket.buildUpgradeRequest(
+            path: "/mobile-access/native/api/v1/events",
+            hostHeader: "127.0.0.1",
+            origin: "https://127.0.0.1",
+            cookie: "dsh_ma_session=tok123",
+            key: "dGhlIHNhbXBsZSBub25jZQ=="
+        )
+        let reqText = try #require(String(data: reqData, encoding: .utf8))
+        #expect(reqText.contains("GET /mobile-access/native/api/v1/events HTTP/1.1\r\n"))
+        #expect(reqText.contains("Host: 127.0.0.1\r\n"))
+        #expect(reqText.contains("Origin: https://127.0.0.1\r\n"))
+        #expect(reqText.contains("Cookie: dsh_ma_session=tok123\r\n"))
+        let pingFrame = PinnedEventWebSocket.buildMaskedControlFrame(opcode: 0x9)
+        #expect(pingFrame.count == 6)
+        #expect(pingFrame[0] == 0x89)
+        #expect(pingFrame[1] == 0x80)
+
+        // 7. Expanded desktop image & office document kind inference
+        #expect(DeliveredFileKind.infer(from: "photo.heif") == .image)
+        #expect(DeliveredFileKind.infer(from: "scan.tiff") == .image)
+        #expect(DeliveredFileKind.infer(from: "report.docx") == .office)
+        #expect(DeliveredFileKind.infer(from: "sheet.xlsx") == .office)
+        #expect(DeliveredFileKind.infer(from: "doc_no_ext", mimeType: "application/pdf") == .pdf)
+        #expect(DeliveredFileKind.infer(from: "img_no_ext", mimeType: "image/webp") == .image)
+
+        // 8. WorkspaceFolder backward compatibility, external bookmark metadata, & nested non-existent sandbox path resolution
+        let legacyFolderJSON = """
+        {"id":"f1","name":"旧工作区","isPinned":true,"createdAt":0}
+        """
+        let decodedFolder = try JSONDecoder().decode(WorkspaceFolder.self, from: Data(legacyFolderJSON.utf8))
+        #expect(decodedFolder.sourceKind == .sandbox)
+        #expect(decodedFolder.isExternal == false)
+
+        let extFolder = WorkspaceFolder(name: "笔记", sourceKind: .externalBookmark, bookmarkData: Data([1, 2, 3]), displayPath: "iCloud Drive/笔记")
+        #expect(extFolder.isExternal == true)
+        let convWithFolder = ChatConversation(title: "整理笔记", folderId: extFolder.id)
+        #expect(convWithFolder.boundFolderId == extFolder.id)
+
+        let tmpRoot = FileManager.default.temporaryDirectory.appendingPathComponent("dsh-nested-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpRoot) }
+        let engine = LocalSandboxToolEngine(workspaceRoot: tmpRoot)
+        let nestedURL = try engine.resolveSafePath("subA/subB/notes.md")
+        #expect(nestedURL.lastPathComponent == "notes.md")
+        var escaped = false
+        do { _ = try engine.resolveSafePath("../../etc/passwd") } catch { escaped = true }
+        #expect(escaped == true)
+    }
+
+    @Test("LiveVoiceSentenceChunker streams first clause early, protects decimals, and flushes tails cleanly")
+    func liveVoiceSentenceChunkerTests() {
+        // 1. Short leading comma waits until enough speech units accumulate for natural cadence
+        let r1 = LiveVoiceSentenceChunker.extractReadyChunks(
+            fromRawMarkdown: "好的，",
+            spokenCharCount: 0,
+            flushAll: false
+        )
+        #expect(r1.chunks.isEmpty)
+        #expect(r1.nextSpokenCharCount == 0)
+
+        // 2. First clause with >= 8 CJK chars emits early on comma for low TTFA
+        let r2 = LiveVoiceSentenceChunker.extractReadyChunks(
+            fromRawMarkdown: "好的，今天北京晴转多云，最高气温二十四度",
+            spokenCharCount: 0,
+            flushAll: false
+        )
+        #expect(r2.chunks == ["好的，今天北京晴转多云，"])
+        #expect(r2.nextSpokenCharCount > 0)
+
+        // 3. Short follow-up sentences (< ~12 CJK chars) are merged with the next sentence for steadier prosody
+        let r3 = LiveVoiceSentenceChunker.extractReadyChunks(
+            fromRawMarkdown: "好的，今天北京晴转多云，最高气温二十四度。晚上有微风",
+            spokenCharCount: r2.nextSpokenCharCount,
+            flushAll: false
+        )
+        #expect(r3.chunks.isEmpty)
+        #expect(r3.nextSpokenCharCount == r2.nextSpokenCharCount)
+
+        // 4. Stream end flushes the merged remaining tail cleanly
+        let r4 = LiveVoiceSentenceChunker.extractReadyChunks(
+            fromRawMarkdown: "好的，今天北京晴转多云，最高气温二十四度。晚上有微风",
+            spokenCharCount: r3.nextSpokenCharCount,
+            flushAll: true
+        )
+        #expect(r4.chunks == ["最高气温二十四度。晚上有微风"])
+
+        // 4b. Long follow-up sentences still emit on their own terminator
+        let long = "好的，今天北京晴转多云，最高气温大约二十四度，傍晚会有一点微风。记得带伞"
+        let r5 = LiveVoiceSentenceChunker.extractReadyChunks(
+            fromRawMarkdown: long,
+            spokenCharCount: r2.nextSpokenCharCount,
+            flushAll: false
+        )
+        #expect(r5.chunks == ["最高气温大约二十四度，傍晚会有一点微风。"])
+
+        // 4c. Emotion cues are never split at their inner comma and stay attached to their sentence
+        let cued = "[sad] 你怎么能这么说我呀，[aggrieved, holding back tears] 我真的有在很认真地帮你想办法。"
+        let c1 = LiveVoiceSentenceChunker.extractReadyChunks(fromRawMarkdown: cued, spokenCharCount: 0, flushAll: true)
+        #expect(c1.chunks == ["[sad] 你怎么能这么说我呀，", "[aggrieved, holding back tears] 我真的有在很认真地帮你想办法。"])
+
+        // 5. English decimals/versions (v4.1, 3.14) are NOT split mid-number
+        let en1 = LiveVoiceSentenceChunker.extractReadyChunks(
+            fromRawMarkdown: "DeepSeek v4.1 scored 3.14 today. Ready now",
+            spokenCharCount: 0,
+            flushAll: false
+        )
+        #expect(en1.chunks == ["DeepSeek v4.1 scored 3.14 today."])
+        let en2 = LiveVoiceSentenceChunker.extractReadyChunks(
+            fromRawMarkdown: "DeepSeek v4.1 scored 3.14 today. Ready now",
+            spokenCharCount: en1.nextSpokenCharCount,
+            flushAll: true
+        )
+        #expect(en2.chunks == ["Ready now"])
+
+        // 6. Emotion cue stripping keeps regex classes, citations, checkboxes and Markdown links intact
+        #expect(LiveEmotionCue.stripCues("[sad] 你怎么能这么说我呀…… [sobbing] 我真的有在努力。") == "你怎么能这么说我呀……我真的有在努力。")
+        #expect(LiveEmotionCue.stripCues("[aggrieved, holding back tears] 委屈") == "委屈")
+        #expect(LiveEmotionCue.stripCues("Oh no [laughing] haha [break] okay") == "Oh no haha okay")
+        #expect(LiveEmotionCue.stripCues("[very excited] 太好了！") == "太好了！")
+        #expect(LiveEmotionCue.stripCues("正则 [a-z] 和引用 [1] 以及 [x] 还有 [链接](https://a.b)") == "正则 [a-z] 和引用 [1] 以及 [x] 还有 [链接](https://a.b)")
+        #expect(LiveEmotionCue.stripCues("see [happy path](https://x.y) docs") == "see [happy path](https://x.y) docs")
+        var fishSettings = LiveVoiceSettings()
+        fishSettings.engine = .fishAudio
+        #expect(fishSettings.supportsInlineEmotionCues)
+        #expect(fishSettings.buildLiveVoiceSystemPrompt(turnLanguage: .zh).contains("EMOTIONAL VOICE ACTING"))
+        #expect(!LiveVoiceSettings().buildLiveVoiceSystemPrompt(turnLanguage: .zh).contains("EMOTIONAL VOICE ACTING"))
+
+        // 9. Remote delivered file path resolver preserves leading `/` on absolute paths & strips root prefixes cleanly
+        let absFile = DeliveredFile(
+            id: "remote-asset-s1-/Users/u35/Downloads/报告.docx",
+            name: "报告.docx",
+            relativePath: "/Users/u35/Downloads/报告.docx",
+            sizeBytes: 0,
+            kind: .infer(from: "报告.docx"),
+            localURLString: "dsh-remote-asset://s1//Users/u35/Downloads/%E6%8A%A5%E5%91%8A.docx"
+        )
+        let rSession = RemoteSessionSummary(id: "s1", title: "测试", rootId: "r1", cwd: "/Users/u35/Downloads")
+        let rRoot = RemoteWorkspaceRoot(id: "r1", name: "Downloads", path: "/Users/u35/Downloads")
+        let resolvedAbs = RemoteAssetPathResolver.resolve(file: absFile, sessions: [rSession], roots: [rRoot])
+        #expect(resolvedAbs?.sessionId == "s1")
+        #expect(resolvedAbs?.primaryPath == "/Users/u35/Downloads/报告.docx")
+        #expect(resolvedAbs?.assetPathCandidates.first == "/Users/u35/Downloads/报告.docx")
+        #expect(resolvedAbs?.assetPathCandidates.contains("报告.docx") == true)
+        #expect(resolvedAbs?.rootFallbacks.first?.rootId == "r1")
+        #expect(resolvedAbs?.rootFallbacks.first?.path == "报告.docx")
+
+        // Even when relativePath is empty, splitting `dsh-remote-asset://s1//Users/...` MUST preserve leading `/`!
+        let urlOnlyAbsFile = DeliveredFile(
+            id: "remote-asset-s1-urlonly",
+            name: "doc.pdf",
+            relativePath: "",
+            sizeBytes: 0,
+            kind: .pdf,
+            localURLString: "dsh-remote-asset://s1//Users/u35/Downloads/sub/doc.pdf"
+        )
+        let resolvedUrlOnly = RemoteAssetPathResolver.resolve(file: urlOnlyAbsFile, sessions: [rSession], roots: [rRoot])
+        #expect(resolvedUrlOnly?.primaryPath == "/Users/u35/Downloads/sub/doc.pdf")
+        #expect(resolvedUrlOnly?.rootFallbacks.first?.path == "sub/doc.pdf")
+
+        // 10. Desktop model switching NEVER carries unsupported reasoningEffort ("high") onto non-reasoning / partial-effort models
+        let glmModel = RemoteModelView(id: "glm-5.4", name: "GLM-5.4", reasoning: nil)
+        let glmSelection = RemoteModelSelection.resolved(provider: "dazi", model: glmModel, preferredEffort: "high")
+        #expect(glmSelection.provider == "dazi")
+        #expect(glmSelection.model == "glm-5.4")
+        #expect(glmSelection.reasoningEffort == nil)
+        let encodedGlm = (try? JSONEncoder().encode(glmSelection)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        #expect(!encodedGlm.contains("reasoningEffort"))
+
+        let partialReasoningModel = RemoteModelView(
+            id: "fast-think",
+            name: "Fast Think",
+            reasoning: RemoteModelReasoning(
+                efforts: [
+                    RemoteModelReasoningEffort(id: "low", name: "Low"),
+                    RemoteModelReasoningEffort(id: "medium", name: "Medium"),
+                ],
+                defaultEffort: "medium"
+            )
+        )
+        let partialFromHigh = RemoteModelSelection.resolved(provider: "dazi", model: partialReasoningModel, preferredEffort: "high")
+        #expect(partialFromHigh.reasoningEffort == "medium")
+        let partialFromLow = RemoteModelSelection.resolved(provider: "dazi", model: partialReasoningModel, preferredEffort: "low")
+        #expect(partialFromLow.reasoningEffort == "low")
+
+        // 7. Fish inline MessagePack zero-shot payload encodes header + fields cleanly
+        // 8. Barge-in pre-roll echo stripping (AI said "...我刚刚一直在认真听", mic captured "我刚刚")
+        let aiSaid = "你怎么能这么说我呀……我刚刚一直在认真听你说话的。"
+        #expect(LiveVoiceBargeInFilter.stripLeadingEcho(userText: "我刚刚。", assistantSpoken: aiSaid) == "")
+        #expect(LiveVoiceBargeInFilter.stripLeadingEcho(userText: "我刚刚等一下我问你个问题", assistantSpoken: aiSaid) == "等一下我问你个问题")
+        #expect(LiveVoiceBargeInFilter.stripLeadingEcho(userText: "今天天气怎么样", assistantSpoken: aiSaid) == "今天天气怎么样")
+        #expect(LiveVoiceBargeInFilter.stripLeadingEcho(userText: "我刚刚哦", assistantSpoken: aiSaid) == "我刚刚哦")
+        let packed = MiniMsgPack.encodeFishInlineTTS(
+            text: "[happy] 你好",
+            referenceAudio: Data([0x52, 0x49, 0x46, 0x46]),
+            referenceText: "参考",
+            format: "wav",
+            sampleRate: 24_000,
+            latency: "low",
+            speed: 1.04,
+            normalize: true,
+            temperature: 0.75
+        )
+        #expect(packed.first == 0x88)
+        #expect(packed.range(of: Data("normalize".utf8)) != nil)
+        #expect(packed.range(of: Data("temperature".utf8)) != nil)
+        #expect(packed.range(of: Data("references".utf8)) != nil)
+    }
+
+    @Test("LiveVoiceModelRouter scans all configured providers to select fastest Flash model & VoiceProfile cloning metadata")
+    func liveVoiceRouterAndCustomVoicesTests() {
+        let pDeepSeek = ApiProviderProfile(
+            id: "p-ds",
+            name: "DeepSeek",
+            baseURL: "https://api.deepseek.com/v1",
+            models: ["deepseek-reasoner", "deepseek-chat"],
+            selectedModel: "deepseek-reasoner"
+        )
+        let pRelay = ApiProviderProfile(
+            id: "p-relay",
+            name: "dazi",
+            baseURL: "https://api.example-relay.test/v1",
+            models: ["claude-opus-4", "deepseek-v4.1-flash-1214", "dall-e-3", "gemini-2.5-pro"],
+            selectedModel: "claude-opus-4"
+        )
+        let pNoKey = ApiProviderProfile(
+            id: "p-unconfigured",
+            name: "NoKey",
+            baseURL: "https://api.nokey.test/v1",
+            models: ["gemini-2.5-flash-lite"],
+            selectedModel: "gemini-2.5-flash-lite"
+        )
+
+        var settings = LiveVoiceSettings()
+        let configuredIds: Set<String> = ["p-ds", "p-relay"]
+
+        // 1. Auto-router scans ALL configured providers (ignores pNoKey), skips dall-e-3, picks Flash over deepseek-reasoner & claude-opus-4
+        let best = LiveVoiceModelRouter.resolveRoute(
+            providers: [pDeepSeek, pRelay, pNoKey],
+            configuredKeyProviderIds: configuredIds,
+            activeProvider: pDeepSeek,
+            settings: settings
+        )
+        #expect(best.provider.id == "p-relay")
+        #expect(best.modelId == "deepseek-v4.1-flash-1214")
+        #expect(best.isFlashTier == true)
+
+        let ranked = LiveVoiceModelRouter.rankedCandidates(
+            providers: [pDeepSeek, pRelay, pNoKey],
+            configuredKeyProviderIds: configuredIds,
+            activeProviderId: pDeepSeek.id,
+            ttftHistoryMs: settings.ttftHistoryMs
+        )
+        #expect(!ranked.contains(where: { $0.modelId == "dall-e-3" }))
+        #expect(!ranked.contains(where: { $0.provider.id == "p-unconfigured" }))
+
+        // 2. EWMA TTFT recording updates smoothly
+        settings.recordTTFT(providerId: "p-relay", modelId: "deepseek-v4.1-flash-1214", ms: 420)
+        settings.recordTTFT(providerId: "p-relay", modelId: "deepseek-v4.1-flash-1214", ms: 520)
+        let avg = settings.ttftHistoryMs[LiveVoiceSettings.latencyKey(providerId: "p-relay", modelId: "deepseek-v4.1-flash-1214")]
+        #expect(avg == 450)
+
+        // 3. Custom cloned voice profile ordering, engine ID resolution, Chinese slug sanitization & Fish MessagePack
+        let custom = VoiceProfile(
+            id: "custom-1",
+            name: "我的专属声音",
+            subtitle: "自定义克隆音色",
+            isCustom: true,
+            orbPalette: .rose,
+            referenceAudioFileName: "ref.m4a",
+            referenceTranscript: "你好，这是我的声音。",
+            remoteVoiceIdsByEngine: [TTSEngineKind.siliconFlow.rawValue: "speech:dsh_voice_1:abc"]
+        )
+        settings.customVoices = [custom]
+        settings.selectedVoiceId = custom.id
+        #expect(settings.allVoices.first?.id == "custom-1")
+        #expect(settings.activeVoice.resolvedVoiceId(for: .siliconFlow) == "speech:dsh_voice_1:abc")
+        #expect(VoiceProfile.builtInPresets[0].resolvedVoiceId(for: .siliconFlow, modelId: "IndexTeam/IndexTTS-2") == "IndexTeam/IndexTTS-2:claire")
+        #expect(settings.buildLiveVoiceSystemPrompt().contains("我的专属声音"))
+
+        let slug = ExpressiveTTSClient.sanitizedVoiceSlug(from: "温柔学姐")
+        #expect(slug.hasPrefix("dsh_voice_"))
+        #expect(slug.allSatisfy { $0.isASCII })
+
+        let packed = MiniMsgPack.encodeFishInlineTTS(text: "你好", referenceAudio: Data([0x01, 0x02, 0x03]), referenceText: "样本")
+        #expect(packed.first == 0x87)
+        #expect(packed.count > 40)
+
+        // 4. On-Device Voice Model Catalog (Kokoro, ZipVoice, OmniVoice Q4/Q8 Metal) mirror resolution & speaker mappings
+        #expect(OnDeviceVoiceModelCatalog.all.count == 4)
+        #expect(OnDeviceVoiceModelCatalog.kokoroZhEn.files.first?.resolvedURL(source: .hfMirror)?.host == "hf-mirror.com")
+        #expect(OnDeviceVoiceModelCatalog.omniVoiceQ4.files.first?.resolvedURL(source: .huggingFace)?.host == "huggingface.co")
+        #expect(OnDeviceVoiceModelCatalog.zipVoiceZhEn.supportsCloning == true)
+        #expect(OnDeviceVoiceModelCatalog.omniVoiceQ4.requiresNonCommercialConsent == true)
+        #expect(VoiceProfile.builtInPresets[0].kokoroSpeakerId == 3)
+        #expect(VoiceProfile.builtInPresets[1].kokoroSpeakerId == 58)
+
+        // 5. Full-duplex Voice Barge-In echo rejection & instant interrupt detection
+        let aiSpeech = "今天杭州天气晴朗，气温大约二十二度，非常适合出门散步。"
+        #expect(LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: "今天杭州天气", assistantSpoken: aiSpeech) == false)
+        #expect(LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: "非常出门散步", assistantSpoken: aiSpeech) == false)
+        #expect(LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: "等一下", assistantSpoken: aiSpeech) == true)
+        #expect(LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: "停", assistantSpoken: aiSpeech) == true)
+        #expect(LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: "换个话题聊聊明天的计划", assistantSpoken: aiSpeech) == true)
+        #expect(LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: "wait a second", assistantSpoken: aiSpeech) == true)
+        #expect(LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: "别说", assistantSpoken: aiSpeech) == true)
+        #expect(LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: "hello", assistantSpoken: aiSpeech) == true)
+
+        // 6. Physical Duck-Ratio Echo Verifier (100% -> 6% speaker drop collapses echo, preserves human voice)
+        #expect(LiveVoiceDuckRatioVerifier.shouldConfirmHumanBargeIn(preDuckRMS: 0.44, postDuckRMS: 0.19, noiseFloor: 0.16, sensitivity: .standard) == false)
+        #expect(LiveVoiceDuckRatioVerifier.shouldConfirmHumanBargeIn(preDuckRMS: 0.38, postDuckRMS: 0.12, noiseFloor: 0.07, sensitivity: .standard) == false)
+        #expect(LiveVoiceDuckRatioVerifier.shouldConfirmHumanBargeIn(preDuckRMS: 0.44, postDuckRMS: 0.39, noiseFloor: 0.16, sensitivity: .standard) == true)
+        #expect(LiveVoiceDuckRatioVerifier.shouldConfirmHumanBargeIn(preDuckRMS: 0.34, postDuckRMS: 0.24, noiseFloor: 0.08, sensitivity: .standard) == true)
+        #expect(LiveVoiceDuckRatioVerifier.shouldConfirmHumanBargeIn(preDuckRMS: 0.44, postDuckRMS: 0.40, noiseFloor: 0.16, sensitivity: .tapOnly) == false)
+
+        // 6b. Dual-Engine ASR Fusion (Apple full neural ASR for Chinese/ZH+EN accuracy + SenseVoice instant JA/KO/EN switch)
+        let fusedZh = LiveVoiceASRFusion.selectBestTranscript(
+            senseVoiceText: "最近NSR有什么好玩的游戏",
+            senseVoiceLanguage: .zh,
+            appleText: "最近NS2有什么好玩的游戏？",
+            appleLocaleIdentifier: "zh-CN"
+        )
+        #expect(fusedZh?.text == "最近NS2有什么好玩的游戏？" && fusedZh?.language == .zh)
+        let fusedJa = LiveVoiceASRFusion.selectBestTranscript(
+            senseVoiceText: "今から新宿で遊ぶならおすすめは",
+            senseVoiceLanguage: .ja,
+            appleText: "一马卡拉",
+            appleLocaleIdentifier: "zh-CN"
+        )
+        #expect(fusedJa?.text == "今から新宿で遊ぶならおすすめは" && fusedJa?.language == .ja)
+        let fusedOffline = LiveVoiceASRFusion.selectBestTranscript(
+            senseVoiceText: "附近有什么好吃的",
+            senseVoiceLanguage: .zh,
+            appleText: "",
+            appleLocaleIdentifier: "zh-CN"
+        )
+        #expect(fusedOffline?.text == "附近有什么好吃的" && fusedOffline?.language == .zh)
+
+        // 7. Live Weather Query Detector & Source Attribution Extractor
+        let w1 = LiveWeatherQueryDetector.detect(in: "中国厦门的天气")
+        #expect(w1?.cityQuery == "厦门")
+        #expect(w1?.asksTomorrow == false)
+        let wComplaint = LiveWeatherQueryDetector.detect(in: "今天我问的是厦门的天气怎么还给我冬天的天气")
+        #expect(wComplaint?.cityQuery == "厦门")
+        let wTomorrow = LiveWeatherQueryDetector.detect(in: "帮我查一下厦门市明天会下雨吗")
+        #expect(wTomorrow?.cityQuery == "厦门" && wTomorrow?.asksTomorrow == true)
+        let geoCands = LiveWeatherService.geocodingCandidates(for: "厦门")
+        #expect(geoCands.contains("厦门市"))
+        #expect(geoCands.contains(where: { $0.caseInsensitiveCompare("Xiamen") == .orderedSame }))
+        let cqCands = LiveWeatherService.geocodingCandidates(for: "重庆")
+        #expect(cqCands.contains(where: { $0.caseInsensitiveCompare("Chongqing") == .orderedSame }))
+        let w2 = LiveWeatherQueryDetector.detect(in: "今天天气")
+        #expect(w2 != nil && w2?.cityQuery == nil)
+        let w3 = LiveWeatherQueryDetector.detect(in: "weather in Tokyo tomorrow")
+        #expect(w3?.cityQuery == "Tokyo" && w3?.asksTomorrow == true)
+        #expect(LiveWeatherQueryDetector.detect(in: "请写一段 temperature 参数的 JSON 代码") == nil)
+
+        // 7b. Interactive Place Recommendation Detector & Multi-Map Deep-Link Builder (高德/百度/腾讯/Google/Apple)
+        let pNearby = LivePlaceQueryDetector.detect(in: "附近有什么好吃的")
+        #expect(pNearby != nil && pNearby?.locationQuery == nil && pNearby?.isNearbyQuery == true && pNearby?.categoryLabel == "美食")
+        let pShinjuku = LivePlaceQueryDetector.detect(in: "今から新宿で遊ぶならおすすめは？")
+        #expect(pShinjuku != nil && pShinjuku?.locationQuery == "新宿" && pShinjuku?.categoryLabel == "游玩")
+        let pXiamen = LivePlaceQueryDetector.detect(in: "厦门中山路附近有什么好玩的")
+        #expect(pXiamen != nil && pXiamen?.locationQuery == "厦门中山路" && pXiamen?.categoryLabel == "游玩")
+        let pKfc = LivePlaceQueryDetector.detect(in: "附近的肯德基在哪里")
+        #expect(pKfc != nil && pKfc?.locationQuery == nil && pKfc?.isNearbyQuery == true && pKfc?.searchKeyword == "肯德基")
+        let pKfcArea = LivePlaceQueryDetector.detect(in: "厦门中山路附近的肯德基在哪里")
+        #expect(pKfcArea != nil && pKfcArea?.locationQuery == "厦门中山路" && pKfcArea?.searchKeyword == "肯德基")
+        let pStarbucks = LivePlaceQueryDetector.detect(in: "离我最近的星巴克在哪")
+        #expect(pStarbucks != nil && pStarbucks?.locationQuery == nil && pStarbucks?.searchKeyword == "星巴克")
+        let pKfcEn = LivePlaceQueryDetector.detect(in: "where is the nearest KFC")
+        #expect(pKfcEn != nil && pKfcEn?.locationQuery == nil && pKfcEn?.searchKeyword == "KFC")
+        // Regression from real-device screen recording: interrupt preamble "好了不要说了" MUST be stripped, never parsed as a city!
+        #expect(LiveUtteranceSanitizer.stripInterruptPreamble("好了不要说了附近的奶茶店在哪") == "附近的奶茶店在哪")
+        let pMilkTea = LivePlaceQueryDetector.detect(in: "好了不要说了附近的奶茶店在哪")
+        #expect(pMilkTea != nil && pMilkTea?.locationQuery == nil && pMilkTea?.isNearbyQuery == true && pMilkTea?.searchKeyword == "奶茶店")
+        #expect(LiveWeatherQueryDetector.detect(in: "停一下今天的天气怎么样") != nil)
+        #expect(LiveReplyLanguageDirective.detect(in: "接下来我说英语我说中文你说的英语") == .lockReplyLanguage(.en))
+        #expect(LiveSpeechLanguageDetector.matchesExpectedLanguage("集美这边好玩的地方还真不少", expected: .ja) == false)
+        #expect(LiveSpeechLanguageDetector.matchesExpectedLanguage("近くにおすすめのスポットがあります。", expected: .ja) == true)
+        #expect(TTSEngineKind.minimax.defaultModel == "speech-2.8-hd")
+        let pEn = LivePlaceQueryDetector.detect(in: "best ramen near Shinjuku")
+        #expect(pEn != nil && pEn?.locationQuery == "Shinjuku")
+        #expect(LivePlaceQueryDetector.detect(in: "帮我写一段 Swift 代码解析 JSON") == nil)
+        #expect(LivePlaceQueryDetector.detect(in: "今天厦门天气怎么样") == nil)
+
+        let cnPlace = PlaceCardItem(
+            name: "沙茶面老店",
+            address: "福建省厦门市思明区中山路128号",
+            latitude: 24.4538,
+            longitude: 118.0819,
+            category: "美食",
+            summary: "本地老字号沙茶面",
+            isGCJ02: true
+        )
+        let amapURL = MapNavigationURLBuilder.navigationURL(for: cnPlace, app: .amap)?.absoluteString ?? ""
+        #expect(amapURL.hasPrefix("iosamap://viewMap?"))
+        #expect(amapURL.contains("dev=0"))
+        #expect(amapURL.contains("lat=24.453800"))
+        let baiduURL = MapNavigationURLBuilder.navigationURL(for: cnPlace, app: .baidu)?.absoluteString ?? ""
+        #expect(baiduURL.hasPrefix("baidumap://map/marker?"))
+        #expect(baiduURL.contains("coord_type=gcj02"))
+        let qqURL = MapNavigationURLBuilder.navigationURL(for: cnPlace, app: .tencent)?.absoluteString ?? ""
+        #expect(qqURL.hasPrefix("qqmap://map/marker?"))
+        let googleURL = MapNavigationURLBuilder.navigationURL(for: cnPlace, app: .google)?.absoluteString ?? ""
+        #expect(googleURL.hasPrefix("comgooglemaps://?"))
+        let appleURL = MapNavigationURLBuilder.navigationURL(for: cnPlace, app: .apple)?.absoluteString ?? ""
+        #expect(appleURL.hasPrefix("http://maps.apple.com/?"))
+
+        let jpPlace = PlaceCardItem(
+            name: "東急歌舞伎町タワー",
+            address: "東京都新宿区歌舞伎町1-29-1",
+            latitude: 35.6957,
+            longitude: 139.7005,
+            category: "游玩",
+            isGCJ02: false
+        )
+        #expect(MapNavigationURLBuilder.isLikelyMainlandChina(latitude: jpPlace.latitude, longitude: jpPlace.longitude) == false)
+        let jpAmapURL = MapNavigationURLBuilder.navigationURL(for: jpPlace, app: .amap)?.absoluteString ?? ""
+        #expect(jpAmapURL.contains("lat=35.695700"))
+        let chatPlaceTools = LocalSandboxToolEngine.toolsSchema(
+            taskMode: .chat,
+            allowWrite: false,
+            allowNetwork: true,
+            allowImage: false,
+            allowMusic: false,
+            allowVideo: false,
+            allowSystemActions: false,
+            allowPlaceSearch: true
+        )
+        #expect(chatPlaceTools.compactMap { ($0["function"] as? [String: Any])?["name"] as? String } == ["search_places"])
+
+        let chips = LiveSourceExtractor.extractSources(from: "参考 https://www.kuku.baidu.com/earth 和 https://support.google.com/help。")
+        #expect(chips.map(\.domain) == ["kuku.baidu.com", "support.google.com"])
+
+        // Multilingual Live Voice turn language detection (SenseVoice tags + script fallback)
+        #expect(LiveSpeechLanguageDetector.detect(text: "Hello, how are you today?", asrLangTag: "<|en|>") == .en)
+        #expect(LiveSpeechLanguageDetector.detect(text: "こんにちは、東京の天気は？", asrLangTag: "<|ja|>") == .ja)
+        #expect(LiveSpeechLanguageDetector.detect(text: "안녕하세요 오늘 날씨 어때요", asrLangTag: "<|ko|>") == .ko)
+        #expect(LiveSpeechLanguageDetector.detect(text: "帮我看看 Swift async 怎么写", asrLangTag: "<|zh|>") == .zh)
+        #expect(LiveSpeechLanguageDetector.detect(text: "Can you explain quantum computing?") == .en)
+        #expect(LiveSpeechLanguageDetector.detect(text: "ありがとうございます") == .ja)
+        #expect(LiveVoiceSettings().buildLiveVoiceSystemPrompt(turnLanguage: .ja).contains("日本語"))
+        #expect(LiveVoiceSettings().buildLiveVoiceSystemPrompt(turnLanguage: .en).contains("English"))
+
+        // Container-UUID-proof sandbox path relativization
+        let staleAbs = "/var/mobile/Containers/Data/Application/OLD-UUID-1234/Documents/default-workspace/.attachments/a1b2-cat.jpg"
+        #expect(SandboxPathResolver.makeRelativeIfInSandbox(staleAbs) == "Documents/default-workspace/.attachments/a1b2-cat.jpg")
+    }
+
+    @Test("Markdown generated image extraction, workspace root prefix stripping, live summary, and multi-format read_file")
+    func markdownImageAndWorkspaceReaderTests() async throws {
+        // 1. Markdown image URL extraction (signed remote URLs + data URI)
+        let md = """
+        ![竖构图日系二次元动漫插画](https://vision.azusan.art/media/3c26ece3c40f4ce7b787882cb9e8dc03.png?e=1798536720&s=c5462248)
+
+        我按原图风格生成了一张。
+        ![inline](data:image/png;base64,iVBORw0KGgo=)
+        """
+        let imgs = LocalDeliveryExtractor.extractMarkdownImageURLs(from: md)
+        #expect(imgs.count == 2)
+        #expect(imgs[0].alt == "竖构图日系二次元动漫插画")
+        #expect(imgs[0].urlString.contains("3c26ece3c40f4ce7b787882cb9e8dc03.png"))
+        #expect(imgs[1].urlString.hasPrefix("data:image/png;base64,"))
+        #expect(LocalDeliveryExtractor.imageCacheFileName(for: imgs[0].urlString).hasSuffix(".png"))
+
+        // 2. Workspace root prefix stripping (`Download/notes.txt` inside `.../Download`) + HTML-doc reading + live summary
+        let baseTmp = FileManager.default.temporaryDirectory.appendingPathComponent("dsh-ws-\(UUID().uuidString)", isDirectory: true)
+        let downloadDir = baseTmp.appendingPathComponent("Download", isDirectory: true)
+        try FileManager.default.createDirectory(at: downloadDir.appendingPathComponent("sub", isDirectory: true), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: baseTmp) }
+
+        try Data("hello workspace".utf8).write(to: downloadDir.appendingPathComponent("notes.txt"))
+        try Data("<html><body><h1>报告标题</h1><p>核心正文内容</p></body></html>".utf8).write(to: downloadDir.appendingPathComponent("guide.doc"))
+        try Data("nested".utf8).write(to: downloadDir.appendingPathComponent("sub/deep.md"))
+
+        let engine = LocalSandboxToolEngine(workspaceRoot: downloadDir)
+        let lsRoot = await engine.executeTool(name: "list_files", argumentsJSON: #"{"path":"Download"}"#, permission: .auto)
+        #expect(lsRoot.succeeded == true)
+        #expect(lsRoot.output.contains("notes.txt"))
+        #expect(lsRoot.output.contains("sub/deep.md"))
+
+        let readPrefixed = await engine.executeTool(name: "read_file", argumentsJSON: #"{"path":"Download/notes.txt"}"#, permission: .auto)
+        #expect(readPrefixed.succeeded == true)
+        #expect(readPrefixed.output == "hello workspace")
+
+        let readDoc = await engine.executeTool(name: "read_file", argumentsJSON: #"{"path":"guide.doc"}"#, permission: .auto)
+        #expect(readDoc.succeeded == true)
+        #expect(readDoc.output.contains("报告标题"))
+        #expect(readDoc.output.contains("核心正文内容"))
+
+        let summary = engine.buildWorkspaceSummary()
+        #expect(summary.contains("notes.txt"))
+        #expect(summary.contains("guide.doc"))
+        #expect(summary.contains("sub/deep.md"))
+
+        // 3. Bound workspace guarantees workspace tools even in `.phone` mode
+        let phoneBoundTools = LocalSandboxToolEngine.toolsSchema(
+            taskMode: .phone,
+            allowWrite: true,
+            allowNetwork: false,
+            allowImage: false,
+            allowMusic: false,
+            allowVideo: false,
+            allowSystemActions: true,
+            hasBoundWorkspace: true
+        )
+        let toolNames = phoneBoundTools.compactMap { ($0["function"] as? [String: Any])?["name"] as? String }
+        #expect(toolNames.contains("list_files"))
+        #expect(toolNames.contains("read_file"))
+    }
+
+    @Test("GoThinkingStatus frameAt, label substitution, validation, and bundled rice-eating plugin decoding")
+    func thinkingStatusPluginParity() throws {
+        let sample = GoThinkingStatus(
+            imageBase64: "c3ByaXRl",
+            columns: 2,
+            rows: 2,
+            frameDurations: [100, 200, 100, 300],
+            labelTemplate: "蓝色大肥鱼干饭中，用时{duration}",
+            sizeDp: 96
+        )
+        #expect(sample.label(duration: "6 分 13 秒") == "蓝色大肥鱼干饭中，用时6 分 13 秒")
+        #expect(sample.totalDurationMillis == 700)
+        #expect(sample.frameAt(elapsedMillis: 0) == 0)
+        #expect(sample.frameAt(elapsedMillis: 99) == 0)
+        #expect(sample.frameAt(elapsedMillis: 100) == 1)
+        #expect(sample.frameAt(elapsedMillis: 299) == 1)
+        #expect(sample.frameAt(elapsedMillis: 300) == 2)
+        #expect(sample.frameAt(elapsedMillis: 400) == 3)
+        #expect(sample.frameAt(elapsedMillis: 700) == 0)
+        #expect(sample.frameAt(elapsedMillis: 850) == 1)
+
+        // Decode real bundled `go.official.rice.thinking.json` (13x13, 159 frames, ~24fps, 96dp)
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let riceURL = repoRoot.appendingPathComponent("App/Resources/Marketplace/go.official.rice.thinking.json")
+        let riceRaw = try String(contentsOf: riceURL, encoding: .utf8)
+        let ricePlugin = try GoPluginCodec.decode(riceRaw, appVersion: 10200)
+        let thinking = try #require(ricePlugin.thinking)
+        #expect(ricePlugin.id == "go.official.rice.thinking")
+        #expect(ricePlugin.name == "蓝色大肥鱼干饭中")
+        #expect(thinking.columns == 13)
+        #expect(thinking.rows == 13)
+        #expect(thinking.frameDurations.count == 159)
+        #expect(thinking.effectiveSizeDp == 96)
+        #expect(thinking.totalDurationMillis == 6623)
+        #expect(thinking.frameAt(elapsedMillis: 0) == 0)
+        #expect(thinking.frameAt(elapsedMillis: 6622) == 158)
+        #expect(thinking.frameAt(elapsedMillis: 6623) == 0)
+    }
+
+    @Test("OfficeDocumentKit generates and parses real .docx, .pptx, .xlsx, HTML-.doc, and create_office_document tool")
+    func officeDocumentKitRoundTrip() async throws {
+        // 1. Word .docx round-trip with CJK, headings, bullets, and table
+        let docxData = OfficeDocumentGenerator.generateDocx(
+            title: "季度产品评审报告",
+            subtitle: "2026 Q4 · DSHarness Go",
+            markdown: """
+            # 核心成果
+            本季度完成了 **iOS** 与 **Android** 双端办公文档兼容。
+            - 支持原生 Word (.docx / .doc)
+            - 支持原生 PPT (.pptx / .ppt)
+
+            | 平台 | 格式支持 | 状态 |
+            | --- | --- | --- |
+            | iOS | DOCX/PPTX/XLSX | 已完成 |
+            | Android | DOCX/PPTX/XLSX | 已完成 |
+            """
+        )
+        #expect(docxData.prefix(2) == Data([0x50, 0x4B]))
+        let parsedDocx = OfficeDocumentParser.parse(data: docxData, fileName: "季度产品评审报告.docx")
+        #expect(parsedDocx.type == .word)
+        #expect(parsedDocx.plainText.contains("季度产品评审报告"))
+        #expect(parsedDocx.plainText.contains("支持原生 Word"))
+        #expect(parsedDocx.wordBlocks.contains { if case .table = $0 { return true }; return false })
+
+        // 2. HTML-based legacy .doc (like `会话记录.doc`)
+        let htmlDoc = """
+        <html xmlns:w="urn:schemas-microsoft-com:office:word"><body><h1>会话记录</h1><p>这是一份从聊天导出的 Word 文档。</p></body></html>
+        """
+        let parsedLegacyDoc = OfficeDocumentParser.parse(data: Data(htmlDoc.utf8), fileName: "会话记录.doc")
+        #expect(parsedLegacyDoc.type == .word)
+        #expect(parsedLegacyDoc.htmlSource?.contains("会话记录") == true)
+        #expect(parsedLegacyDoc.plainText.contains("这是一份从聊天导出的 Word 文档"))
+
+        // 3. PowerPoint .pptx round-trip with multi-slide & notes
+        let pptxData = OfficeDocumentGenerator.generatePptx(
+            title: "AI 产品路线图",
+            subtitle: "面向移动端与桌面端",
+            slides: [
+                .init(title: "AI 产品路线图", subtitle: "面向移动端与桌面端"),
+                .init(title: "核心能力", bullets: ["原生多端协同", "内置办公文档渲染"], notes: "重点演示 PPT 翻页效果"),
+            ]
+        )
+        let parsedPptx = OfficeDocumentParser.parse(data: pptxData, fileName: "路线图.pptx")
+        #expect(parsedPptx.type == .presentation)
+        #expect(parsedPptx.slides.count == 2)
+        #expect(parsedPptx.slides[1].title == "核心能力")
+        #expect(parsedPptx.slides[1].bullets.contains { $0.contains("内置办公文档渲染") })
+        #expect(parsedPptx.slides[1].notes?.contains("翻页效果") == true)
+
+        // 4. Excel .xlsx round-trip with multiple sheets & numeric cells
+        let xlsxData = OfficeDocumentGenerator.generateXlsx(sheets: [
+            .init(name: "营收汇总", headers: ["月份", "收入(万元)", "增长率"], rows: [["10月", "128.5", "18%"], ["11月", "156", "21.4%"]]),
+            .init(name: "成本明细", headers: ["项目", "金额"], rows: [["算力", "42"]]),
+        ])
+        let parsedXlsx = OfficeDocumentParser.parse(data: xlsxData, fileName: "财务报表.xlsx")
+        #expect(parsedXlsx.type == .spreadsheet)
+        #expect(parsedXlsx.sheets.count == 2)
+        #expect(parsedXlsx.sheets[0].name == "营收汇总")
+        #expect(parsedXlsx.sheets[0].rows.count == 3)
+        #expect(parsedXlsx.sheets[0].rows[1] == ["10月", "128.5", "18%"])
+        #expect(parsedXlsx.sheets[1].name == "成本明细")
+
+        // 5. create_office_document tool execution & Chat mode offering with allowOfficeDocuments: true
+        let chatOfficeTools = LocalSandboxToolEngine.toolsSchema(
+            taskMode: .chat, allowWrite: true, allowNetwork: false, allowImage: false,
+            allowMusic: false, allowVideo: false, allowSystemActions: false,
+            hasBoundWorkspace: false, allowOfficeDocuments: true
+        )
+        #expect(chatOfficeTools.compactMap { ($0["function"] as? [String: Any])?["name"] as? String } == ["create_office_document"])
+
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("dsh-office-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let engine = LocalSandboxToolEngine(workspaceRoot: tmp)
+        let res = await engine.executeTool(
+            name: "create_office_document",
+            argumentsJSON: ###"{"format":"docx","filename":"星空地球说明","title":"星空地球","content_markdown":"## 简介\n支持三维地球交互。"}"###,
+            permission: .auto
+        )
+        #expect(res.succeeded == true)
+        #expect(res.deliveredFile?.name == "星空地球说明.docx")
+        #expect(res.deliveredFile?.kind == .office)
+        let readBack = await engine.executeTool(name: "read_file", argumentsJSON: #"{"path":"星空地球说明.docx"}"#, permission: .auto)
+        #expect(readBack.succeeded == true)
+        #expect(readBack.output.contains("支持三维地球交互"))
+    }
+
+    @Test("LiveReplyLanguageDirective honors bilingual user overrides like '我说中文，你说英文' across turns & resets cleanly")
+    func liveVoiceBilingualReplyDirective() {
+        // 1. User says "我说中文，你说英文" -> locks AI reply to English immediately
+        let turn1 = LiveReplyLanguageDirective.resolve(
+            utterance: "我说中文，你说英文",
+            spokenLanguage: .zh,
+            currentSessionOverride: nil
+        )
+        #expect(turn1.directive == .lockReplyLanguage(.en))
+        #expect(turn1.nextSessionOverride == .en)
+        #expect(turn1.effectiveReplyLanguage == .en)
+        #expect(turn1.isUserLocked == true)
+
+        // 2. Next turn: user speaks Chinese again ("今天中午吃什么好呢") -> AI MUST stay locked to English!
+        let turn2 = LiveReplyLanguageDirective.resolve(
+            utterance: "今天中午吃什么好呢",
+            spokenLanguage: .zh,
+            currentSessionOverride: turn1.nextSessionOverride
+        )
+        #expect(turn2.directive == .none)
+        #expect(turn2.nextSessionOverride == .en)
+        #expect(turn2.effectiveReplyLanguage == .en)
+        #expect(turn2.isUserLocked == true)
+        #expect(turn2.effectiveReplyLanguage!.wireLanguageHint(isUserLocked: true).contains("English"))
+
+        // 3. Switch to Japanese mid-session ("以后用日语回答我")
+        let turn3 = LiveReplyLanguageDirective.resolve(
+            utterance: "以后用日语回答我",
+            spokenLanguage: .zh,
+            currentSessionOverride: turn2.nextSessionOverride
+        )
+        #expect(turn3.nextSessionOverride == .ja)
+        #expect(turn3.effectiveReplyLanguage == .ja)
+
+        // 4. Reset back to auto-matching ("我说什么语言你就说什么")
+        let turn4 = LiveReplyLanguageDirective.resolve(
+            utterance: "我说什么语言你就说什么",
+            spokenLanguage: .zh,
+            currentSessionOverride: turn3.nextSessionOverride
+        )
+        #expect(turn4.directive == .resetToAutoMatch)
+        #expect(turn4.nextSessionOverride == nil)
+        #expect(turn4.effectiveReplyLanguage == .zh)
+        #expect(turn4.isUserLocked == false)
+
+        // 5. One-off translation question ("苹果用英文怎么说？") must NOT permanently lock session AND must NOT force Chinese-only
+        let translateTurn = LiveReplyLanguageDirective.resolve(
+            utterance: "苹果用英文怎么说？",
+            spokenLanguage: .zh,
+            currentSessionOverride: nil
+        )
+        #expect(translateTurn.directive == .oneTurnFlexible)
+        #expect(translateTurn.nextSessionOverride == nil)
+        #expect(translateTurn.effectiveReplyLanguage == nil)
+
+        // 6. Guard: user talking about themselves ("我只会说中文") does NOT trigger a false lock
+        #expect(LiveReplyLanguageDirective.detect(in: "我只会说中文") == .none)
+        #expect(LiveReplyLanguageDirective.detect(in: "I speak Chinese, you speak English") == .lockReplyLanguage(.en))
+        #expect(LiveReplyLanguageDirective.detect(in: "英語で答えて") == .lockReplyLanguage(.en))
+        #expect(LiveReplyLanguageDirective.detect(in: "영어로 대답해") == .lockReplyLanguage(.en))
+    }
+
+    @Test("ChatMessageActionBarPolicy hides action bar during active multi-step turns and on intermediate assistant blocks")
+    func chatMessageActionBarPolicyTests() {
+        let messages: [ChatMessage] = [
+            ChatMessage(id: "u1", role: .user, content: "上一轮问题"),
+            ChatMessage(id: "a1", role: .assistant, content: "上一轮最终回答"),
+            ChatMessage(id: "u2", role: .user, content: "下载一首无版权音乐"),
+            ChatMessage(id: "a2-step1", role: .assistant, content: "我先搜索可直链下载的 CC0 曲目"),
+            ChatMessage(id: "a2-step2", role: .assistant, content: "曲目确认：A Sharp Groovin Blues"),
+        ]
+
+        // While turn 2 is STILL running:
+        // - Earlier completed turn 1 assistant message STILL keeps its action bar
+        #expect(ChatMessageActionBarPolicy.shouldShowActionBar(messages: messages, at: 1, isCurrentlyStreaming: true) == true)
+        // - BOTH step 1 (committed) and step 2 (streaming) in the active running turn MUST hide the action bar!
+        #expect(ChatMessageActionBarPolicy.shouldShowActionBar(messages: messages, at: 3, isCurrentlyStreaming: true) == false)
+        #expect(ChatMessageActionBarPolicy.shouldShowActionBar(messages: messages, at: 4, isCurrentlyStreaming: true) == false)
+
+        // Even when live buffer temporarily cleared (only a2-step1 committed) while desktop session is still running:
+        let midTurn = Array(messages.prefix(4))
+        #expect(ChatMessageActionBarPolicy.shouldShowActionBar(messages: midTurn, at: 3, isCurrentlyStreaming: true) == false)
+
+        // Once turn 2 finishes (isCurrentlyStreaming == false):
+        // - Intermediate step 1 stays uncluttered (no action bar wedged mid-reply)
+        #expect(ChatMessageActionBarPolicy.shouldShowActionBar(messages: messages, at: 3, isCurrentlyStreaming: false) == false)
+        // - Final assistant message shows the single action bar!
+        #expect(ChatMessageActionBarPolicy.shouldShowActionBar(messages: messages, at: 4, isCurrentlyStreaming: false) == true)
+    }
+
+    @Test("LocalSandboxToolEngine Ask mode requires approval for ALL file creation, modification, deletion, Office docs, media & terminal writes")
+    func localAskPermissionModeEnforcementTests() throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("dsh-ask-perm-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let engine = LocalSandboxToolEngine(workspaceRoot: tmpDir)
+
+        // Ask mode: EVERY mutating / file-creating / network / system tool MUST prompt!
+        for mutating in ["write_file", "delete_file", "create_office_document", "generate_image", "generate_music", "generate_video", "http_get", "ios_system_action"] {
+            #expect(engine.requiresUserApproval(toolName: mutating, permission: .ask) == true, "Expected .ask to prompt for \(mutating)")
+            #expect(engine.isBlockedByReadOnly(toolName: mutating, permission: .readOnly) == true, "Expected .readOnly to block \(mutating)")
+        }
+
+        // Ask mode: read-only tools must NOT prompt and must NOT be blocked in readOnly
+        for ro in ["list_files", "read_file", "search_files", "search_places"] {
+            #expect(engine.requiresUserApproval(toolName: ro, permission: .ask) == false)
+            #expect(engine.isBlockedByReadOnly(toolName: ro, permission: .readOnly) == false)
+        }
+
+        // Auto mode: workspace writes auto-allowed, high-risk delete/system still prompt
+        #expect(engine.requiresUserApproval(toolName: "write_file", permission: .auto) == false)
+        #expect(engine.requiresUserApproval(toolName: "create_office_document", permission: .auto) == false)
+        #expect(engine.requiresUserApproval(toolName: "delete_file", permission: .auto) == true)
+        #expect(engine.requiresUserApproval(toolName: "ios_system_action", permission: .auto) == true)
+
+        // FullAccess mode: never prompts
+        #expect(engine.requiresUserApproval(toolName: "write_file", permission: .fullAccess) == false)
+        #expect(engine.requiresUserApproval(toolName: "delete_file", permission: .fullAccess) == false)
+
+        // Terminal mutating commands under Ask mode must require approval
+        #expect(LocalSandboxToolEngine.terminalCommandRequiresApproval("write note.txt hello", permission: .ask) == true)
+        #expect(LocalSandboxToolEngine.terminalCommandRequiresApproval("touch a.txt", permission: .ask) == true)
+        #expect(LocalSandboxToolEngine.terminalCommandRequiresApproval("mkdir docs", permission: .ask) == true)
+        #expect(LocalSandboxToolEngine.terminalCommandRequiresApproval("rm a.txt", permission: .ask) == true)
+        #expect(LocalSandboxToolEngine.terminalCommandRequiresApproval("ls -la", permission: .ask) == false)
+
+        // Pure deliverable detection MUST NOT touch disk before user approval
+        let md = "```html\n<!DOCTYPE html><html><head><title>测试页面</title></head><body><h1>Hello World</h1></body></html>\n```"
+        let detected = LocalDeliveryExtractor.detectDeliverables(from: md, messageId: "m123456")
+        #expect(detected.count == 1)
+        #expect(detected[0].fileName.hasSuffix(".html"))
+        let contentsBeforeApproval = (try? FileManager.default.contentsOfDirectory(atPath: tmpDir.path)) ?? []
+        #expect(contentsBeforeApproval.isEmpty)
+    }
+
+    @Test("ChatStarterPromptEngine rotates diverse categories, distinct icons, and all 7 languages without repeating")
+    func dynamicStarterPromptEngineTests() {
+        // 1. Every sampled batch of 3 must contain 3 distinct categories and 3 distinct icons
+        for seed: UInt64 in 1...25 {
+            let batch = ChatStarterPromptEngine.sample(count: 3, language: .zhHans, hour: 14, seed: seed)
+            #expect(batch.count == 3)
+            #expect(Set(batch.map(\.category)).count == 3)
+            #expect(Set(batch.map(\.icon)).count == 3)
+            #expect(Set(batch.map(\.id)).count == 3)
+        }
+
+        // 2. Refreshing with excludingIds must yield zero overlap with the previous batch
+        let first = ChatStarterPromptEngine.sample(count: 3, language: .zhHans, hour: 10, seed: 42)
+        let second = ChatStarterPromptEngine.sample(
+            count: 3,
+            language: .zhHans,
+            hour: 10,
+            excludingIds: Set(first.map(\.id)),
+            seed: 42
+        )
+        #expect(Set(first.map(\.id)).isDisjoint(with: Set(second.map(\.id))))
+
+        // 3. All 7 built-in languages produce native non-empty titles, and hot pelican prompt appears in rotations
+        var sawPelican = false
+        for seed: UInt64 in 1...80 {
+            let batch = ChatStarterPromptEngine.sample(count: 3, language: .zhHans, hour: 14, seed: seed)
+            if batch.contains(where: { $0.id == "hot_pelican_bike" && $0.title == "写一个鹈鹕骑自行车" && $0.icon == "bicycle" }) {
+                sawPelican = true
+                break
+            }
+        }
+        #expect(sawPelican == true)
+
+        for pref: AppLanguagePreference in [.zhHans, .zhHant, .en, .ja, .ko, .es, .fr] {
+            let items = ChatStarterPromptEngine.sample(count: 3, language: pref, hour: 18, seed: 99)
+            #expect(items.count == 3)
+            for item in items {
+                #expect(!item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                #expect(!item.icon.isEmpty)
+            }
+        }
+
+        // 4. Claude models map to Claude starburst (.claude) while Anthropic provider keeps vendor (.anthropic)
+        #expect(ModelVendorBrand.detect(modelId: "claude-haiku-5.5", providerName: "Anthropic") == .claude)
+        #expect(ModelVendorBrand.detect(modelId: "claude-3-7-sonnet", providerName: "OpenRouter") == .claude)
+        #expect(ModelVendorBrand.detectProvider(name: "Anthropic", baseURL: "https://api.anthropic.com") == .anthropic)
+
+        // 5. DictationTextMerger preserves existing drafts on silent stops and joins CJK / Latin speech cleanly
+        #expect(DictationTextMerger.merge(existing: "喂喂喂。", spoken: "") == "喂喂喂。")
+        #expect(DictationTextMerger.merge(existing: "", spoken: "  喂喂喂。 ") == "喂喂喂。")
+        #expect(DictationTextMerger.merge(existing: "喂喂喂。", spoken: "听得到吗？") == "喂喂喂。听得到吗？")
+        #expect(DictationTextMerger.merge(existing: "Hello", spoken: "world") == "Hello world")
+    }
+
+    @Test("Per-conversation taskMode Codable migration and ConversationComposerState isolation")
+    func perConversationStateTests() throws {
+        // 1. Legacy persisted conversation with boundFolderId migrates to .smart; unbound migrates to .chat
+        let legacyBoundJSON = #"{"id":"c1","title":"旧任务","boundFolderId":"folder-1","messages":[]}"#
+        let legacyChatJSON = #"{"id":"c2","title":"旧聊天","messages":[]}"#
+        let decBound = try JSONDecoder().decode(ChatConversation.self, from: Data(legacyBoundJSON.utf8))
+        let decChat = try JSONDecoder().decode(ChatConversation.self, from: Data(legacyChatJSON.utf8))
+        #expect(decBound.taskMode == .smart)
+        #expect(decChat.taskMode == .chat)
+
+        // 2. Explicit taskMode round-trips cleanly
+        let conv = ChatConversation(id: "c3", title: "工作区任务", taskMode: .workspace)
+        let encoded = try JSONEncoder().encode(conv)
+        let decoded = try JSONDecoder().decode(ChatConversation.self, from: encoded)
+        #expect(decoded.taskMode == .workspace)
+
+        // 3. ConversationComposerState empty/editing semantics
+        var state = ConversationComposerState()
+        #expect(state.isEmpty == true)
+        #expect(state.isEditing == false)
+        state.text = "求解 $x^2 + 1 = 0$"
+        #expect(state.isEmpty == false)
+        state.editingMessageId = "m1"
+        #expect(state.isEditing == true)
+    }
+
+    @Test("MathMarkdownParser, MarkdownBlockParser, and LaTeXMathParser handle inline/display math, currency guards, and streaming")
+    func mathParserAndLatexASTTests() {
+        // 1. Inline `$...$` and `\(...\)` + Display `$$...$$` and `\[...\]`
+        let mixed = "求解 $ax^2 + bx + c = 0$，解为 \\(x = \\frac{-b \\pm \\sqrt{b^2-4ac}}{2a}\\)。"
+        let segs = MathMarkdownParser.parseInlineSegments(mixed)
+        #expect(segs == [
+            .text("求解 "),
+            .inlineMath("ax^2 + bx + c = 0"),
+            .text("，解为 "),
+            .inlineMath("x = \\frac{-b \\pm \\sqrt{b^2-4ac}}{2a}"),
+            .text("。"),
+        ])
+
+        // 2. Currency & inline code protection (NEVER falsely parsed as math!)
+        #expect(MathMarkdownParser.containsMath("This item costs $100 today.") == false)
+        #expect(MathMarkdownParser.containsMath("Prices range from $5 and $10 per unit.") == false)
+        #expect(MathMarkdownParser.containsMath("Use `$HOME` or `$PATH` in bash.") == false)
+        #expect(MathMarkdownParser.containsMath("Escaped \\$10 and \\$20 stay literal.") == false)
+
+        // 3. Live composer preview (`allowUnclosedTrailing: true`) previews partial math but ignores currency typing
+        #expect(MathMarkdownParser.containsMath("计算 $x^2 + 1", allowUnclosedTrailing: true) == true)
+        #expect(MathMarkdownParser.containsMath("$$\\frac{1}{2}", allowUnclosedTrailing: true) == true)
+        #expect(MathMarkdownParser.containsMath("\\(\\alpha + \\beta", allowUnclosedTrailing: true) == true)
+        #expect(MathMarkdownParser.containsMath("价格 $199", allowUnclosedTrailing: true) == false)
+
+        // 4. Multi-line `$$...$$`, `\[...\]`, ```math``` blocks, inline display math splitting & tables
+        let doc = """
+        # 高斯积分
+
+        标准形式如下：
+
+        $$
+        \\int_{-\\infty}^{\\infty} e^{-x^2}\\,dx = \\sqrt{\\pi}
+        $$
+
+        也可以写成 \\[E = mc^2\\] 嵌入段落。
+
+        ```math
+        A = \\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}
+        ```
+
+        | 名称 | 公式 |
+        | --- | --- |
+        | 欧拉公式 | $e^{i\\pi} + 1 = 0$ |
+        """
+        let blocks = MarkdownBlockParser.parse(doc)
+        #expect(blocks.contains(.heading(1, "高斯积分")))
+        #expect(blocks.contains(.mathBlock("\\int_{-\\infty}^{\\infty} e^{-x^2}\\,dx = \\sqrt{\\pi}")))
+        #expect(blocks.contains(.mathBlock("E = mc^2")))
+        #expect(blocks.contains(.mathBlock("A = \\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}")))
+        #expect(blocks.contains(.table([["名称", "公式"], ["欧拉公式", "$e^{i\\pi} + 1 = 0$"]])))
+
+        // 5. Streaming unclosed display math renders cleanly instead of dumping raw backslashes
+        let streamingDoc = "推导中：\n$$\n\\sum_{k=1}^{n} k"
+        let streamingBlocks = MarkdownBlockParser.parse(streamingDoc, isStreaming: true)
+        #expect(streamingBlocks == [.prose("推导中："), .mathBlock("\\sum_{k=1}^{n} k")])
+
+        // 6. LaTeXMathParser AST verification (fractions, nth roots, scripts, cases, matrices, blackboard bold, negation)
+        let fracAST = LaTeXMathParser.parse("\\frac{-b \\pm \\sqrt[3]{x^2 + 1}}{2a}")
+        guard case let .fraction(num, den, hasRule, _) = fracAST else {
+            Issue.record("Expected top-level .fraction AST")
+            return
+        }
+        #expect(hasRule == true)
+        #expect(den == .group([.number("2"), .variable("a")]))
+        if case let .group(numItems) = num {
+            #expect(numItems.contains(where: { if case .sqrt(index: .number("3"), radicand: _) = $0 { return true }; return false }))
+        } else {
+            Issue.record("Expected numerator group")
+        }
+
+        let casesAST = LaTeXMathParser.parse("\\begin{cases} x^2 & x \\ge 0 \\\\ -x & x < 0 \\end{cases}")
+        guard case let .matrix(kind, rows) = casesAST else {
+            Issue.record("Expected .matrix(.cases)")
+            return
+        }
+        #expect(kind == .cases)
+        #expect(rows.count == 2)
+        #expect(rows[0].count == 2)
+
+        let setAST = LaTeXMathParser.parse("x \\not\\in \\mathbb{R}")
+        #expect(setAST == .group([.variable("x"), .symbol("∉", .relation), .text("ℝ", .blackboard)]))
+    }
+
+    @Test("ConversationDiskStore supports incremental per-conversation writes, fault-tolerant loading, partial-migration retry, and corrupt-index recovery")
+    func conversationDiskStoreTests() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dsh-conv-store-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let store = ConversationDiskStore(directoryURL: tmpDir)
+
+        // 1. Corrupted legacy array: recovers valid elements to disk, yet returns `migratedFromLegacy == false` so legacy snapshot is preserved!
+        let validA = ChatConversation(id: "conv-a", title: "会话 A", messages: [ChatMessage(role: .user, content: "你好 A")])
+        let validB = ChatConversation(id: "conv-b", title: "会话 B", messages: [ChatMessage(role: .user, content: "你好 B")])
+        let encA = String(data: try JSONEncoder().encode(validA), encoding: .utf8)!
+        let encB = String(data: try JSONEncoder().encode(validB), encoding: .utf8)!
+        let mixedLegacyJSON = "[\(encA), {\"broken\": true}, \(encB)]"
+
+        let lossyMigrated = store.loadAll(legacyUserDefaultsData: Data(mixedLegacyJSON.utf8))
+        #expect(lossyMigrated.migratedFromLegacy == false)
+        #expect(lossyMigrated.conversations.map(\.id) == ["conv-a", "conv-b"])
+
+        // 1b. Clean legacy array with a blocked target path for conv-b -> MUST NOT report migratedFromLegacy == true;
+        // once unblocked, idempotent retry completes and passes read-back verification!
+        let retryDir = tmpDir.appendingPathComponent("partial-retry", isDirectory: true)
+        let retryStore = ConversationDiskStore(directoryURL: retryDir)
+        try FileManager.default.createDirectory(at: retryDir, withIntermediateDirectories: true)
+        // Create a directory at conv-b's file URL so atomic write to conv-b fails!
+        let obstacleURL = retryStore.fileURL(for: "conv-b")
+        try FileManager.default.createDirectory(at: obstacleURL, withIntermediateDirectories: true)
+        let cleanLegacyData = try JSONEncoder().encode([validA, validB])
+
+        let partialMig = retryStore.loadAll(legacyUserDefaultsData: cleanLegacyData)
+        #expect(partialMig.migratedFromLegacy == false, "Partial write failure MUST preserve legacy snapshot")
+        #expect(partialMig.conversations.map(\.id) == ["conv-a", "conv-b"])
+
+        // Clear obstacle and retry idempotently
+        try FileManager.default.removeItem(at: obstacleURL)
+        let completedMig = retryStore.loadAll(legacyUserDefaultsData: cleanLegacyData)
+        #expect(completedMig.migratedFromLegacy == true)
+        #expect(completedMig.conversations.map(\.id) == ["conv-a", "conv-b"])
+
+        // 1c. Corrupting index.json MUST recover all valid conv-*.json files and rebuild index.json!
+        let indexURL = retryDir.appendingPathComponent("index.json")
+        try Data("{corrupted index json".utf8).write(to: indexURL, options: .atomic)
+        let recoveredFromCorruptIndex = retryStore.loadAll()
+        #expect(Set(recoveredFromCorruptIndex.conversations.map(\.id)) == Set(["conv-a", "conv-b"]))
+
+        // 1d. Lightweight startup load hydrates active conversation immediately and leaves rest as lazy shells
+        let startup = retryStore.loadForStartup()
+        #expect(startup.conversations.count == 2)
+        #expect(startup.conversations[0].messages.count == 1)
+        #expect(startup.unhydratedIds.count == 1)
+
+        // 2. Incremental single-conversation update + delete
+        var updatedB = validB
+        updatedB.messages.append(ChatMessage(role: .assistant, content: "增量写入回复"))
+        store.saveConversationAsync(updatedB, orderedIds: ["conv-b", "conv-a"])
+        store.flush()
+
+        let reloaded = store.loadAll()
+        #expect(reloaded.migratedFromLegacy == false)
+        #expect(reloaded.conversations.map(\.id) == ["conv-b", "conv-a"])
+        #expect(reloaded.conversations[0].messages.count == 2)
+
+        // 3. Fault isolation: corrupting conv-a on disk must NOT break loading conv-b
+        try Data("{corrupted json".utf8).write(to: store.fileURL(for: "conv-a"), options: .atomic)
+        let partial = store.loadAll()
+        #expect(partial.conversations.map(\.id) == ["conv-b"])
+
+        // 4. Delete removes the file and updates index
+        store.deleteConversationAsync(id: "conv-a", orderedIds: ["conv-b"])
+        store.flush()
+        #expect(!FileManager.default.fileExists(atPath: store.fileURL(for: "conv-a").path))
+        #expect(store.loadAll().conversations.map(\.id) == ["conv-b"])
+    }
+
+    @Test("MarkdownBlockParser.splitStablePrefixAndTail preserves exact equivalence and protects open fences and math blocks")
+    func markdownIncrementalSplitTests() {
+        // 1. Multi-block document with code fence, display math, lists, and active tail
+        let fullDoc = """
+        # 标题一
+
+        第一段包含行内公式 $E = mc^2$ 和普通文字。
+
+        ```swift
+        func greet() {
+
+            print("blank line inside code fence")
+        }
+        ```
+
+        $$
+        \\int_0^1 x^2\\,dx
+
+        = \\frac{1}{3}
+        $$
+
+        - 列表项一
+        - 列表项二
+
+        正在流式输出的最后一段 $a^2 + b^2
+        """
+
+        let (stable, tail) = MarkdownBlockParser.splitStablePrefixAndTail(fullDoc)
+        #expect(!stable.isEmpty)
+        #expect(tail.contains("正在流式输出的最后一段"))
+        #expect(stable + tail == fullDoc)
+
+        let incrementalBlocks = MarkdownBlockParser.parse(stable, isStreaming: false)
+            + MarkdownBlockParser.parse(tail, isStreaming: true)
+        let fullBlocks = MarkdownBlockParser.parse(fullDoc, isStreaming: true)
+        #expect(incrementalBlocks == fullBlocks)
+
+        // 2. Open code fence containing a blank line must NOT be split in the middle
+        let openFence = "前言\n\n```python\ndef f():\n\n    return 1"
+        let (fStable, fTail) = MarkdownBlockParser.splitStablePrefixAndTail(openFence)
+        #expect(fStable == "前言\n\n")
+        #expect(fTail.hasPrefix("```python"))
+        #expect(
+            MarkdownBlockParser.parse(fStable, isStreaming: false) + MarkdownBlockParser.parse(fTail, isStreaming: true)
+            == MarkdownBlockParser.parse(openFence, isStreaming: true)
+        )
+
+        // 3. Open multi-line display math `$$` containing a blank line must NOT be split inside the math block
+        let openMath = "说明文字\n\n$$\nx = 1\n\ny = 2"
+        let (mStable, mTail) = MarkdownBlockParser.splitStablePrefixAndTail(openMath)
+        #expect(mStable == "说明文字\n\n")
+        #expect(mTail.hasPrefix("$$"))
+    }
+
+    @Test("Voice pack catalog isolates SenseVoice ASR from TTS engines and validates file integrity")
+    func voicePackIsolationAndIntegrityTests() throws {
+        let asr = OnDeviceVoiceModelCatalog.senseVoiceMultilingualASR
+        #expect(asr.isASRPack == true)
+        #expect(asr.engine == .system)
+        #expect(OnDeviceVoiceModelCatalog.kokoroZhEn.isASRPack == false)
+        #expect(OnDeviceVoiceModelCatalog.zipVoiceZhEn.isASRPack == false)
+        #expect(OnDeviceVoiceModelCatalog.omniVoiceQ4.isASRPack == false)
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dsh-voice-check-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let syntheticPack = OnDeviceVoiceModelPack(
+            id: "test-pack",
+            name: "Test Pack",
+            subtitleZh: "测试语音包",
+            engine: .onDeviceOmniVoice,
+            sizeLabel: "200 KB",
+            totalBytes: 200_000,
+            minRamGB: 4,
+            supportsCloning: false,
+            supportsVoiceDesign: false,
+            licenseId: "Apache-2.0",
+            requiresNonCommercialConsent: false,
+            isASRPack: false,
+            files: [
+                OnDeviceVoiceModelFile(relativePath: "weights.gguf", repoId: "r", remotePath: "weights.gguf", approxBytes: 150_000),
+                OnDeviceVoiceModelFile(relativePath: "vocab.txt", repoId: "r", remotePath: "vocab.txt", approxBytes: 100),
+            ]
+        )
+
+        // Empty directory -> fails
+        #expect(syntheticPack.meetsIntegrityCheck(at: tmpDir) == false)
+
+        // Tiny / truncated file with wrong magic -> fails
+        try Data("NOTG".utf8).write(to: tmpDir.appendingPathComponent("weights.gguf"))
+        try Data("ok".utf8).write(to: tmpDir.appendingPathComponent("vocab.txt"))
+        #expect(syntheticPack.meetsIntegrityCheck(at: tmpDir) == false)
+
+        // Valid size (>= 90% of 150KB) but bad GGUF magic -> fails
+        var badMagicPayload = Data(repeating: 0x11, count: 145_000)
+        try badMagicPayload.write(to: tmpDir.appendingPathComponent("weights.gguf"))
+        #expect(syntheticPack.meetsIntegrityCheck(at: tmpDir) == false)
+
+        // Valid size AND valid GGUF magic -> passes!
+        badMagicPayload[0] = 0x47
+        badMagicPayload[1] = 0x47
+        badMagicPayload[2] = 0x55
+        badMagicPayload[3] = 0x46
+        try badMagicPayload.write(to: tmpDir.appendingPathComponent("weights.gguf"))
+        #expect(syntheticPack.meetsIntegrityCheck(at: tmpDir) == true)
+    }
+
+    @Test("AutomationScheduleEvaluator honors exact onceDate, daily wallTime, ISO weekdays, and prevents premature runs")
+    func automationScheduleEvaluatorTests() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+
+        func makeDate(_ y: Int, _ m: Int, _ d: Int, _ h: Int, _ min: Int) -> Date {
+            cal.date(from: DateComponents(year: y, month: m, day: d, hour: h, minute: min, second: 0))!
+        }
+
+        // 1. Regression for Audit #11: `.once` scheduled 7 days in the future MUST NOT be due now!
+        let now = makeDate(2026, 6, 1, 10, 0) // Monday (ISO 1)
+        let sevenDaysLater = makeDate(2026, 6, 8, 9, 0)
+        let futureOnceTask = AutomationTaskItem(
+            title: "7天后执行",
+            prompt: "report",
+            providerId: "p1",
+            model: "m1",
+            schedule: .once,
+            wallTime: "09:00",
+            onceDate: sevenDaysLater,
+            createdAt: now
+        )
+        #expect(AutomationScheduleEvaluator.isDue(futureOnceTask, lastRunAt: nil, now: now, calendar: cal) == false)
+        #expect(AutomationScheduleEvaluator.isDue(futureOnceTask, lastRunAt: nil, now: makeDate(2026, 6, 8, 8, 59), calendar: cal) == false)
+        #expect(AutomationScheduleEvaluator.isDue(futureOnceTask, lastRunAt: nil, now: makeDate(2026, 6, 8, 9, 0), calendar: cal) == true)
+        // Once it has run, it must NEVER run again
+        #expect(AutomationScheduleEvaluator.isDue(futureOnceTask, lastRunAt: makeDate(2026, 6, 8, 9, 1), now: makeDate(2026, 6, 9, 9, 0), calendar: cal) == false)
+
+        // 2. `.daily` honors wallTime and prevents duplicate runs on the same day
+        let dailyTask = AutomationTaskItem(
+            title: "每日简报",
+            prompt: "brief",
+            providerId: "p1",
+            model: "m1",
+            schedule: .daily,
+            wallTime: "14:30",
+            createdAt: makeDate(2026, 6, 1, 10, 0)
+        )
+        #expect(AutomationScheduleEvaluator.isDue(dailyTask, lastRunAt: nil, now: makeDate(2026, 6, 1, 14, 29), calendar: cal) == false)
+        #expect(AutomationScheduleEvaluator.isDue(dailyTask, lastRunAt: nil, now: makeDate(2026, 6, 1, 14, 30), calendar: cal) == true)
+        #expect(AutomationScheduleEvaluator.isDue(dailyTask, lastRunAt: makeDate(2026, 6, 1, 14, 31), now: makeDate(2026, 6, 1, 23, 59), calendar: cal) == false)
+        #expect(AutomationScheduleEvaluator.isDue(dailyTask, lastRunAt: makeDate(2026, 6, 1, 14, 31), now: makeDate(2026, 6, 2, 14, 30), calendar: cal) == true)
+
+        // 3. `.weekly` respects ISO weekdays (3 = Wednesday)
+        let weeklyTask = AutomationTaskItem(
+            title: "周三复盘",
+            prompt: "review",
+            providerId: "p1",
+            model: "m1",
+            schedule: .weekly,
+            wallTime: "09:00",
+            weekdays: [3],
+            createdAt: makeDate(2026, 6, 1, 8, 0) // Monday
+        )
+        #expect(AutomationScheduleEvaluator.isDue(weeklyTask, lastRunAt: nil, now: makeDate(2026, 6, 2, 10, 0), calendar: cal) == false) // Tuesday
+        #expect(AutomationScheduleEvaluator.isDue(weeklyTask, lastRunAt: nil, now: makeDate(2026, 6, 3, 8, 59), calendar: cal) == false) // Wed 08:59
+        #expect(AutomationScheduleEvaluator.isDue(weeklyTask, lastRunAt: nil, now: makeDate(2026, 6, 3, 9, 0), calendar: cal) == true)   // Wed 09:00
+        #expect(AutomationScheduleEvaluator.isDue(weeklyTask, lastRunAt: makeDate(2026, 6, 3, 9, 1), now: makeDate(2026, 6, 4, 9, 0), calendar: cal) == false)
+
+        // 4. `.interval` and `.manual`
+        let intervalTask = AutomationTaskItem(
+            title: "每30分钟检查",
+            prompt: "check",
+            providerId: "p1",
+            model: "m1",
+            schedule: .interval,
+            intervalMinutes: 30,
+            createdAt: now
+        )
+        #expect(AutomationScheduleEvaluator.isDue(intervalTask, lastRunAt: nil, now: now.addingTimeInterval(29 * 60), calendar: cal) == false)
+        #expect(AutomationScheduleEvaluator.isDue(intervalTask, lastRunAt: nil, now: now.addingTimeInterval(30 * 60), calendar: cal) == true)
+
+        let manualTask = AutomationTaskItem(title: "手动", prompt: "m", providerId: "p1", model: "m1", schedule: .manual, createdAt: now)
+        #expect(AutomationScheduleEvaluator.isDue(manualTask, lastRunAt: nil, now: now.addingTimeInterval(999_999), calendar: cal) == false)
+        #expect(AutomationScheduleEvaluator.nextScheduledDate(for: manualTask, lastRunAt: nil, after: now, calendar: cal) == nil)
+    }
+
+    @Test("GGUFIntegrityValidator and ResumableChunkedFileDownloader verify Content-Range, chunked resume, and GGUF magic")
+    func ggufIntegrityAndResumableDownloadTests() async throws {
+        // 1. Content-Range parsing & offset match
+        let okRange = try #require(GGUFIntegrityValidator.validateContentRange(header: "bytes 100-199/200", expectedStart: 100))
+        #expect(okRange.isResumableMatch == true)
+        #expect(okRange.totalBytes == 200)
+
+        let badStart = try #require(GGUFIntegrityValidator.validateContentRange(header: "bytes 0-199/200", expectedStart: 100))
+        #expect(badStart.isResumableMatch == false)
+
+        #expect(GGUFIntegrityValidator.validateContentRange(header: "items 0-10/20", expectedStart: 0) == nil)
+
+        // 2. End-to-end chunked download & HTTP 206 resume using URLProtocol mock
+        let fullPayload = Data("GGUF".utf8) + Data((0..<4096).map { UInt8($0 % 251) })
+
+        final class MockChunkedURLProtocol: URLProtocol, @unchecked Sendable {
+            nonisolated(unsafe) static var payload = Data()
+            nonisolated(unsafe) static var forceMismatchedContentRange = false
+
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+            override func startLoading() {
+                guard let url = request.url else { return }
+                let data = Self.payload
+                if let rangeHeader = request.value(forHTTPHeaderField: "Range"),
+                   rangeHeader.hasPrefix("bytes="),
+                   let start = Int(rangeHeader.dropFirst(6).split(separator: "-").first ?? "") {
+                    let slice = data.subdata(in: start..<data.count)
+                    let cr = Self.forceMismatchedContentRange
+                        ? "bytes 0-\(data.count - 1)/\(data.count)"
+                        : "bytes \(start)-\(data.count - 1)/\(data.count)"
+                    let resp = HTTPURLResponse(
+                        url: url,
+                        statusCode: 206,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: [
+                            "Content-Range": cr,
+                            "Content-Length": "\(slice.count)",
+                        ]
+                    )!
+                    client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+                    // Emit in multiple chunks to verify chunked delegate writes
+                    let mid = slice.count / 2
+                    client?.urlProtocol(self, didLoad: slice.prefix(mid))
+                    client?.urlProtocol(self, didLoad: slice.suffix(from: mid))
+                    client?.urlProtocolDidFinishLoading(self)
+                } else {
+                    let resp = HTTPURLResponse(
+                        url: url,
+                        statusCode: 200,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: ["Content-Length": "\(data.count)"]
+                    )!
+                    client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocol(self, didLoad: data)
+                    client?.urlProtocolDidFinishLoading(self)
+                }
+            }
+
+            override func stopLoading() {}
+        }
+
+        MockChunkedURLProtocol.payload = fullPayload
+        MockChunkedURLProtocol.forceMismatchedContentRange = false
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockChunkedURLProtocol.self]
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dsh-gguf-dl-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let partURL = tmpDir.appendingPathComponent("model.gguf.part")
+        // Seed first 512 bytes to exercise HTTP 206 resume
+        try fullPayload.prefix(512).write(to: partURL)
+
+        let resumed = try await ResumableChunkedFileDownloader.download(
+            from: URL(string: "https://mock.local/model.gguf")!,
+            to: partURL,
+            expectedCatalogBytes: Int64(fullPayload.count),
+            sessionConfiguration: config,
+            onProgress: { _, _ in }
+        )
+        #expect(resumed.bytesReceived == Int64(fullPayload.count))
+        #expect(resumed.serverExpectedTotalBytes == Int64(fullPayload.count))
+        #expect(try Data(contentsOf: partURL) == fullPayload)
+        #expect(
+            GGUFIntegrityValidator.validateDownloadedFile(
+                at: partURL,
+                expectedTotalBytes: resumed.serverExpectedTotalBytes,
+                minimumCatalogBytes: Int64(fullPayload.count),
+                requireGGUFMagic: true
+            ) == true
+        )
+
+        // Mismatched Content-Range on 206 MUST fail cleanly instead of corrupting the .part file!
+        let badPartURL = tmpDir.appendingPathComponent("bad-range.gguf.part")
+        try fullPayload.prefix(512).write(to: badPartURL)
+        MockChunkedURLProtocol.forceMismatchedContentRange = true
+        var threwRangeError = false
+        do {
+            _ = try await ResumableChunkedFileDownloader.download(
+                from: URL(string: "https://mock.local/model.gguf")!,
+                to: badPartURL,
+                expectedCatalogBytes: Int64(fullPayload.count),
+                sessionConfiguration: config,
+                onProgress: { _, _ in }
+            )
+        } catch ResumableDownloadError.invalidContentRange {
+            threwRangeError = true
+        }
+        #expect(threwRangeError == true)
+    }
+
+    @Test("SafeFileImporter blocks self-deletion, refuses directory replacement, and atomically protects existing files")
+    func safeFileImporterTests() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("dsh-safe-import-\(UUID().uuidString)", isDirectory: true)
+        let srcDir = root.appendingPathComponent("src", isDirectory: true)
+        let dstDir = root.appendingPathComponent("dst", isDirectory: true)
+        try fm.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: dstDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        // 1. Importing a file onto itself MUST be a safe no-op (original file preserved!)
+        let demoURL = dstDir.appendingPathComponent("demo.txt")
+        try Data("original-demo".utf8).write(to: demoURL)
+        let selfResult = try SafeFileImporter.importFile(from: demoURL, into: dstDir)
+        #expect(selfResult.wasSameFile == true)
+        #expect(try String(contentsOf: demoURL, encoding: .utf8) == "original-demo")
+
+        // 2. Importing a regular file with same name as an existing directory MUST fail and preserve directory contents!
+        let existingArchiveDir = dstDir.appendingPathComponent("archive", isDirectory: true)
+        try fm.createDirectory(at: existingArchiveDir, withIntermediateDirectories: true)
+        let markerURL = existingArchiveDir.appendingPathComponent("marker.txt")
+        try Data("keep-me".utf8).write(to: markerURL)
+
+        let regularArchiveFile = srcDir.appendingPathComponent("archive")
+        try Data("not-a-dir".utf8).write(to: regularArchiveFile)
+        var threwDirError = false
+        do {
+            _ = try SafeFileImporter.importFile(from: regularArchiveFile, into: dstDir, policy: .atomicOverwrite)
+        } catch SafeFileImportError.cannotReplaceDirectory {
+            threwDirError = true
+        }
+        #expect(threwDirError == true)
+        #expect(try String(contentsOf: markerURL, encoding: .utf8) == "keep-me")
+
+        // 3. Same-name regular file defaults to unique sibling copy (`demo (2).txt`) leaving original untouched
+        let secondDemo = srcDir.appendingPathComponent("demo.txt")
+        try Data("second-demo".utf8).write(to: secondDemo)
+        let uniqueRes = try SafeFileImporter.importFile(from: secondDemo, into: dstDir)
+        #expect(uniqueRes.renamedFromCollision == true)
+        #expect(uniqueRes.finalFileName == "demo (2).txt")
+        #expect(try String(contentsOf: demoURL, encoding: .utf8) == "original-demo")
+        #expect(try String(contentsOf: uniqueRes.destinationURL, encoding: .utf8) == "second-demo")
+
+        // 4. Atomic overwrite failure in staged validation MUST keep original intact and leave zero .tmp files!
+        var threwValidation = false
+        do {
+            _ = try SafeFileImporter.importFile(
+                from: secondDemo,
+                into: dstDir,
+                policy: .atomicOverwrite,
+                validateStaged: { _ in throw SafeFileImportError.validationFailed("forced failure") }
+            )
+        } catch SafeFileImportError.validationFailed {
+            threwValidation = true
+        }
+        #expect(threwValidation == true)
+        #expect(try String(contentsOf: demoURL, encoding: .utf8) == "original-demo")
+        let leftovers = try fm.contentsOfDirectory(atPath: dstDir.path).filter { $0.hasSuffix(".tmp") }
+        #expect(leftovers.isEmpty)
+    }
+
+    @Test("ResumableChunkedFileDownloader returns immediately with CancellationError when pre-cancelled")
+    func downloaderPreCancellationDoesNotHang() async throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dsh-dl-cancel-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let partURL = tmpDir.appendingPathComponent("cancelled.gguf.part")
+
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let task = Task {
+            try await ResumableChunkedFileDownloader.download(
+                from: URL(string: "https://127.0.0.1:1/never.gguf")!,
+                to: partURL,
+                onProgress: { _, _ in }
+            )
+        }
+        task.cancel()
+
+        var gotCancellation = false
+        do {
+            _ = try await task.value
+        } catch is CancellationError {
+            gotCancellation = true
+        }
+        let elapsed = CFAbsoluteTimeGetCurrent() - t0
+        #expect(gotCancellation == true)
+        #expect(elapsed < 1.0, "Pre-cancelled download MUST complete promptly without hanging")
+    }
+
+    @Test("MarkdownBlockParser.StreamingCursor matches one-shot parsing across zero-blank-line prose, huge code fences, and display math")
+    func incrementalMarkdownStreamingCursorTests() {
+        let samples: [String] = [
+            // 1. Mixed headings, lists, blockquotes, tables, code fence, and multi-line display math
+            """
+            # 标题一
+            普通首段 $E=mc^2$
+            - 列表一
+            - 列表二
+            1. 编号一
+            > 引用第一行
+            > 引用第二行
+            | 列A | 列B |
+            | --- | --- |
+            | 1 | 2 |
+            ```swift
+            let x = 1
+
+            print(x)
+            ```
+            $$
+            \\int_0^1 x^2\\,dx
+            = \\frac{1}{3}
+            $$
+            收尾一段
+            """,
+            // 2. 6,000+ character zero-blank-line prose + math
+            (0..<150).map { "第\($0)行连续正文不含空行包含公式 $a_{\($0)} = b_{\($0)} + 1$ 与中文说明文本内容。" }.joined(separator: "\n"),
+            // 3. 24,000+ character unclosed-then-closed giant code fence
+            "```python\n" + (0..<400).map { "value_\($0) = compute_tensor_block(idx=\($0), scale=1.25)  # long code line padding 0123456789" }.joined(separator: "\n") + "\n```\n\n完成。",
+        ]
+
+        for doc in samples {
+            var cursor = MarkdownBlockParser.StreamingCursor()
+            var built = ""
+            let step = max(24, doc.count / 40)
+            var idx = doc.startIndex
+            while idx < doc.endIndex {
+                let next = doc.index(idx, offsetBy: step, limitedBy: doc.endIndex) ?? doc.endIndex
+                built.append(contentsOf: doc[idx..<next])
+                _ = cursor.update(with: built, isStreaming: true)
+                idx = next
+            }
+            let streamedFinal = cursor.update(with: doc, isStreaming: false)
+            let oneShotFinal = MarkdownBlockParser.parse(doc, isStreaming: false)
+            #expect(streamedFinal == oneShotFinal)
+        }
+    }
+
+    @Test("MathMarkdownParser handles spaced $ math, bare LaTeX commands/environments, currency guards, and pipe tables with math |x|")
+    func spacedBareMathAndEnhancedTableTests() {
+        // 1. Spaced single-dollar math renders cleanly while currency stays literal
+        let spaced = MathMarkdownParser.parseInlineSegments("解 $ x^2 + y^2 = r^2 $ 和 $ \\frac{1}{2} $")
+        #expect(spaced.contains(.inlineMath("x^2 + y^2 = r^2")))
+        #expect(spaced.contains(.inlineMath("\\frac{1}{2}")))
+        #expect(MathMarkdownParser.containsMath("价格 $50 to $100 之间") == false)
+        #expect(MathMarkdownParser.containsMath("预算 $ 100 per item $") == false)
+
+        // 2. Bare LaTeX environments & commands in composer / user bubble mode
+        let bareFrac = MathMarkdownParser.parseInlineSegments("请帮我化简 \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a} 的结果", detectBareLaTeX: true)
+        #expect(bareFrac.contains { if case let .inlineMath(m) = $0 { return m.contains("\\frac") }; return false })
+        #expect(MathMarkdownParser.containsMath("求 x^{2} + y^{2} = r^{2} 的导数", detectBareLaTeX: true) == true)
+        #expect(MathMarkdownParser.containsMath("代码块 `\\frac{1}{2}` 不应渲染", detectBareLaTeX: true) == false)
+
+        let bareCases = MathMarkdownParser.parseInlineSegments(
+            "分段函数：\\begin{cases} x^2 & x \\ge 0 \\\\ -x & x < 0 \\end{cases}",
+            detectBareLaTeX: true
+        )
+        #expect(bareCases.contains { if case let .displayMath(m) = $0 { return m.hasPrefix("\\begin{cases}") }; return false })
+
+        // 3. Pipe tables without outer pipes, short separators, and `$|x| \le 1$` inside cells
+        let tableMD = """
+        表达式 | 含义 | 取值
+        -- | :---: | --:
+        $|x| \\le 1$ | 绝对值不等式 | 100%
+        `a | b` | 按位或 | 42
+        """
+        let oneShot = MarkdownBlockParser.parse(tableMD, isStreaming: false)
+        var cursor = MarkdownBlockParser.StreamingCursor()
+        let streamed = cursor.update(with: tableMD, isStreaming: false)
+        #expect(oneShot == streamed)
+        #expect(oneShot == [
+            .table([
+                ["表达式", "含义", "取值"],
+                ["$|x| \\le 1$", "绝对值不等式", "100%"],
+                ["`a | b`", "按位或", "42"],
+            ])
+        ])
+    }
+
+    @Test("Round-3 P0-2: ConversationDiskStore body write failure never publishes ghost index entry")
+    func conversationDiskStoreBodyWriteFailureDoesNotPublishGhostIndex() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("dsh-conv-fail-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        let store = ConversationDiskStore(directoryURL: dir)
+        let conv = ChatConversation(
+            id: "blocked-conv-1",
+            title: "Will Fail Write",
+            messages: [ChatMessage(role: .user, content: "hello")],
+            updatedAt: Date()
+        )
+        // Block the target conv-*.json file path with a directory so atomic write fails deterministically
+        let targetURL = store.fileURL(for: conv.id)
+        try fm.createDirectory(at: targetURL, withIntermediateDirectories: true)
+
+        var threwSync = false
+        do {
+            try store.saveConversationSync(conv, orderedIds: [conv.id])
+        } catch {
+            threwSync = true
+        }
+        #expect(threwSync == true)
+
+        let batch = store.saveConversationsSync([conv], orderedIds: [conv.id])
+        #expect(batch.savedIds.isEmpty)
+        #expect(batch.failedIds == [conv.id])
+
+        store.saveConversationAsync(conv, orderedIds: [conv.id])
+        store.flush()
+
+        let startup = store.loadForStartup()
+        #expect(startup.conversations.isEmpty)
+        #expect(startup.unhydratedIds.isEmpty)
+        #expect(store.loadAll().conversations.isEmpty)
+    }
+
+    @Test("Round-3 P1-1: Tombstones stop deleted legacy chats from resurrecting and evolved on-disk chats pass read-back")
+    func conversationDiskStoreDeletedLegacyTombstoneAndEvolvedMigration() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("dsh-conv-tomb-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        // Part A: Partially corrupted legacy array -> retained snapshot + explicit delete MUST NEVER resurrect
+        let t1 = Date(timeIntervalSince1970: 1_700_000_100)
+        let validA = ChatConversation(
+            id: "legacy-a",
+            title: "历史对话 A",
+            messages: [ChatMessage(role: .user, content: "old A")],
+            updatedAt: t1
+        )
+        let validAData = try JSONEncoder().encode(validA)
+        let validAJSON = String(data: validAData, encoding: .utf8)!
+        let partialCorruptLegacy = Data("[\(validAJSON), {\"broken\": true}]".utf8)
+
+        let storeA = ConversationDiskStore(directoryURL: dir)
+        let firstLoad = storeA.loadAll(legacyUserDefaultsData: partialCorruptLegacy)
+        #expect(firstLoad.migratedFromLegacy == false, "Corrupted element must keep legacy backup unpurged")
+        #expect(firstLoad.conversations.map(\.id) == ["legacy-a"])
+
+        storeA.deleteConversationAsync(id: "legacy-a", orderedIds: [])
+        storeA.flush()
+
+        for _ in 0..<3 {
+            let reloaded = storeA.loadAll(legacyUserDefaultsData: partialCorruptLegacy)
+            #expect(reloaded.conversations.isEmpty, "Explicitly deleted conversation MUST NEVER resurrect from retained legacy backup")
+        }
+
+        // Part B: Evolved on-disk conversation (1 -> 2 messages) merges cleanly with legacy backup and passes read-back
+        let dirB = fm.temporaryDirectory.appendingPathComponent("dsh-conv-evolve-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: dirB, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dirB) }
+
+        let storeB = ConversationDiskStore(directoryURL: dirB)
+        let evolvedA = ChatConversation(
+            id: "legacy-a",
+            title: "历史对话 A (已继续聊)",
+            messages: [
+                ChatMessage(role: .user, content: "old A"),
+                ChatMessage(role: .assistant, content: "new reply A2"),
+            ],
+            updatedAt: Date(timeIntervalSince1970: 1_700_000_500)
+        )
+        try storeB.saveConversationSync(evolvedA, orderedIds: [evolvedA.id])
+
+        let validB = ChatConversation(
+            id: "legacy-b",
+            title: "历史对话 B",
+            messages: [ChatMessage(role: .user, content: "old B")],
+            updatedAt: t1
+        )
+        let cleanLegacyData = try JSONEncoder().encode([validA, validB])
+        let merged = storeB.loadAll(legacyUserDefaultsData: cleanLegacyData)
+        #expect(merged.migratedFromLegacy == true, "Clean legacy migration with newer on-disk record MUST pass read-back")
+        let loadedA = try #require(merged.conversations.first(where: { $0.id == "legacy-a" }))
+        #expect(loadedA.messages.count == 2)
+        #expect(loadedA.messages.last?.content == "new reply A2")
+        #expect(merged.conversations.contains(where: { $0.id == "legacy-b" }))
+    }
+
+    @Test("Round-3 P1-4: StreamingCursor exact prefix guard eliminates cross-conversation bleed and handles zero-newline streams")
+    func streamingCursorIsolatesSimilarMiddleDiffAndZeroNewlineAppend() {
+        let head = String(repeating: "这是完全相同的开头前缀用于验证精确前缀比较不会被误判。", count: 3)
+        let tail = String(repeating: "这是完全相同的结尾后缀用于验证旧启发式缓存键问题。", count: 3)
+        let docA = head + "\n\n核心差异段落：ALPHA_001_FIRST_SESSION\n\n" + tail
+        let docB = head + "\n\n核心差异段落：BRAVO_999_OTHER_SESSION\n\n" + tail
+        #expect(docA.utf8.count == docB.utf8.count)
+
+        var cursor = MarkdownBlockParser.StreamingCursor()
+        let outA = cursor.update(with: docA, isStreaming: true)
+        #expect(outA.description.contains("ALPHA_001_FIRST_SESSION"))
+
+        // Switching to docB with identical head, tail, and length MUST NOT leak docA's committed prefix!
+        let outB = cursor.update(with: docB, isStreaming: true)
+        let finalB = cursor.update(with: docB, isStreaming: false)
+        let expectedB = MarkdownBlockParser.parse(docB, isStreaming: false)
+        #expect(outB == MarkdownBlockParser.parse(docB, isStreaming: true))
+        #expect(finalB == expectedB)
+        #expect(!finalB.description.contains("ALPHA_001_FIRST_SESSION"))
+        #expect(finalB.description.contains("BRAVO_999_OTHER_SESSION"))
+
+        // Zero-newline 8,000-char single-paragraph stream matches one-shot parsing
+        let longSingleLine = String(repeating: "单段无换行长正文测试公式 $x^2+y^2=z^2$。", count: 240)
+        var lineCursor = MarkdownBlockParser.StreamingCursor()
+        var acc = ""
+        var idx = longSingleLine.startIndex
+        while idx < longSingleLine.endIndex {
+            let next = longSingleLine.index(idx, offsetBy: 200, limitedBy: longSingleLine.endIndex) ?? longSingleLine.endIndex
+            acc.append(contentsOf: longSingleLine[idx..<next])
+            _ = lineCursor.update(with: acc, isStreaming: true)
+            idx = next
+        }
+        #expect(lineCursor.update(with: longSingleLine, isStreaming: false) == MarkdownBlockParser.parse(longSingleLine, isStreaming: false))
+    }
+
+    @Test("Round-3 P2-1: Windows drive paths and UNC paths are never misdetected as bare LaTeX math")
+    func windowsAndUNCPathsAreNeverMisdetectedAsBareLaTeX() {
+        let nonMathPaths = [
+            #"请检查日志 C:\log\test.txt 是否存在"#,
+            #"导出报告到 C:\temp\alpha\report.docx 并核对"#,
+            #"读取 D:\sin\cos\data.csv 数据表"#,
+            #"共享目录 \\server\share\alpha\file.txt 可访问"#,
+            #"相对路径 .\log\debug.txt 和 ..\beta\notes.md"#,
+        ]
+        for sample in nonMathPaths {
+            #expect(MathMarkdownParser.containsMath(sample, detectBareLaTeX: true) == false, "Path falsely matched as math: \(sample)")
+            let segs = MathMarkdownParser.parseInlineSegments(sample, detectBareLaTeX: true)
+            #expect(segs == [.text(sample)])
+        }
+
+        // Genuine bare LaTeX expressions still parse as math
+        let realMathSamples = [
+            #"化简 \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}"#,
+            #"设 \alpha + \beta = \gamma 成立"#,
+            #"计算 \log_2(n) + \sin(x) 的极值"#,
+            #"解方程 x^{2} + y^{2} = r^{2}"#,
+        ]
+        for sample in realMathSamples {
+            #expect(MathMarkdownParser.containsMath(sample, detectBareLaTeX: true) == true, "Genuine bare LaTeX failed to match: \(sample)")
+        }
+    }
+
+    @Test("Multi-line bare LaTeX parses as one horizontal display equation and extracts cleanly for photo-style confirmation")
+    func multiLineBareLaTeXHorizontalDisplayAndConfirmationExtraction() throws {
+        let complexPastedFormula = #"""
+        \mathcal{Z}(\alpha,\beta;\gamma,\sigma)
+        \;=\;
+        \frac{1}{\sqrt{2\pi}\,\Gamma\!\left(\tfrac{3}{2}+\gamma\right)}
+        \int_{0}^{\infty}\!\!
+        \frac{e^{-\alpha t}\,J_{0}\!\left(\beta\sqrt{t}\,\right)\,
+        {}_{2}F_{1}\!\left(\gamma,\,1-\gamma;\tfrac{1}{2};\frac{t}{1+t^2}\right)}
+        {\bigl(1+t^2\bigr)^{\sigma}}\;dt
+        \;\cdot\;
+        \sum_{n=1}^{\infty}
+        \frac{(-1)^{n-1}\zeta(n+\sigma)}{n^{\alpha}\binom{2n}{n}}
+        """#
+
+        // 1. Must parse as ONE unified `.displayMath` segment (zero vertical line splits, zero stray `\;=\;` or `!` text!)
+        let segments = MathMarkdownParser.parseInlineSegments(
+            complexPastedFormula,
+            allowUnclosedTrailing: true,
+            detectBareLaTeX: true
+        )
+        #expect(segments.count == 1)
+        guard case let .displayMath(normalized) = segments[0] else {
+            Issue.record("Expected single .displayMath segment, got: \(segments)")
+            return
+        }
+        #expect(!normalized.contains("\n"), "Normalized horizontal display equation must collapse source line breaks")
+        #expect(normalized.contains(#"\;=\;"#))
+        #expect(normalized.contains(#"\int_{0}^{\infty}\!\!"#))
+        #expect(normalized.contains(#"{\bigl(1+t^2\bigr)^{\sigma}}\;dt"#))
+        #expect(normalized.contains(#"\binom{2n}{n}"#))
+
+        // 2. AST parser handles negative space `\!`, `\bigl`/`\bigr`, multi-line `\frac`, and `\binom` with zero stray `!`
+        let ast = LaTeXMathParser.parse(normalized)
+        func containsLiteralBang(_ node: MathNode) -> Bool {
+            switch node {
+            case let .symbol(s, _): return s == "!"
+            case let .group(items): return items.contains(where: containsLiteralBang)
+            case let .fraction(n, d, _, _): return containsLiteralBang(n) || containsLiteralBang(d)
+            case let .sqrt(i, r): return (i.map(containsLiteralBang) ?? false) || containsLiteralBang(r)
+            case let .script(b, sub, sup, _): return containsLiteralBang(b) || (sub.map(containsLiteralBang) ?? false) || (sup.map(containsLiteralBang) ?? false)
+            case let .delimited(_, body, _): return containsLiteralBang(body)
+            case let .accent(_, body): return containsLiteralBang(body)
+            case let .boxed(body): return containsLiteralBang(body)
+            case let .colored(_, body): return containsLiteralBang(body)
+            case let .matrix(_, rows): return rows.contains { $0.contains(where: containsLiteralBang) }
+            default: return false
+            }
+        }
+        #expect(containsLiteralBang(ast) == false, "Escaped negative spaces \\! must parse as .space(-0.16), never literal '!'")
+
+        // 3. Formula attachment extraction clears composer text completely for pasted formulas
+        let extracted = try #require(MathMarkdownParser.extractFormulaAttachment(from: complexPastedFormula))
+        #expect(extracted.remainingText.isEmpty)
+        #expect(extracted.latex == normalized)
+
+        // 4. Formula embedded in prose extracts formula and preserves surrounding question text
+        let mixed = try #require(MathMarkdownParser.extractFormulaAttachment(from: #"帮我化简 \frac{1}{x^2+1} 这个公式"#))
+        #expect(mixed.latex == #"\frac{1}{x^2+1}"#)
+        #expect(mixed.remainingText == "帮我化简 这个公式")
+
+        // 5. ChatMessage backward-compatible Codable decoding with & without attachedFormulas
+        let msg = ChatMessage(
+            role: .user,
+            content: "请问收敛条件是什么？",
+            attachedFormulas: [AttachedFormula(latex: extracted.latex)]
+        )
+        let encoded = try JSONEncoder().encode(msg)
+        let decoded = try JSONDecoder().decode(ChatMessage.self, from: encoded)
+        #expect(decoded.attachedFormulas.count == 1)
+        #expect(decoded.attachedFormulas[0].latex == extracted.latex)
+
+        let legacyJSON = #"{"id":"m1","role":"user","content":"hi","createdAt":0}"#
+        let legacyDecoded = try JSONDecoder().decode(ChatMessage.self, from: Data(legacyJSON.utf8))
+        #expect(legacyDecoded.attachedFormulas.isEmpty)
     }
 }

@@ -13,3 +13,5 @@ local.properties
 *.keystore
 signing.properties
 *.log
+
+iosApp/Frameworks/*.xcframework/
