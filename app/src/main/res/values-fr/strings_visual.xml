@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="visual_title">Secours visuel facultatif</string>
+    <string name="visual_help">Par défaut, seuls les nœuds d’accessibilité sont lus. Une fois le mode visuel activé et autorisé par le système, l’IA ne capture l’écran qu’à la demande d’observation et envoie une image temporaire à votre fournisseur de modèle local actuel, sans envoi continu. Les écrans de connexion, mots de passe, codes OTP, paiements et écrans protégés ou ambigus sont refusés. Les images ne sont jamais enregistrées dans l’historique ni exportées. La fin, l’arrêt, le verrouillage ou la révocation met fin à la session ; une nouvelle autorisation sera requise. Effectuez manuellement les cibles purement visuelles si aucune action sémantique sûre n’est disponible.</string>
+    <string name="visual_need_phone_consent">Activez d’abord le contrôle du téléphone dans le panneau de conversation avec Accès complet ou Auto et un fournisseur compatible OpenAI.</string>
+    <string name="visual_enabled">Visuel autorisé · en attente d’observation à la demande</string>
+    <string name="visual_disabled">Visuel désactivé · accessibilité uniquement</string>
+    <string name="visual_enable_action">Autoriser cette session visuelle</string>
+    <string-array name="phone_observation_modes">
+        <item>Accessibilité</item>
+        <item>Visuel</item>
+        <item>Hybride</item>
+    </string-array>
+</resources>

@@ -2,6 +2,8 @@
 .kotlin/
 .idea/
 **/build/
+**/.cxx/
+**/.externalNativeBuild/
 **/.build/
 **/.swiftpm/
 **/xcuserdata/
@@ -12,6 +14,7 @@ local.properties
 *.jks
 *.keystore
 signing.properties
+.secrets/
 *.log
 
 iosApp/Frameworks/*.xcframework/

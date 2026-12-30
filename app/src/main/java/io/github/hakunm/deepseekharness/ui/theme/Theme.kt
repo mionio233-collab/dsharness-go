@@ -21,6 +21,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.hakunm.deepseekharness.R
+import io.github.neoruaa.glasmio.core.GlassAppearance
+import io.github.neoruaa.glasmio.core.GlasmioTheme
+import io.github.neoruaa.glasmio.core.defaultGlassColors
 
 /**
  * 主题入口。
@@ -56,7 +59,7 @@ private fun m3Light(c: DswColors) = lightColorScheme(
     surfaceBright = androidx.compose.ui.graphics.Color.White,
     surfaceContainerLowest = androidx.compose.ui.graphics.Color.White,
     surfaceContainerLow = androidx.compose.ui.graphics.Color(0xFFF9FAFB),
-    surfaceContainer = c.bgModule,
+    surfaceContainer = androidx.compose.ui.graphics.Color(0xFFFCFDFE),
     surfaceContainerHigh = androidx.compose.ui.graphics.Color(0xFFF1F3F5),
     surfaceContainerHighest = androidx.compose.ui.graphics.Color(0xFFEBEEF2),
     inverseSurface = c.labelPrimary,
@@ -176,23 +179,139 @@ fun DeepSeekHarnessTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    val dsw = if (darkTheme) DswDarkColors else DswLightColors
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val appearanceStore = remember { AppearanceStore.get(context) }
+    val appearance by appearanceStore.state.collectAsState()
+    val effectiveDark = appearance.resolveDarkTheme(darkTheme)
+
+    val plugins = remember { io.github.hakunm.deepseekharness.plugins.GoPluginStore.get(context) }
+    val pluginState by plugins.state.collectAsState()
+    val activePlugins = pluginState.active()
+    val theme = activePlugins.firstNotNullOfOrNull { it.theme }
+    val glassPlugin = activePlugins.firstNotNullOfOrNull { it.glassPreset }
+    val hasDynamicBackdrop = !appearance.slimMode && activePlugins.any { it.background != null }
+
+    val capabilities = remember { io.github.hakunm.deepseekharness.data.AndroidPlatformBridge.capabilities() }
+    val systemReduceMotion = remember(context) { AppearanceStore.systemPrefersReducedMotion(context) }
+
+    val builtInTheme = remember(appearance.selectedThemeId) {
+        io.github.hakunm.deepseekharness.shared.design.DswBuiltInThemes.findById(appearance.selectedThemeId)
+    }
+    val builtInGlass = builtInTheme.glassOverride
+    val activeAccent = remember(appearance.accentSource, appearance.accentPresetId, appearance.customAccentArgb, context) {
+        DshAccent.resolve(
+            source = appearance.accentSource,
+            presetId = appearance.accentPresetId,
+            customColorArgb = appearance.customAccentArgb,
+            context = context,
+        )
+    }
+    val activeTileStyle = remember(appearance.tileStyleId) {
+        DshTileStyle.fromId(appearance.tileStyleId)
+    }
+
+    val glassEnv = remember(
+        appearance, effectiveDark, glassPlugin, hasDynamicBackdrop, capabilities, systemReduceMotion, builtInTheme, activeAccent, activeTileStyle,
+    ) {
+        io.github.hakunm.deepseekharness.ui.glass.GlassEnvironment(
+            selectedThemeId = appearance.selectedThemeId,
+            themePreset = appearance.themePreset,
+            intensity = appearance.glassIntensity,
+            renderTier = capabilities.maxGlassRenderTier,
+            isLight = !effectiveDark,
+            slimMode = appearance.slimMode,
+            reduceMotion = appearance.reduceMotion || systemReduceMotion,
+            reduceTransparency = appearance.reduceTransparency,
+            hasDynamicBackdrop = hasDynamicBackdrop,
+            pluginOverride = glassPlugin?.toSharedOverride(),
+            pluginTintLight = (glassPlugin?.tintLight ?: builtInGlass?.tintLightHex)?.let { io.github.hakunm.deepseekharness.ui.pluginColor(it) },
+            pluginTintDark = (glassPlugin?.tintDark ?: builtInGlass?.tintDarkHex)?.let { io.github.hakunm.deepseekharness.ui.pluginColor(it) },
+            pluginRimLight = (glassPlugin?.rimLight ?: builtInGlass?.rimLightHex)?.let { io.github.hakunm.deepseekharness.ui.pluginColor(it) },
+            pluginRimDark = (glassPlugin?.rimDark ?: builtInGlass?.rimDarkHex)?.let { io.github.hakunm.deepseekharness.ui.pluginColor(it) },
+            activeAccent = activeAccent,
+            tileStyle = activeTileStyle,
+        )
+    }
+
+    val baseline = when {
+        appearance.isLiquidGlass && effectiveDark -> DswLiquidGlassDarkColors
+        appearance.isLiquidGlass && !effectiveDark -> DswLiquidGlassLightColors
+        effectiveDark -> DswDarkColors
+        else -> DswLightColors
+    }
+    // Apply dsh-go OKLCH palette (Mist / Daiqing / Dusk / Turquoise / Amber / Graphite / Custom / Wallpaper)
+    val accentSeed = activeAccent.seedFor(effectiveDark)
+    val accentSoft = activeAccent.containerFor(effectiveDark).copy(alpha = if (appearance.isLiquidGlass) 0.78f else 0.90f)
+    val paletteBaseline = baseline.copy(
+        bgBase = when {
+            appearance.isLiquidGlass && effectiveDark -> androidx.compose.ui.graphics.Color(0xFF000000)
+            appearance.isLiquidGlass && !effectiveDark &&
+                appearance.selectedThemeId == io.github.hakunm.deepseekharness.shared.design.DswBuiltInThemes.LIQUID_GLASS_CLEAR ->
+                androidx.compose.ui.graphics.Color(0xFFFFFFFF)
+            activeAccent.id == DshAccent.MIST.id && !effectiveDark && appearance.isLiquidGlass -> baseline.bgBase
+            else -> activeAccent.backdropTop(effectiveDark)
+        },
+        accent = accentSeed,
+        accentSoft = accentSoft,
+        chatUserFill = if (appearance.isLiquidGlass) baseline.chatUserFill else activeAccent.bubbleFor(effectiveDark),
+        chatUserContent = if (effectiveDark) androidx.compose.ui.graphics.Color(0xFFFFFFFF) else androidx.compose.ui.graphics.Color(0xFF1F2937),
+    )
+    val builtInAccent = io.github.hakunm.deepseekharness.ui.pluginColor(builtInTheme.previewAccentHex)
+    val themedBaseline = if (appearance.isLiquidGlass &&
+        appearance.selectedThemeId != io.github.hakunm.deepseekharness.shared.design.DswBuiltInThemes.LIQUID_GLASS_CLEAR &&
+        appearance.accentSource == "preset" && appearance.accentPresetId == DshAccent.MIST.id
+    ) {
+        paletteBaseline.copy(accent = builtInAccent, accentSoft = builtInAccent.copy(alpha = 0.18f))
+    } else paletteBaseline
+    val dsw = theme?.let {
+        val accent = io.github.hakunm.deepseekharness.ui.pluginColor(if (effectiveDark) it.darkAccent else it.lightAccent)
+        themedBaseline.copy(accent = accent, accentSoft = accent.copy(alpha = if (appearance.isLiquidGlass) 0.18f else 0.12f))
+    } ?: themedBaseline
+
+    val glasmioColors = remember(effectiveDark, dsw.accent) {
+        defaultGlassColors(
+            isDark = effectiveDark,
+            accent = dsw.accent,
+        )
+    }
+    val glasmioAppearance = remember(appearance, systemReduceMotion) {
+        GlassAppearance(
+            liquidGlassEnabled = appearance.isLiquidGlass && !appearance.slimMode,
+            reduceTransparency = appearance.reduceTransparency || !appearance.isLiquidGlass,
+            adaptiveColorScheme = false,
+            glassDiffusion = when (appearance.glassIntensity) {
+                io.github.hakunm.deepseekharness.shared.design.GlassIntensity.AIRY -> 0.28f
+                io.github.hakunm.deepseekharness.shared.design.GlassIntensity.BALANCED -> 0.50f
+                io.github.hakunm.deepseekharness.shared.design.GlassIntensity.FROSTED -> 0.85f
+            },
+        )
+    }
+
     CompositionLocalProvider(
         LocalDswColors provides dsw,
         LocalDswSpacing provides DswSpacing(),
         LocalDswRadius provides DswRadius(),
+        io.github.hakunm.deepseekharness.ui.glass.LocalGlassEnvironment provides glassEnv,
     ) {
-        MaterialTheme(
-            colorScheme = if (darkTheme) m3Dark(dsw) else m3Light(dsw),
+        GlasmioTheme(
+            isDark = effectiveDark,
+            colorScheme = if (effectiveDark) m3Dark(dsw) else m3Light(dsw),
             typography = AppTypography,
-            shapes = AppShapes,
-            content = {
-                CompositionLocalProvider(
-                    androidx.compose.material3.LocalContentColor provides dsw.labelPrimary,
-                ) {
-                    content()
-                }
-            },
-        )
+            colors = glasmioColors,
+            appearance = glasmioAppearance,
+        ) {
+            MaterialTheme(
+                colorScheme = if (effectiveDark) m3Dark(dsw) else m3Light(dsw),
+                typography = AppTypography,
+                shapes = AppShapes,
+                content = {
+                    CompositionLocalProvider(
+                        androidx.compose.material3.LocalContentColor provides dsw.labelPrimary,
+                    ) {
+                        content()
+                    }
+                },
+            )
+        }
     }
 }

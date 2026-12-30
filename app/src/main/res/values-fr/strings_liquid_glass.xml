@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_appearance">Apparence et Liquid Glass</string>
+    <string name="settings_appearance_hint">Liquid Glass · Classique minimal · Mode sombre · Slim Mode</string>
+    <string name="appearance_theme_style">Style de thème</string>
+    <string name="appearance_preset_glass">Liquid Glass</string>
+    <string name="appearance_preset_classic">Classique minimal</string>
+    <string name="appearance_color_mode">Mode d’affichage</string>
+    <string name="appearance_mode_system">Système</string>
+    <string name="appearance_mode_light">Clair</string>
+    <string name="appearance_mode_dark">Sombre</string>
+    <string name="appearance_glass_intensity">Intensité du verre</string>
+    <string name="appearance_intensity_airy">Aérien</string>
+    <string name="appearance_intensity_balanced">Équilibré</string>
+    <string name="appearance_intensity_frosted">Givré contrasté</string>
+    <string name="appearance_slim_mode">Mode développeur épuré (Slim Mode)</string>
+    <string name="appearance_slim_mode_hint">Masque les compagnons, Live2D, fonds animés et éléments secondaires pour rester concentré sur le code et les agents</string>
+    <string name="appearance_reduce_motion">Réduire les animations</string>
+    <string name="appearance_reduce_motion_hint">Désactive les effets de ressort et de lentille mobile au profit de fondus doux</string>
+    <string name="appearance_reduce_transparency">Réduire la transparence</string>
+    <string name="appearance_reduce_transparency_hint">Augmente l’opacité des surfaces et désactive les shaders optiques pour une meilleure lisibilité en plein soleil et plus d’autonomie</string>
+    <string name="appearance_live_preview">Aperçu interactif Liquid Glass</string>
+    <string name="appearance_preview_hint">Inspiré de liquidglass.onemorethink.dev et du langage optique iOS 26 : gonflement à l’appui, fusion liquide, lentille mobile et glisser pour confirmer</string>
+    <string name="workbench_title">Atelier</string>
+    <string name="workbench_tab_quick">Rapide</string>
+    <string name="workbench_tab_terminal">Terminal</string>
+    <string name="workbench_tab_agents">Chronologie</string>
+    <string name="workbench_tab_plugins">Plugins</string>
+    <string name="queue_add">File d’attente</string>
+    <string name="queue_chime_in">Intervenir</string>
+    <string name="queue_pending_header">Messages en attente (%1$d)</string>
+    <string name="timeline_title">Chronologie d’exécution</string>
+    <string name="timeline_subagents">%1$d sous-agents</string>
+    <string name="timeline_note_placeholder">Laisser une note ou orienter l’Agent en cours…</string>
+    <string name="terminal_title">Terminal de session</string>
+    <string name="terminal_input_hint">Exécuter une commande (ex. ls, pwd, git status)</string>
+    <string name="terminal_new_tab">Nouvel onglet</string>
+    <string name="share_snapshot">Partager l’instantané</string>
+    <string name="import_deepseek_chat">Importer une discussion DeepSeek</string>
+    <string name="workspace_pin">Épingler l’espace de travail</string>
+    <string name="workspace_unpin">Désépingler l’espace de travail</string>
+    <string name="slide_confirm_full_access">Glisser pour confirmer l’accès complet</string>
+</resources>

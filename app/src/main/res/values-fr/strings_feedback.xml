@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="about_feedback">Commentaires</string>
+    <string name="about_feedback_open">Ouvrir l’application Mail pour envoyer un retour</string>
+    <string name="about_feedback_unavailable">Impossible d’ouvrir une application de messagerie. Installez-en ou configurez-en une et réessayez, ou écrivez à contact@xmmgd.top.</string>
+</resources>

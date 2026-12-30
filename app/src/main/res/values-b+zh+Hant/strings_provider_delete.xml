@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_delete_provider_title">刪除模型供應商？</string>
+    <string name="local_delete_provider_message">確定要刪除「%1$s」及其本機 API 設定嗎？聊天紀錄與生成的檔案將會保留。綁定此供應商的自動化任務將無法繼續呼叫它。</string>
+</resources>

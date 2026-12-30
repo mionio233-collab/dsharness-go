@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="visual_title">オプションの視覚フォールバック</string>
+    <string name="visual_help">デフォルトではユーザー補助ノードのみを読み取ります。視覚モードを有効にしてシステム許可を付与すると、AIは視覚観察リクエスト時にのみスクリーンショットを撮影し、一時画像を現在のローカルモデルプロバイダーへ送信します（連続アップロードは行いません）。ログイン、パスワード、認証コード、決済、保護画面、判定不能な画面は送信を拒否します。画像は履歴やエクスポートに残らず、タスク完了・停止・画面ロック・許可取消時に終了します（次回は再許可が必要です）。安全な操作ができない画像のみの要素は手動で操作してください。</string>
+    <string name="visual_need_phone_consent">先に会話画面のスマホ操作パネルでスマホ操作を有効にし、フルアクセスまたは自動とOpenAI互換プロバイダーを選択してください。</string>
+    <string name="visual_enabled">視覚許可済み・オンデマンド観察待機中</string>
+    <string name="visual_disabled">視覚オフ・ユーザー補助のみ</string>
+    <string name="visual_enable_action">この視覚セッションを許可</string>
+    <string-array name="phone_observation_modes">
+        <item>ユーザー補助</item>
+        <item>視覚</item>
+        <item>ハイブリッド</item>
+    </string-array>
+</resources>

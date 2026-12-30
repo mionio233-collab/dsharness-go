@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 2,
+  "id": "go.official.liquid.aurora",
+  "name": "极光液态玻璃 · Liquid Aurora",
+  "version": 2,
+  "author": "DSHarness Go",
+  "description": "官方 schemaVersion 2 示例主题：自定义液态玻璃折射率、冰川磨砂度与青蓝/星辰边缘高光，带来纯净通透的极光视觉体验。",
+  "minAppVersion": 10011,
+  "theme": {
+    "lightAccent": "#1E6BFF",
+    "darkAccent": "#6CB4FF"
+  },
+  "glassPreset": {
+    "variant": "clear",
+    "ior": 1.48,
+    "refraction": 0.72,
+    "frost": 0.42,
+    "blurDp": 26.0,
+    "bevelDp": 13.0,
+    "dispersion": 0.022,
+    "specular": 0.74,
+    "rimLight": "#FFFFFF",
+    "rimDark": "#9ED3FF",
+    "rimOpacity": 0.68,
+    "tintLight": "#F2F8FF",
+    "tintDark": "#122038",
+    "tintAlpha": 0.56,
+    "saturation": 1.42
+  }
+}

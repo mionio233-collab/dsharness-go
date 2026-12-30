@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_appearance">외관 및 Liquid Glass</string>
+    <string name="settings_appearance_hint">Liquid Glass · 클래식 미니멀 · 다크 모드 · Slim Mode</string>
+    <string name="appearance_theme_style">테마 스타일</string>
+    <string name="appearance_preset_glass">Liquid Glass</string>
+    <string name="appearance_preset_classic">클래식 미니멀</string>
+    <string name="appearance_color_mode">화면 모드</string>
+    <string name="appearance_mode_system">시스템 설정</string>
+    <string name="appearance_mode_light">라이트</string>
+    <string name="appearance_mode_dark">다크</string>
+    <string name="appearance_glass_intensity">유리 질감 강도</string>
+    <string name="appearance_intensity_airy">투명하게</string>
+    <string name="appearance_intensity_balanced">균형</string>
+    <string name="appearance_intensity_frosted">고대비 프로스트</string>
+    <string name="appearance_slim_mode">미니멀 개발자 모드 (Slim Mode)</string>
+    <string name="appearance_slim_mode_hint">데스크톱 펫, Live2D, 움직이는 배경 효과 및 비핵심 항목을 숨기고 코딩과 에이전트 협업에 집중합니다</string>
+    <string name="appearance_reduce_motion">동작 줄이기</string>
+    <string name="appearance_reduce_motion_hint">스프링 확대 및 이동 렌즈 애니메이션을 끄고 부드러운 페이드 효과로 전환합니다</string>
+    <string name="appearance_reduce_transparency">투명도 줄이기</string>
+    <string name="appearance_reduce_transparency_hint">배경 불투명도를 높이고 광학 셰이더를 꺼서 밝은 환경에서의 가독성과 배터리 효율을 높입니다</string>
+    <string name="appearance_live_preview">Liquid Glass 인터랙티브 미리보기</string>
+    <string name="appearance_preview_hint">liquidglass.onemorethink.dev와 iOS 26 광학 디자인을 바탕으로 누름 팽창, 액체 융합, 이동 렌즈, 밀어서 확인을 지원합니다</string>
+    <string name="workbench_title">워크벤치</string>
+    <string name="workbench_tab_quick">빠른 실행</string>
+    <string name="workbench_tab_terminal">터미널</string>
+    <string name="workbench_tab_agents">타임라인</string>
+    <string name="workbench_tab_plugins">플러그인</string>
+    <string name="queue_add">대기열에 추가</string>
+    <string name="queue_chime_in">끼어들기</string>
+    <string name="queue_pending_header">대기 중인 메시지 (%1$d)</string>
+    <string name="timeline_title">작업 실행 타임라인</string>
+    <string name="timeline_subagents">하위 에이전트 %1$d개</string>
+    <string name="timeline_note_placeholder">실행 중인 에이전트에게 메모를 남기거나 방향을 안내하세요…</string>
+    <string name="terminal_title">세션 터미널</string>
+    <string name="terminal_input_hint">명령어 입력 (예: ls, pwd, git status)</string>
+    <string name="terminal_new_tab">새 탭</string>
+    <string name="share_snapshot">공유 스냅샷 생성</string>
+    <string name="import_deepseek_chat">DeepSeek 채팅 가져오기</string>
+    <string name="workspace_pin">워크스페이스 고정</string>
+    <string name="workspace_unpin">고정 해제</string>
+    <string name="slide_confirm_full_access">밀어서 전체 권한 실행 확인</string>
+</resources>

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="desktop_features_source">Depuis l’ordinateur connecté</string>
+    <string name="desktop_features_search">Rechercher</string>
+    <string name="desktop_features_retry">Réessayez ou mettez à jour le plugin Go-workspace sur l’ordinateur si cette fonctionnalité n’est pas prise en charge.</string>
+    <string name="desktop_features_empty">Aucun élément</string>
+    <string name="desktop_automation_create_hint">Demandez la création d’une tâche planifiée dans une discussion sur ordinateur. Les tâches s’exécutent sur l’ordinateur.</string>
+    <string name="desktop_plugin_enabled">Activé</string>
+    <string name="desktop_plugin_disabled">Désactivé</string>
+    <string name="desktop_task_active">En cours</string>
+    <string name="desktop_task_inactive">Terminée</string>
+    <string name="desktop_open_session">Ouvrir la discussion</string>
+    <string name="desktop_edit">Modifier</string>
+    <string name="desktop_delete">Supprimer</string>
+    <string name="desktop_delete_confirm">Supprimer cette automatisation sur l’ordinateur ?</string>
+    <string name="desktop_title">Nom de la tâche</string>
+    <string name="desktop_prompt">Instructions</string>
+    <string name="desktop_save">Enregistrer</string>
+</resources>

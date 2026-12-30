@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="visual_title">선택적 시각 폴백</string>
+    <string name="visual_help">기본적으로는 접근성 노드만 읽습니다. 시각 모드를 켜고 시스템 팝업에서 승인하면 AI가 시각 관찰을 요청할 때만 화면을 캡처해 임시 이미지를 현재 로컬 모델 공급자로 전송하며 연속 업로드는 하지 않습니다. 로그인, 비밀번호, 인증 코드, 결제 및 보호되거나 판단이 모호한 화면은 업로드하지 않습니다. 이미지는 대화 기록이나 내보내기에 저장되지 않으며 작업 완료, 중지, 화면 잠금 또는 권한 철회 시 즉시 종료되고 다음 사용 시 재승인이 필요합니다. 안전한 시맨틱 동작이 불가능한 순수 이미지 대상은 직접 조작해 주세요.</string>
+    <string name="visual_need_phone_consent">먼저 대화의 휴대폰 제어 패널에서 휴대폰 제어를 활성화하고 전체 또는 자동 권한과 OpenAI 호환 공급자를 선택하세요.</string>
+    <string name="visual_enabled">시각 관찰 승인됨 · 요청 시 관찰 대기</string>
+    <string name="visual_disabled">시각 관찰 꺼짐 · 접근성 전용</string>
+    <string name="visual_enable_action">이번 시각 관찰 승인</string>
+    <string-array name="phone_observation_modes">
+        <item>접근성</item>
+        <item>시각</item>
+        <item>혼합</item>
+    </string-array>
+</resources>

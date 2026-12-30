@@ -1,10 +1,15 @@
-<?xml version='1.0' encoding='utf-8'?>
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="accessibility_service_description">DeepSeek AI Agent needs this permission to control your device automatically.\n\nThis service can:\n• Read screen content\n• Perform taps and swipes\n• Type text\n\nEvery action requires your authorization; sensitive actions ask for confirmation.</string>
+    <string name="phone_control_title">Phone control</string>
+    <string name="phone_control_enable">Enable phone control</string>
     <string name="phone_control_description">Read the UI through the accessibility service and tap, swipe or type. Screen capture needs a separate grant.</string>
     <string name="accessibility_not_enabled">Accessibility service is off</string>
     <string name="accessibility_enabled">Accessibility service is on</string>
     <string name="go_to_accessibility_settings">Open accessibility settings</string>
+    <string name="screen_capture_not_started">Screen capture is not running</string>
+    <string name="screen_capture_running">Screen capture is running</string>
+    <string name="start_screen_capture">Start screen capture</string>
     <string name="stop_screen_capture">Stop capture</string>
     <string name="screen_capture_denied">Screen capture permission denied</string>
     <string name="phone_command_hint">Command, e.g. tap 500,800 or taptext Settings</string>
@@ -13,4 +18,14 @@
     <string name="screen_capture_size">Last screenshot: %1$d × %2$d</string>
     <string name="phone_read_screen">Read screen</string>
     <string name="phone_unknown_command">Unrecognized command</string>
+    <string name="attachment_add">Add attachments (local API)</string>
+    <string name="commands">Session commands</string>
+    <string name="attachment_images">Choose images</string>
+    <string name="attachment_files">Choose files</string>
+    <string name="attachment_limit">Up to 4 attachments per message. Please select again.</string>
+    <string name="attachment_importing">Importing attachments…</string>
+    <string name="attachment_import_error">Unable to import attachments or open the file picker.</string>
+    <string name="attachment_remove">Remove %1$s</string>
+    <string name="local_agent_label">Local Agent</string>
+    <string name="local_agent_unavailable">Phone agent is unavailable until Phone control is enabled in Settings.</string>
 </resources>

@@ -30,6 +30,10 @@ data class LocalProvider(
     val contextLimits: Map<String, Long> = emptyMap(),
     /** Validated context windows reported by /models; separate from manual overrides. */
     val modelContextLimits: Map<String, Long> = emptyMap(),
+    /** Reasoning effort tiers reported by /models (e.g. ["off","low","medium","high","max"]). */
+    val modelReasoningEfforts: Map<String, List<String>> = emptyMap(),
+    /** Friendly display names reported by /models (e.g. "DeepSeek V4.1 Flash"). */
+    val modelDisplayNames: Map<String, String> = emptyMap(),
 )
 
 /** 兼容只填主机名的写法：统一补上 `/v1`（已包含则不重复）。 */

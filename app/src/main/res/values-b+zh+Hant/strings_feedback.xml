@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="about_feedback">意見回饋</string>
+    <string name="about_feedback_open">開啟郵件應用程式傳送意見回饋</string>
+    <string name="about_feedback_unavailable">無法開啟郵件應用程式，請安裝或設定郵件應用程式後再試，或寄信至 contact@xmmgd.top。</string>
+</resources>

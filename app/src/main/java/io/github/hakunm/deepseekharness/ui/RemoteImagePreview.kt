@@ -1,0 +1,301 @@
+package io.github.hakunm.deepseekharness.ui
+
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.provider.MediaStore
+import android.util.Base64
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.hakunm.deepseekharness.ui.theme.DswTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+
+private val markdownImagePattern = Regex(
+    """!\[([^\]]*)]\(\s*(https://[^\s)<>"]+|data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=_\-\r\n]+)\s*\)""",
+    RegexOption.IGNORE_CASE,
+)
+private val bareImageUrlPattern = Regex(
+    """https://[^\s<>"')]+?\.(?:png|jpe?g|webp|gif)(?:\?[^\s<>"')]*)?""",
+    RegexOption.IGNORE_CASE,
+)
+private val remoteImageClient = OkHttpClient.Builder()
+    .connectTimeout(15, TimeUnit.SECONDS)
+    .readTimeout(30, TimeUnit.SECONDS)
+    .build()
+
+/**
+ * Extracts every unique inline image source from an assistant reply:
+ * - Markdown `![alt](https://...)` (including signed CDN URLs without file extensions)
+ * - Markdown `![alt](data:image/...;base64,...)`
+ * - Bare `https://...(.png|.jpg|.jpeg|.webp|.gif)` URLs
+ */
+internal fun imageUrlsInReply(content: String): List<String> {
+    if (content.isBlank()) return emptyList()
+    val results = linkedSetOf<String>()
+    markdownImagePattern.findAll(content).forEach { match ->
+        val raw = match.groupValues[2].replace("\n", "").replace("\r", "").trim()
+        if (raw.startsWith("https://", ignoreCase = true) || raw.startsWith("data:image/", ignoreCase = true)) {
+            results += raw.trimEnd('.', ',', ')', ']', '。', '，', '）', '】')
+        }
+    }
+    bareImageUrlPattern.findAll(content).forEach { match ->
+        val clean = match.value.trimEnd('.', ',', ')', ']', '。', '，', '）', '】')
+        if (clean.startsWith("https://", ignoreCase = true)) {
+            results += clean
+        }
+    }
+    return results.toList()
+}
+
+/** Strips raw `data:image/...;base64,...` Markdown tags from displayed prose so giant base64 blobs never print as text. */
+internal fun stripInlineDataUriImagesForDisplay(content: String): String =
+    markdownImagePattern.replace(content) { match ->
+        val target = match.groupValues[2]
+        if (target.startsWith("data:image/", ignoreCase = true)) "" else match.value
+    }.trim()
+
+internal fun imageCacheKey(source: String): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(source.toByteArray(Charsets.UTF_8))
+    return digest.joinToString("") { "%02x".format(it) }.take(32)
+}
+
+internal fun decodeDataUriImageBytes(dataUri: String): Pair<ByteArray, String>? {
+    if (!dataUri.startsWith("data:image/", ignoreCase = true)) return null
+    val commaIdx = dataUri.indexOf(',')
+    if (commaIdx <= 0) return null
+    val header = dataUri.substring(5, commaIdx)
+    val mime = header.substringBefore(';').lowercase()
+    val base64 = dataUri.substring(commaIdx + 1).replace("\n", "").replace("\r", "").trim()
+    val bytes = runCatching { Base64.decode(base64, Base64.DEFAULT) }.getOrNull() ?: return null
+    if (bytes.isEmpty() || bytes.size > 20 * 1024 * 1024) return null
+    return bytes to mime
+}
+
+private suspend fun loadCachedOrRemoteImage(context: Context, source: String): Bitmap? = withContext(Dispatchers.IO) {
+    runCatching {
+        val cacheDir = File(context.filesDir, "generated_image_cache").apply { mkdirs() }
+        val cacheFile = File(cacheDir, "${imageCacheKey(source)}.img")
+        if (cacheFile.isFile && cacheFile.length() in 1..(20L * 1024 * 1024)) {
+            BitmapFactory.decodeFile(cacheFile.absolutePath)?.let { return@runCatching it }
+        }
+        val bytes: ByteArray = if (source.startsWith("data:image/", ignoreCase = true)) {
+            decodeDataUriImageBytes(source)?.first ?: return@runCatching null
+        } else {
+            require(source.startsWith("https://", ignoreCase = true))
+            remoteImageClient.newCall(Request.Builder().url(source).get().build()).execute().use { response ->
+                if (!response.isSuccessful) return@runCatching null
+                val body = response.body ?: return@runCatching null
+                require(body.contentLength() <= 20L * 1024 * 1024 || body.contentLength() == -1L)
+                val downloaded = body.bytes()
+                require(downloaded.size in 1..(20 * 1024 * 1024))
+                downloaded
+            }
+        }
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching null
+        runCatching { cacheFile.writeBytes(bytes) }
+        bitmap
+    }.getOrNull()
+}
+
+@Composable
+internal fun RemoteImagePreviews(
+    content: String,
+    workspaceDir: File? = null,
+) {
+    val sources = remember(content) { imageUrlsInReply(content) }
+    if (sources.isEmpty()) return
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val viewer = io.github.hakunm.deepseekharness.ui.viewer.LocalInAppViewer.current
+
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        sources.forEachIndexed { idx, source ->
+            val bitmap by produceState<Bitmap?>(initialValue = null, key1 = source) {
+                value = loadCachedOrRemoteImage(context, source)
+            }
+            val loaded = bitmap ?: return@forEachIndexed
+            var savedAlbum by remember(source) { mutableStateOf(false) }
+            var savedWorkspace by remember(source) { mutableStateOf(false) }
+            val fileTitle = if (source.startsWith("data:image/", ignoreCase = true)) {
+                "generated-${idx + 1}.png"
+            } else {
+                source.substringBefore('?').substringAfterLast('/').ifBlank { "generated-${idx + 1}.png" }
+            }
+            val shape = RoundedCornerShape(18.dp)
+            Box(
+                modifier = Modifier
+                    .widthIn(max = 360.dp)
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .border(
+                        0.75.dp,
+                        if (DswTheme.colors.isLight) Color(0xFF0F172A).copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f),
+                        shape,
+                    ),
+            ) {
+                Image(
+                    bitmap = loaded.asImageBitmap(),
+                    contentDescription = "生成图片",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .clickable { viewer.openBitmap(loaded, fileTitle) },
+                    contentScale = ContentScale.FillWidth,
+                )
+                // Floating pill actions: 存相册 + 存工作区
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FloatingImageActionPill(
+                        icon = if (savedAlbum) Icons.Outlined.Check else Icons.Outlined.Download,
+                        label = if (savedAlbum) "已存相册" else "存相册",
+                        accented = savedAlbum,
+                        onClick = {
+                            scope.launch {
+                                val ok = withContext(Dispatchers.IO) {
+                                    runCatching { saveBitmapToGallery(context, loaded) }.isSuccess
+                                }
+                                if (ok) savedAlbum = true
+                            }
+                        },
+                    )
+                    if (workspaceDir != null) {
+                        FloatingImageActionPill(
+                            icon = if (savedWorkspace) Icons.Outlined.Check else Icons.Outlined.FolderOpen,
+                            label = if (savedWorkspace) "已存工作区" else "存工作区",
+                            accented = savedWorkspace,
+                            onClick = {
+                                scope.launch {
+                                    val ok = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            saveBitmapToWorkspace(loaded, workspaceDir, fileTitle)
+                                        }.isSuccess
+                                    }
+                                    if (ok) savedWorkspace = true
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingImageActionPill(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    accented: Boolean,
+    onClick: () -> Unit,
+) {
+    val bg = if (accented) Color(0xFF16A34A).copy(alpha = 0.88f) else Color(0xFF0F172A).copy(alpha = 0.72f)
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(bg)
+            .border(0.6.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(13.dp), tint = Color.White)
+        Text(label, color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+internal fun saveBitmapToWorkspace(bitmap: Bitmap, workspaceDir: File, requestedName: String): File {
+    workspaceDir.mkdirs()
+    val cleanBase = requestedName.substringBeforeLast('.')
+        .replace(Regex("[^\\p{L}\\p{N}._-]"), "_")
+        .take(64)
+        .ifBlank { "generated-${System.currentTimeMillis()}" }
+    var target = File(workspaceDir, "$cleanBase.png")
+    if (target.exists()) {
+        target = File(workspaceDir, "$cleanBase-${System.currentTimeMillis() % 10000}.png")
+    }
+    target.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    return target
+}
+
+private fun shareBitmap(context: Context, bitmap: Bitmap) {
+    val folder = File(context.cacheDir, "shared_images").apply { mkdirs() }
+    val file = File(folder, "shared-image.png")
+    file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+        type = "image/png"; putExtra(Intent.EXTRA_STREAM, uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }, "分享图片"))
+}
+
+internal fun saveBitmapToGallery(context: Context, bitmap: Bitmap) {
+    val values = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, "dsh-${System.currentTimeMillis()}.png")
+        put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/DSHarnessGo")
+        put(MediaStore.Images.Media.IS_PENDING, 1)
+    }
+    val resolver = context.contentResolver
+    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("无法创建相册文件")
+    try {
+        resolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        values.clear()
+        values.put(MediaStore.Images.Media.IS_PENDING, 0)
+        resolver.update(uri, values, null, null)
+    } catch (failure: Throwable) {
+        resolver.delete(uri, null, null)
+        throw failure
+    }
+}

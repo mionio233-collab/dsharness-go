@@ -2,13 +2,23 @@ package io.github.hakunm.deepseekharness.agent
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 
 class PhoneControlService : AccessibilityService() {
 
@@ -55,6 +65,74 @@ class PhoneControlService : AccessibilityService() {
 
     private var statusOverlay: PhoneStatusOverlay? = null
     private val pendingGestures = mutableSetOf<GestureResultCallback>()
+    private var screenOffReceiver: BroadcastReceiver? = null
+
+    private fun registerScreenOffWatcher() {
+        if (screenOffReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != Intent.ACTION_SCREEN_OFF) return
+                val active = PhoneAgentStatus.store.state.value
+                if (active != null && !active.terminal && active.source == PhoneSource.LOCAL) {
+                    Log.i(TAG, "Screen turned off during active phone task; stopping safely")
+                    PhoneAgentStatus.store.appendStep(active.token, "熄屏保护", "屏幕已关闭，自动中止操控")
+                    PhoneAgentStatus.requestStop("screen_off")
+                }
+            }
+        }
+        runCatching {
+            registerReceiver(receiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+            screenOffReceiver = receiver
+        }
+    }
+
+    private fun unregisterScreenOffWatcher() {
+        screenOffReceiver?.let { runCatching { unregisterReceiver(it) } }
+        screenOffReceiver = null
+    }
+
+    /**
+     * Android 11+ (API 30+) native silent screenshot via AccessibilityService.takeScreenshot,
+     * requiring zero MediaProjection consent dialog or foreground capture service.
+     */
+    suspend fun takeAccessibilityScreenshot(timeoutMs: Long = 3500L): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || instance !== this) return null
+        return withTimeoutOrNull(timeoutMs) {
+            suspendCancellableCoroutine { cont ->
+                try {
+                    takeScreenshot(
+                        Display.DEFAULT_DISPLAY,
+                        mainExecutor,
+                        object : TakeScreenshotCallback {
+                            override fun onSuccess(screenshot: ScreenshotResult) {
+                                val bmp = try {
+                                    val hw = screenshot.hardwareBuffer
+                                    try {
+                                        Bitmap.wrapHardwareBuffer(hw, screenshot.colorSpace)
+                                            ?.copy(Bitmap.Config.ARGB_8888, false)
+                                    } finally {
+                                        hw.close()
+                                    }
+                                } catch (e: Throwable) {
+                                    Log.w(TAG, "takeAccessibilityScreenshot decode failed", e)
+                                    null
+                                }
+                                if (cont.isActive) cont.resume(bmp)
+                            }
+
+                            override fun onFailure(errorCode: Int) {
+                                Log.w(TAG, "takeAccessibilityScreenshot failed code=$errorCode")
+                                if (cont.isActive) cont.resume(null)
+                            }
+                        },
+                    )
+                } catch (e: Throwable) {
+                    Log.w(TAG, "takeAccessibilityScreenshot threw", e)
+                    if (cont.isActive) cont.resume(null)
+                }
+            }
+        }
+    }
 
     internal fun forgetGesture(callback: GestureResultCallback) {
         synchronized(pendingGestures) { pendingGestures.remove(callback) }
@@ -112,6 +190,7 @@ class PhoneControlService : AccessibilityService() {
         mutableConnected.value = true
         statusOverlay?.close()
         statusOverlay = PhoneStatusOverlay(this)
+        registerScreenOffWatcher()
         Log.i(TAG, "accessibility service connected")
     }
 
@@ -129,6 +208,7 @@ class PhoneControlService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
+        unregisterScreenOffWatcher()
         connectionLost()
         statusOverlay?.close()
         statusOverlay = null
@@ -137,6 +217,7 @@ class PhoneControlService : AccessibilityService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        unregisterScreenOffWatcher()
         connectionLost()
         statusOverlay?.close()
         statusOverlay = null

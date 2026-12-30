@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="about_feedback">意见反馈</string>
+    <string name="about_feedback_open">打开邮件应用发送反馈</string>
+    <string name="about_feedback_unavailable">无法打开邮件应用，请安装或配置邮件应用后重试。也可以发送邮件至 contact@xmmgd.top。</string>
+</resources>

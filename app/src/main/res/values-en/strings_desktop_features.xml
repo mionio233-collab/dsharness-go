@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="desktop_features_source">From the connected computer</string>
+    <string name="desktop_features_search">Search</string>
+    <string name="desktop_features_retry">Retry, or update the desktop Go-workspace plugin if this feature is unsupported.</string>
+    <string name="desktop_features_empty">No items</string>
+    <string name="desktop_automation_create_hint">Ask in a computer conversation to create an automation. Tasks run on the computer.</string>
+    <string name="desktop_plugin_enabled">Enabled</string>
+    <string name="desktop_plugin_disabled">Disabled</string>
+    <string name="desktop_task_active">Active</string>
+    <string name="desktop_task_inactive">Inactive</string>
+    <string name="desktop_open_session">Open chat</string>
+    <string name="desktop_edit">Edit</string>
+    <string name="desktop_delete">Delete</string>
+    <string name="desktop_delete_confirm">Delete this automation on the computer?</string>
+    <string name="desktop_title">Title</string>
+    <string name="desktop_prompt">Instructions</string>
+    <string name="desktop_save">Save</string>
+</resources>

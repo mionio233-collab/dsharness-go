@@ -1,0 +1,49 @@
+Brand logo assets
+=================
+Source: https://github.com/lobehub/lobe-icons
+Pinned revision: 05a9b8c41e4735a4a2b6d2f1e43574bd8ec6c8cb
+Retrieved: 2026-10-05
+
+The unmodified PNGs in res/drawable-nodpi/brand_*.png were downloaded from:
+https://raw.githubusercontent.com/lobehub/lobe-icons/05a9b8c41e4735a4a2b6d2f1e43574bd8ec6c8cb/packages/static-png/light/
+
+Local filename -> upstream filename:
+brand_deepseek.png -> deepseek-color.png
+brand_openai.png -> openai.png
+brand_anthropic.png -> anthropic.png
+brand_qwen.png -> qwen-color.png
+brand_gemma.png -> gemma-color.png
+brand_meta.png -> meta-color.png
+brand_microsoft.png -> microsoft-color.png
+brand_huggingface.png -> huggingface-color.png
+brand_mistral.png -> mistral-color.png
+
+Used for provider and model-family identification. Meta identifies Llama,
+Microsoft identifies Phi, and Hugging Face identifies SmolLM. Brand names and
+marks belong to their respective owners. No endorsement or affiliation is implied.
+The upstream software license does not grant rights to third-party trademarks.
+
+Upstream LICENSE:
+https://github.com/lobehub/lobe-icons/blob/05a9b8c41e4735a4a2b6d2f1e43574bd8ec6c8cb/LICENSE
+
+MIT License
+
+Copyright (c) 2023 LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

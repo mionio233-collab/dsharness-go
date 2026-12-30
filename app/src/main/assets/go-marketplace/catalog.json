@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "plugins": [
+    {
+      "id": "dsh.pet.deepy.whale",
+      "name": "Deepy 小鲸鱼 · 桌宠",
+      "version": 1,
+      "author": "DSH-TUI / ccch1mneyyy",
+      "description": "Deepy 像素小鲸鱼陪伴插件。干活时敲代码，做完来个空翻，等你确认会举牌，闲置自动戴睡帽睡觉。支持打开「App 外显示」悬浮到桌面陪你干活。",
+      "url": "dsh.pet.deepy.whale.json",
+      "sha256": "ec61613230ccfe7a681a596c1b3d271bc875722173442af533b221c8eae36c9d"
+    },
+    {
+      "id": "dsh.pet.whale.girl",
+      "name": "鲸娘 · 像素桌宠",
+      "version": 1,
+      "author": "DSH-TUI / ccch1mneyyy",
+      "description": "鲸娘全状态像素精灵插件。敲代码、完成撒花庆祝、等你确认举手提醒、闲置打盹睡觉，点击可触发互动与挠痒表情，支持「App 外显示」悬浮到桌面。",
+      "url": "dsh.pet.whale.girl.json",
+      "sha256": "f3947325ce283b3ebdc9b4c54012140d822397d1baf7ce95851d2457a59a71c7"
+    },
+    {
+      "id": "go.official.liquid.aurora",
+      "name": "极光液态玻璃 · Liquid Aurora",
+      "version": 2,
+      "author": "DSHarness Go",
+      "description": "官方 schemaVersion 2 示例主题：自定义液态玻璃折射率、冰川磨砂度与青蓝/星辰边缘高光，带来纯净通透的极光视觉体验。",
+      "url": "go.official.liquid.aurora.json",
+      "sha256": "1e9051a4960bfe5d6ccdbe9f026afaa6fe664930a633041419b882880a25a857",
+      "categories": ["glass", "theme"]
+    },
+    {
+      "id": "community.balance.whale",
+      "name": "小鲸鱼余额挂件",
+      "version": 1,
+      "author": "MeteorNOX / contributors",
+      "description": "DeepSeek Balance Whale Widget 手机适配版。保留原版鲸鱼娘、点击反馈、拖动贴边与翻转；支持本机逐轮用量与费用估算、预算、余额观测账本、导出及官方 DeepSeek 余额刷新。",
+      "url": "community.balance.whale.json",
+      "sha256": "984c34e100abbdca966b681bac76626bd4eeb31974ac3b2425440356bc9f1e11"
+    },
+    {
+      "id": "community.dsh.pet",
+      "name": "DSH Pet · 鲸鱼娘",
+      "version": 1,
+      "author": "zhu1090093659 / dsh-pet contributors",
+      "description": "dsh-pet 手机适配版。保留原版鲸鱼娘精灵图与帧时长，支持待机、工作、互动、Live2D 模型导入、命名与尺寸、喂食亲密度及陪伴成长。",
+      "url": "community.dsh.pet.json",
+      "sha256": "1f88cc111d982a0ebe7e7e8c88277a676981ffdb85097bc19cb51d09771da894"
+    },
+    {
+      "id": "community.wallpaper.engine",
+      "name": "Wallpaper Engine · 深海鲸鱼",
+      "version": 1,
+      "author": "elysia395 / contributors",
+      "description": "保留鲸鱼立绘与漂浮微光，可导入 MP4、GIF、动态 WebP 和离线 Web 壁纸。",
+      "url": "wallpaper-engine.json",
+      "sha256": "92bfab6271858260b4d17fba1b54bd82f7630443afc30ee9d7e05e02ab443807"
+    },
+    {
+      "id": "community.deep.whale.maid",
+      "name": "深海女仆工坊",
+      "version": 1,
+      "author": "Small-tailqwq / 上善 / ZipZipPipe",
+      "description": "深海女仆工坊日/夜场景与金色强调，随深海气泡动态变化。",
+      "url": "deep-whale-maid.json",
+      "sha256": "b48499ec26933f248aeb6142eb8705b5f049c7c34aa2636dce9b7d6ebb51edc2"
+    },
+    {
+      "id": "community.deep.whale.orca",
+      "name": "虎鲸链路 · ORCA LINK",
+      "version": 1,
+      "author": "Small-tailqwq / 上善",
+      "description": "虎鲸链路亮色机能与暗色治愈场景，加入扫描光和动态媒体入口。",
+      "url": "deep-whale-orca.json",
+      "sha256": "cfddb1be84cad36ce811b3b6813a44e4d5f139158fe7d3d4ce08abfe14155aca"
+    },
+    {
+      "id": "community.beauticode",
+      "name": "beautiCode · Internal / Infernal",
+      "version": 1,
+      "author": "starsstreaming / beautiCode contributors",
+      "description": "Internal / Infernal 日/夜背景和动态雨层，支持视频、动态图片与 Web 壁纸。",
+      "url": "beauticode.json",
+      "sha256": "ff93f374350c90c8eca0d99522d032df70c806c0def1551a4c16ca88a4ffd628"
+    },
+    {
+      "id": "go.official.rice.thinking",
+      "name": "蓝色大肥鱼干饭中",
+      "version": 6,
+      "author": "DSHarness Go",
+      "description": "使用用户提供视频的158帧吃饭动作，保留约24fps和原始节奏；末尾追加首帧，共159帧、约6.62秒循环。固定裁切与缩放，透明背景，保留实时用时与深蓝文字扫描。停用后恢复默认尾巴。",
+      "url": "go.official.rice.thinking.json",
+      "sha256": "fac024a16604c50cf7ec835525de388be59ab6cfab82597e6c8f5eed340d4b61"
+    }
+  ]
+}

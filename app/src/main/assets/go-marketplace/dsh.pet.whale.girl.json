@@ -1,0 +1,20 @@
+{
+  "id": "dsh.pet.whale.girl",
+  "name": "鲸娘 · 像素桌宠",
+  "version": 1,
+  "author": "DSH-TUI / ccch1mneyyy",
+  "description": "鲸娘全状态像素精灵插件。敲代码、完成撒花庆祝、等你确认举手提醒、闲置打盹睡觉，点击可触发互动与挠痒表情，支持「App 外显示」悬浮到桌面。",
+  "minAppVersion": 10007,
+  "schemaVersion": 2,
+  "sourceUrl": "https://github.com/ccch1mneyyy/dsh-go",
+  "licenseNotice": "来源：ccch1mneyyy/dsh-go（DSH-TUI 吉祥物鲸娘 https://dshtui.com/pets/whale-girl-emoji/）。素材版权归 DSH-TUI / ccch1mneyyy 所有，按上游 ASSETS.md 仅用于本机学习、构建与测试，不作重新许可。",
+  "pet": {
+    "idle": ["🐳"],
+    "working": ["🐳", "⌨️"],
+    "tapped": ["🐳", "💙"],
+    "sizeDp": 84,
+    "frameMillis": 500,
+    "packAsset": "whale-girl",
+    "supportsDesktopOverlay": true
+  }
+}

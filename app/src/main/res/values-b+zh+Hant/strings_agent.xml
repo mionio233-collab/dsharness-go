@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_description">DeepSeek AI Agent 需要此權限以自動控制您的裝置並協助完成任務。\n\n此服務可以：\n• 讀取螢幕內容\n• 執行點擊與滑動操作\n• 輸入文字\n\n所有操作均需獲得您的授權，敏感操作會進行二次確認。</string>
+    <string name="phone_control_title">手機控制</string>
+    <string name="phone_control_enable">啟用手機控制</string>
+    <string name="phone_control_description">透過無障礙服務讀取介面並執行點擊、滑動、輸入等操作；螢幕截圖需要另外授權。</string>
+    <string name="accessibility_not_enabled">無障礙服務未啟用</string>
+    <string name="accessibility_enabled">無障礙服務已啟用</string>
+    <string name="go_to_accessibility_settings">前往無障礙設定</string>
+    <string name="screen_capture_not_started">螢幕截圖服務未啟動</string>
+    <string name="screen_capture_running">螢幕截圖已啟動</string>
+    <string name="start_screen_capture">啟動螢幕截圖</string>
+    <string name="stop_screen_capture">停止截圖</string>
+    <string name="screen_capture_denied">未授予螢幕錄製權限</string>
+    <string name="phone_command_hint">指令，例如 tap 500,800 或 taptext 設定</string>
+    <string name="phone_command_run">執行</string>
+    <string name="phone_command_result">執行結果：%1$s</string>
+    <string name="screen_capture_size">最近截圖：%1$d × %2$d</string>
+    <string name="phone_read_screen">讀取螢幕</string>
+    <string name="phone_unknown_command">無法辨識的指令</string>
+    <string name="attachment_add">新增附件（本機 API）</string>
+    <string name="commands">對話指令</string>
+    <string name="attachment_images">選擇圖片</string>
+    <string name="attachment_files">選擇檔案</string>
+    <string name="attachment_limit">每則訊息最多新增 4 個附件，請重新選擇。</string>
+    <string name="attachment_importing">正在匯入附件…</string>
+    <string name="attachment_import_error">無法匯入附件或開啟檔案選擇器。</string>
+    <string name="attachment_remove">移除 %1$s</string>
+    <string name="local_agent_label">Local Agent</string>
+    <string name="local_agent_unavailable">手機 Agent 尚無法使用，請先在設定中啟用手機控制。</string>
+</resources>

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="desktop_features_source">Desde el ordenador conectado</string>
+    <string name="desktop_features_search">Buscar</string>
+    <string name="desktop_features_retry">Vuelve a intentarlo o actualiza el plugin Go-workspace en el ordenador si esta función no es compatible.</string>
+    <string name="desktop_features_empty">Sin elementos</string>
+    <string name="desktop_automation_create_hint">Pide en una conversación del ordenador crear una automatización. Las tareas se ejecutan en el ordenador.</string>
+    <string name="desktop_plugin_enabled">Activado</string>
+    <string name="desktop_plugin_disabled">Desactivado</string>
+    <string name="desktop_task_active">Activa</string>
+    <string name="desktop_task_inactive">Inactiva</string>
+    <string name="desktop_open_session">Abrir chat</string>
+    <string name="desktop_edit">Editar</string>
+    <string name="desktop_delete">Eliminar</string>
+    <string name="desktop_delete_confirm">¿Eliminar esta automatización en el ordenador?</string>
+    <string name="desktop_title">Título</string>
+    <string name="desktop_prompt">Instrucciones</string>
+    <string name="desktop_save">Guardar</string>
+</resources>

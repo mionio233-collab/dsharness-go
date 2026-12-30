@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="about_feedback">Comentarios</string>
+    <string name="about_feedback_open">Abrir app de correo para enviar comentarios</string>
+    <string name="about_feedback_unavailable">No se puede abrir ninguna app de correo. Instala o configura una e inténtalo de nuevo, o escribe a contact@xmmgd.top.</string>
+</resources>

@@ -6,13 +6,31 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-/** 按已配置的 Images API 生成图片。 */
-suspend fun ImageTarget.generate(client: LocalImageClient, prompt: String): ByteArray {
-    val target = this as RemoteImageTarget
-    return client.generate(target.provider, target.model.trim(), prompt.trim())
-}
+/** 按目标生成图片：远端走 Images API，本机走 stable-diffusion.cpp。 */
+suspend fun ImageTarget.generate(client: LocalImageClient, prompt: String): ByteArray =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        // On-device SD1.x/2.x text encoders are CLIP: they only understand English. Feeding a
+        // Chinese prompt makes the model ignore the description and generate an unrelated scene,
+        // so reject it with an actionable message instead of silently producing random images.
+        if (this@generate is OnDeviceImageTarget && CJK.containsMatchIn(prompt)) {
+            throw IllegalArgumentException(
+                "本机生图模型只支持英文提示词（CLIP 文本编码器不支持中文），请用英文描述画面，例如：portrait of a young Asian woman, soft light, photorealistic. " +
+                    "The on-device image model only understands English prompts.",
+            )
+        }
+        when (val target = this@generate) {
+            is RemoteImageTarget -> client.generate(target.provider, target.model.trim(), prompt.trim())
+            is OnDeviceImageTarget -> StableDiffusionBridge.generatePng(target.path, target.spec, prompt, target.components)
+        }
+    }
 
-fun cancelImageGeneration(client: LocalImageClient) = client.cancel()
+private val CJK = Regex("[\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF]")
+
+/** 取消正在进行的生图（远端请求与本机推理都会停止）。 */
+fun cancelImageGeneration(client: LocalImageClient) {
+    client.cancel()
+    StableDiffusionBridge.cancel()
+}
 
 /** Tool-only image generation; it never changes the active conversation model. */
 class ImageGenerationTool(
@@ -22,8 +40,8 @@ class ImageGenerationTool(
 ) : LocalTool {
     private val store = LocalAttachmentStore(context)
     override val name = LocalTaskScope.imageTool
-    override val description = "使用已配置的图片模型生成图片；仅在用户明确需要图片时调用。"
-    override val parametersJson = """{"type":"object","properties":{"prompt":{"type":"string","description":"图片描述"},"filename":{"type":"string","description":"保存文件名，例如 portrait.png"}},"required":["prompt"]}"""
+    override val description = "使用已配置的图片模型生成图片；仅在用户明确需要图片时调用。本机生图模型的 prompt 必须是英文：先把画面翻译成简洁英文再调用（中文提示会被 CLIP 忽略并生成无关画面）。"
+    override val parametersJson = """{"type":"object","properties":{"prompt":{"type":"string","description":"英文图片描述（必须英文；本机 CLIP 不支持中文）"},"filename":{"type":"string","description":"保存文件名，例如 portrait.png"}},"required":["prompt"]}"""
 
     override suspend fun execute(argumentsJson: String): String {
         val args = Json.parseToJsonElement(argumentsJson).jsonObject

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="author_open_website">開発元サイトをブラウザで開く</string>
+    <string name="avatar_crop_title">アバターを編集</string>
+    <string name="avatar_crop_done">完了</string>
+    <string name="avatar_crop_help">ドラッグで位置を調整し、ピンチまたはスライダーで拡大・縮小します。正方形の画像として保存され、円内が表示範囲になります。</string>
+    <string name="avatar_crop_preview">アバター切り抜きプレビュー（ドラッグやピンチで調整）</string>
+    <string name="avatar_crop_zoom">拡大・縮小</string>
+    <string name="avatar_crop_error">画像の読み込みまたは保存に失敗しました。再試行するか別の画像をお選びください。元のアバターは保持されます。</string>
+</resources>

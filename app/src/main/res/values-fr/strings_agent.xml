@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_description">DeepSeek AI Agent a besoin de cette autorisation pour contrôler automatiquement votre appareil.\n\nCe service peut :\n• Lire le contenu de l’écran\n• Effectuer des appuis et des balayages\n• Saisir du texte\n\nChaque action nécessite votre autorisation ; les actions sensibles demandent une confirmation.</string>
+    <string name="phone_control_title">Contrôle du téléphone</string>
+    <string name="phone_control_enable">Activer le contrôle du téléphone</string>
+    <string name="phone_control_description">Lire l’interface via le service d’accessibilité et effectuer des appuis, balayages ou saisies. La capture d’écran nécessite une autorisation distincte.</string>
+    <string name="accessibility_not_enabled">Service d’accessibilité désactivé</string>
+    <string name="accessibility_enabled">Service d’accessibilité activé</string>
+    <string name="go_to_accessibility_settings">Ouvrir les réglages d’accessibilité</string>
+    <string name="screen_capture_not_started">Capture d’écran non démarrée</string>
+    <string name="screen_capture_running">Capture d’écran active</string>
+    <string name="start_screen_capture">Démarrer la capture d’écran</string>
+    <string name="stop_screen_capture">Arrêter la capture</string>
+    <string name="screen_capture_denied">Autorisation de capture d’écran refusée</string>
+    <string name="phone_command_hint">Commande, ex. tap 500,800 ou taptext Réglages</string>
+    <string name="phone_command_run">Exécuter</string>
+    <string name="phone_command_result">Résultat : %1$s</string>
+    <string name="screen_capture_size">Dernière capture : %1$d × %2$d</string>
+    <string name="phone_read_screen">Lire l’écran</string>
+    <string name="phone_unknown_command">Commande non reconnue</string>
+    <string name="attachment_add">Ajouter des pièces jointes (API locale)</string>
+    <string name="commands">Commandes de session</string>
+    <string name="attachment_images">Choisir des images</string>
+    <string name="attachment_files">Choisir des fichiers</string>
+    <string name="attachment_limit">Jusqu’à 4 pièces jointes par message. Veuillez ajuster votre sélection.</string>
+    <string name="attachment_importing">Importation des pièces jointes…</string>
+    <string name="attachment_import_error">Impossible d’importer les pièces jointes ou d’ouvrir le sélecteur de fichiers.</string>
+    <string name="attachment_remove">Retirer %1$s</string>
+    <string name="local_agent_label">Local Agent</string>
+    <string name="local_agent_unavailable">L’Agent mobile est indisponible tant que le contrôle du téléphone n’est pas activé dans Réglages.</string>
+</resources>

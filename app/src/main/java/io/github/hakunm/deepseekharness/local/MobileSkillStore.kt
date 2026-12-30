@@ -12,13 +12,15 @@ import java.util.concurrent.TimeUnit
 
 /** Installs instruction documents, never executes repository scripts. */
 class MobileSkillStore(context: Context) {
+    private val plugins = io.github.hakunm.deepseekharness.plugins.GoPluginStore.get(context)
     private val root = File(context.filesDir, "mobile_skills").apply { mkdirs() }
     fun installed(): List<File> = root.listFiles().orEmpty().filter { it.extension == "md" }.sortedBy { it.name }
     fun remove(file: File) { require(file.canonicalFile.parentFile == root.canonicalFile); file.delete() }
     suspend fun instructions(): String {
+        plugins.ready.first { it }
         return (installed().take(8).joinToString("\n\n") {
         "[Installed user skill: ${it.name}]\n${it.readText().take(12000)}"
-    }).take(75000)
+    } + "\n\n" + plugins.instructions() + "\n\n" + GO_PLUGIN_AUTHORING_INSTRUCTION).take(75000)
     }
     suspend fun install(source: String): String = withContext(Dispatchers.IO) {
         val raw = source.trim()

@@ -85,7 +85,7 @@ fun automationToolAllowed(task: AutomationTask, name: String, currentPermission:
         "read_file", "list_files" -> true
         "write_file" -> task.allowWrite
         "http_get" -> task.allowNetwork
-        LocalTaskScope.imageTool -> task.allowImageGeneration
+        LocalTaskScope.imageTool -> task.allowWrite && task.allowImageGeneration
         else -> false
     }
 }

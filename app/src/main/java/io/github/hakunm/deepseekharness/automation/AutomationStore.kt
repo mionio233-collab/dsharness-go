@@ -76,9 +76,24 @@ class AutomationStore private constructor(context: Context) {
     }
     fun save(task: AutomationTask) = update { it.copy(tasks = it.tasks.filterNot { old -> old.id == task.id } + task) }
     fun delete(id: String) = update { it.copy(tasks = it.tasks.filterNot { task -> task.id == id }) }
-    @Synchronized fun claim(taskId: String, revision: String, manual: Boolean): Pair<AutomationTask, AutomationRun>? {
+    @Synchronized fun claim(
+        taskId: String,
+        revision: String,
+        manual: Boolean,
+        scheduledAt: Long? = null,
+    ): Pair<AutomationTask, AutomationRun>? {
         val task = mutable.value.tasks.find { it.id == taskId && it.revision == revision } ?: return null
         if (!manual && !task.enabled) return null
+        val now = System.currentTimeMillis()
+        if (!manual && task.schedule == TaskSchedule.Once) {
+            // Never trigger a future one-shot automation early (> 60s ahead of schedule).
+            if (now + 60_000L < task.firstRunAt) return null
+            // Deduplicate: never re-run a Once task that already ran for this revision.
+            if (mutable.value.runs.any { it.taskId == taskId && it.startedAt >= task.firstRunAt - 300_000L }) return null
+        }
+        if (!manual && scheduledAt != null) {
+            if (mutable.value.runs.any { it.taskId == taskId && it.startedAt >= scheduledAt - 300_000L }) return null
+        }
         val active = mutable.value.runs.find { it.taskId == taskId && it.status == RunStatus.Running }
         if (active != null) {
             if (!io.github.hakunm.deepseekharness.local.ChatExecution.slots.contains("automation-$taskId")) {
@@ -95,13 +110,24 @@ class AutomationStore private constructor(context: Context) {
     fun checkpoint(id: String, messages: List<LocalMessage>) = update { state -> state.copy(runs = state.runs.map {
         if (it.id == id) it.copy(messages = messages) else it
     }) }
-    fun finish(id: String, status: RunStatus, detail: String = "") = update { state -> state.copy(runs = state.runs.map {
-        if (it.id == id) it.copy(status = status, detail = detail, finishedAt = System.currentTimeMillis(),
-            messages = it.messages.map { message -> if (message.role == "assistant") message.copy(
-                runStatus = when (status) { RunStatus.Succeeded -> "completed"; RunStatus.Interrupted -> "interrupted"; else -> "failed" },
-                elapsedMillis = message.elapsedMillis ?: (System.currentTimeMillis() - it.startedAt),
-                interrupted = status != RunStatus.Succeeded) else message }) else it
-    }) }
+    fun finish(id: String, status: RunStatus, detail: String = "", disableOnceIfScheduled: Boolean = false) = update { state ->
+        val finishedRun = state.runs.find { it.id == id }
+        val updatedTasks = if (disableOnceIfScheduled && finishedRun != null) {
+            state.tasks.map { t ->
+                if (t.id == finishedRun.taskId && t.schedule == TaskSchedule.Once) t.copy(enabled = false) else t
+            }
+        } else state.tasks
+        state.copy(
+            tasks = updatedTasks,
+            runs = state.runs.map {
+                if (it.id == id) it.copy(status = status, detail = detail, finishedAt = System.currentTimeMillis(),
+                    messages = it.messages.map { message -> if (message.role == "assistant") message.copy(
+                        runStatus = when (status) { RunStatus.Succeeded -> "completed"; RunStatus.Interrupted -> "interrupted"; else -> "failed" },
+                        elapsedMillis = message.elapsedMillis ?: (System.currentTimeMillis() - it.startedAt),
+                        interrupted = status != RunStatus.Succeeded) else message }) else it
+            },
+        )
+    }
     companion object {
         @Volatile private var instance: AutomationStore? = null
         fun get(context: Context): AutomationStore = instance ?: synchronized(this) {

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mobile_scan_pair">QR 스캔 페어링</string>
+    <string name="mobile_scan_prompt">컴퓨터의 ‘DSHarness Go 연결 플러그인’ 페어링 QR 코드를 스캔하세요</string>
+    <string name="mobile_camera_permission">QR 스캔에는 카메라 권한이 필요합니다. 카메라 사용을 허용하거나 페어링 링크를 붙여넣어 연결하세요. 권한을 여러 번 거부했다면 시스템 설정에서 직접 켜 주세요.</string>
+    <string name="mobile_camera_unavailable">카메라를 열 수 없습니다. 다시 시도하거나 페어링 링크를 붙여넣으세요.</string>
+    <string name="mobile_invalid_qr">유효한 DSHarness Go 페어링 QR 코드가 아닙니다. 컴퓨터의 ‘DSHarness Go 연결 플러그인’ 패널에 표시된 최신 QR 코드를 스캔하세요.</string>
+    <string name="mobile_connect_help">컴퓨터 연결 플러그인을 열고 QR 코드를 스캔하거나 페어링 링크를 붙여넣으세요.</string>
+    <string name="mobile_remote_hint">QR 스캔 페어링은 LAN 전용입니다. 원격 연결은 위에서 같은 계정의 컴퓨터를 선택하세요.</string>
+    <string name="mobile_account_computers">같은 계정의 컴퓨터</string>
+    <string name="mobile_account_login_hint">로그인하면 공인 IP 없이 원격으로 컴퓨터에 연결할 수 있습니다.</string>
+    <string name="mobile_no_computers">컴퓨터 연결 플러그인에서 같은 계정으로 로그인하고 원격 연결을 활성화하세요.</string>
+    <string name="mobile_computers_error">컴퓨터 목록을 새로고침할 수 없습니다. 네트워크 상태를 확인하세요.</string>
+    <string name="mobile_computer_online">온라인 · 연결</string>
+    <string name="mobile_computer_offline">오프라인</string>
+    <string name="mobile_wait_computer_approval">연결 중입니다. 컴퓨터 연결 플러그인에서 보안 코드를 확인하고 접근을 허용해 주세요.</string>
+    <string name="mobile_verify_computer">컴퓨터 보안 코드 확인</string>
+    <string name="mobile_verify_computer_help">컴퓨터 연결 플러그인에 표시된 보안 코드와 일치하는지 확인하세요. 일치하면 연결을 진행하고 컴퓨터에서 이 휴대폰의 접근을 허용해 주세요. 이미 승인된 휴대폰은 바로 다시 연결됩니다.</string>
+    <string name="mobile_security_code_matches">일치함 · 연결</string>
+    <string name="mobile_connection_help">LAN 및 원격 컴퓨터 연결 방법</string>
+    <string name="mobile_hide_help">연결 도움말 접기</string>
+    <string name="mobile_connection_details">원격 연결: 휴대폰과 컴퓨터에서 같은 계정으로 로그인한 뒤 위에서 온라인 컴퓨터를 선택하세요. 첫 연결 시 보안 코드를 대조하고 컴퓨터 연결 플러그인에서 접근을 허용하면 됩니다. 공인 IP, 포트 포워딩, VPN 설정이 필요 없으며 컴퓨터가 켜져 있고 인터넷에 연결되어 있으면 됩니다.\n\nLAN 연결: 휴대폰과 컴퓨터를 같은 네트워크에 연결한 뒤 컴퓨터의 DSH Go-workspace 플러그인에서 페어링 QR 코드나 링크를 생성하세요. 페어링 정보는 1회용이며 만료되면 컴퓨터에서 새로 생성해야 합니다.</string>
+    <string name="mobile_pairing_key">페어링 링크 또는 키</string>
+    <string name="mobile_gateway_address">DSHarness Go HTTPS 주소</string>
+</resources>

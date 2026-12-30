@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="approval_already_resolved">这条审批已结束，已刷新状态；无法确认是否由本次操作处理。</string>
+    <string name="approval_refresh_failed">审批已提交，状态刷新暂时失败，正在重新查询。</string>
+    <string name="approval_connection_failed">审批连接中断，尚未确认提交成功。请检查电脑连接后重试。</string>
+    <string name="remote_sync_title">正在同步电脑会话</string>
+    <string name="remote_sync_progress">已同步 %1$d / %2$d 个会话 · %3$d%%</string>
+    <string name="remote_edit_notice">编辑重发将创建新会话分支，保留原会话</string>
+    <string name="remote_process">思考与过程</string>
+    <string name="remote_process_running">思考与过程 · 进行中</string>
+    <string name="remote_image_loading">正在加载图片…</string>
+    <string name="remote_image">会话图片</string>
+    <string name="remote_image_failed">图片加载失败，请刷新会话重试</string>
+    <string name="remote_file_transferring">正在传输到手机…</string>
+    <string name="remote_file_transferring_progress">正在传输到手机… %1$d%%</string>
+    <string name="remote_file_open_failed">打开失败，请确认文件仍存在于电脑且手机有对应应用</string>
+    <string name="remote_file_open">传输并在手机上打开</string>
+    <string name="remote_file_kind">文件</string>
+    <string name="remote_sync_failed">%1$d 个会话未同步成功，请刷新重试</string>
+</resources>

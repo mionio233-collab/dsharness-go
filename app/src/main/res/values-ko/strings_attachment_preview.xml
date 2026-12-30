@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="phone_control_ready">휴대폰 제어: 준비됨</string>
+    <string name="phone_control_not_ready">휴대폰 제어: 준비되지 않음</string>
+    <string name="phone_control_authorized">휴대폰 제어: 승인됨</string>
+    <string name="phone_control_unauthorized">휴대폰 제어: 미승인</string>
+    <string name="attachment_image_preview">이미지: %1$s, 탭하여 크게 보기</string>
+    <string name="attachment_preview_close">이미지 미리보기 닫기</string>
+    <string name="attachment_preview_unavailable">이미지를 미리볼 수 없습니다: %1$s</string>
+</resources>

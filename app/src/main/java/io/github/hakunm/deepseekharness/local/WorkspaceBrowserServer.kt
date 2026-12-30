@@ -28,8 +28,8 @@ class WorkspaceBrowserServer(root: File, entry: File, lifetimeMillis: Long = 15 
         try {
             val page = entry.canonicalFile
             require(page.isFile && page.path.startsWith(base.path + File.separator)) { "Page outside workspace" }
-            require(page.extension.lowercase() in setOf("html", "htm")) { "Not an HTML page" }
-            val allowed = setOf("css", "js", "mjs", "png", "jpg", "jpeg", "webp", "gif", "svg", "ico", "woff", "woff2", "ttf", "otf", "mp4", "webm", "mp3", "wav")
+            require(page.extension.lowercase() in setOf("html", "htm", "svg")) { "Not an HTML or SVG page" }
+            val allowed = setOf("html", "htm", "css", "js", "mjs", "png", "jpg", "jpeg", "webp", "gif", "svg", "ico", "woff", "woff2", "ttf", "otf", "mp4", "webm", "mp3", "wav")
             val files = mutableMapOf(page.relativeTo(base).invariantSeparatorsPath to page)
             var visited = 0
             // Never follow directory symlinks; cap traversal and individual response size.

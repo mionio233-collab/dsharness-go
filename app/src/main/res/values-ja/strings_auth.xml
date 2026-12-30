@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="auth_welcome">おかえりなさい</string>
+    <string name="auth_tagline">DSHarness Goで、いつでもどこでも会話の続きを。</string>
+    <string name="auth_register_title">アカウントを作成</string>
+    <string name="auth_register_description">メールアドレスを確認し、アカウントとアバターを設定して次の会話を始めましょう。</string>
+    <string name="auth_setup_title">アカウント情報を設定</string>
+    <string name="auth_setup_description">今後のサインインに使うユーザー名とパスワードを設定してください。</string>
+    <string name="auth_step_email">メール確認</string>
+    <string name="auth_step_account">アカウント設定</string>
+    <string name="auth_step_avatar">アバター設定</string>
+    <string name="auth_account_placeholder">ユーザー名またはメールアドレス</string>
+    <string name="auth_password_placeholder">パスワードを入力</string>
+    <string name="auth_confirm_placeholder">パスワードを再入力</string>
+    <string name="auth_username_placeholder">ユーザー名を設定</string>
+    <string name="auth_email_placeholder">メールアドレスを入力</string>
+    <string name="auth_code_placeholder">6桁の確認コード</string>
+    <string name="auth_account_required">ユーザー名またはメールアドレスを入力してください</string>
+    <string name="auth_password_required">パスワードを入力してください</string>
+    <string name="auth_email_invalid">有効なメールアドレスを入力してください</string>
+    <string name="auth_code_required">先にメール確認コードを取得してください</string>
+    <string name="auth_code_hint">確認コードがメールアドレス宛に送信されます</string>
+    <string name="auth_username_hint">4〜20文字の英数字・アンダースコア</string>
+    <string name="auth_password_hint">英字と数字を含む8文字以上</string>
+    <string name="auth_password_mismatch">入力したパスワードが一致しません</string>
+    <string name="auth_verify_continue">確認して続行</string>
+    <string name="auth_create_account">アカウントを作成</string>
+    <string name="auth_no_account">アカウントをお持ちでないですか？</string>
+    <string name="auth_have_account">すでにアカウントをお持ちですか？</string>
+    <string name="auth_back_login">サインインに戻る</string>
+    <string name="auth_footer">サインイン後、スマホのQRスキャンでPCにサインインできます</string>
+    <string name="auth_resend_short">再送（%1$d秒）</string>
+    <string name="auth_registered">アカウントを作成しました</string>
+    <string name="auth_avatar_title">アバターを設定</string>
+    <string name="auth_avatar_description">アカウントの準備ができました。お好みのアイコンを設定しましょう。</string>
+    <string name="auth_avatar_choose">アバターをタップして画像を選択</string>
+    <string name="auth_avatar_later">プロフィールからいつでも変更できます</string>
+    <string name="auth_finish">完了してチャットを開始</string>
+    <string name="auth_skip">あとで設定</string>
+</resources>

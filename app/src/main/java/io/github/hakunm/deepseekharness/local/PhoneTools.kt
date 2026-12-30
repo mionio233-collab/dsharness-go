@@ -49,7 +49,9 @@ private data class PhoneObservation(val ready: Boolean, val availableApps: List<
     val visualEnabled: Boolean = false, val observationSource: String = "accessibility",
     val visualCaptureRefusal: String? = null, val coordinateCanvas: PhoneCoordinateScope? = null,
     val gestureAvailable: Boolean = false, val coordinateScopeReason: String? = null,
-    val coordinateSpace: String = "screen_pixels or screen_normalized; origin top-left of full display; right/bottom exclusive")
+    val coordinateSpace: String = "screen_pixels or screen_normalized; origin top-left of full display; right/bottom exclusive",
+    val autoDismissed: String? = null,
+    val userInterjections: List<String> = emptyList())
 
 class PhoneTools(
     private val backend: PhoneBackend,
@@ -59,6 +61,7 @@ class PhoneTools(
     var statusToken: Long? = null
     var sessionId: String? = null
     var englishProgress: Boolean = false
+    var autoDismissEnabled: () -> Boolean = { true }
     private var pendingSummary: String? = null
     /** Controller passes only public assistant content, never reasoning fields. No status starts here. */
     fun preparePublicProgress(completion: LocalCompletion) {
@@ -86,6 +89,8 @@ class PhoneTools(
         val run = generation
         var token = statusToken
         return try {
+            PhoneAgentStatus.awaitIfPaused()
+            currentCoroutineContext().ensureActive()
             val result = block(token)
             if (run == generation) token = statusToken
             PhoneAgentStatus.store.update(token, PhonePhase.THINKING)
@@ -145,20 +150,37 @@ class PhoneTools(
         check(policy.authorized()) { "phone_not_authorized: enable phone control with Full/AutoReview and an OpenAI-compatible provider" }
         check(backend.ready()) { "accessibility_disconnected: enable Phone Control in Android Accessibility settings" }
     }
-    private fun observation(): String {
+    private suspend fun observation(): String {
         PhoneAgentStatus.store.observationMode(statusToken, PhoneObservationMode.ACCESSIBILITY)
-        val raw = backend.observe()?.let(PhonePermissionPolicy::redact)
+        var raw = backend.observe()?.let(PhonePermissionPolicy::redact)
+        var dismissedLabel: String? = null
+        if (autoDismissEnabled() && raw != null) {
+            val dismissTarget = PhoneAutoDismiss.findDismissTarget(raw, policy)
+            if (dismissTarget != null) {
+                val clicked = runCatching { backend.act(raw, dismissTarget, "click", "") }.getOrDefault(false)
+                if (clicked) {
+                    dismissedLabel = dismissTarget.label.take(24)
+                    PhoneAgentStatus.store.appendStep(statusToken, "自动关弹窗", "已跳过「$dismissedLabel」")
+                    delay(360)
+                    currentCoroutineContext().ensureActive()
+                    raw = backend.observe()?.let(PhonePermissionPolicy::redact)
+                }
+            }
+        }
         val screen = raw?.let { if (policy.protectedPackage(it.packageName)) it.copy(nodes = emptyList()) else PhonePermissionPolicy.redact(it) }
         val id = UUID.randomUUID().toString()
         snapshot = screen?.let { id to it }
         val reason = VisualFallbackPolicy.diagnostic(raw)
+        val notes = PhoneAgentStatus.consumeInterjections()
         return json.encodeToString(PhoneObservation(backend.ready(), backend.apps().filterNot { policy.protectedPackage(it.packageName) }, id, screen, policy.description(),
             needsVisualFallback = reason != null, visualFallbackReason = reason,
             screenshotSupported = backend is PhoneVisualBackend,
             visualEnabled = (backend as? PhoneVisualBackend)?.visualEnabled() == true,
             visualCaptureRefusal = captureRefusal(raw), coordinateCanvas = screen?.let(PhoneCoordinatePolicy::scope),
             gestureAvailable = gestureAvailable(),
-            coordinateScopeReason = screen?.let(PhoneCoordinatePolicy::scopeRefusal) ?: if (screen == null) "no_active_window" else null))
+            coordinateScopeReason = screen?.let(PhoneCoordinatePolicy::scopeRefusal) ?: if (screen == null) "no_active_window" else null,
+            autoDismissed = dismissedLabel,
+            userInterjections = notes))
     }
     val observe = object : LocalTool {
         override val name = "phone_observe"

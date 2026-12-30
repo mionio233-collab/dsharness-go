@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="approval_already_resolved">Esta aprobación ya finalizó. Se actualizó el estado, pero no se pudo confirmar este envío.</string>
+    <string name="approval_refresh_failed">Decisión enviada. Falló la actualización del estado; comprobando de nuevo.</string>
+    <string name="approval_connection_failed">Se interrumpió la conexión de aprobación y el envío no está confirmado. Comprueba la conexión con el ordenador y reinténtalo.</string>
+    <string name="remote_sync_title">Sincronizando conversaciones del ordenador</string>
+    <string name="remote_sync_progress">%1$d / %2$d conversaciones sincronizadas · %3$d%%</string>
+    <string name="remote_edit_notice">Al editar se crea una nueva rama de conversación y se conserva la original</string>
+    <string name="remote_process">Razonamiento y proceso</string>
+    <string name="remote_process_running">Razonamiento y proceso · En curso</string>
+    <string name="remote_image_loading">Cargando imagen…</string>
+    <string name="remote_image">Imagen de la conversación</string>
+    <string name="remote_image_failed">No se pudo cargar la imagen. Actualiza para reintentar.</string>
+    <string name="remote_file_transferring">Transfiriendo al teléfono…</string>
+    <string name="remote_file_transferring_progress">Transfiriendo al teléfono… %1$d%%</string>
+    <string name="remote_file_open_failed">No se pudo abrir. Comprueba que el archivo siga en el ordenador y que el teléfono tenga una app compatible.</string>
+    <string name="remote_file_open">Transferir y abrir en este teléfono</string>
+    <string name="remote_file_kind">Archivo</string>
+    <string name="remote_sync_failed">Error al sincronizar %1$d conversaciones. Actualiza para reintentar.</string>
+</resources>

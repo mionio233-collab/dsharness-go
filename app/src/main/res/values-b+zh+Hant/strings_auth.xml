@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="auth_welcome">歡迎回來</string>
+    <string name="auth_tagline">使用 DSHarness Go，隨時隨地繼續對話。</string>
+    <string name="auth_register_title">建立你的帳號</string>
+    <string name="auth_register_description">驗證電子郵件、設定帳號，再挑選一張頭像，開啟你的下一段對話。</string>
+    <string name="auth_setup_title">設定帳號資料</string>
+    <string name="auth_setup_description">設定使用者名稱與密碼，用於後續登入。</string>
+    <string name="auth_step_email">驗證電子郵件</string>
+    <string name="auth_step_account">帳號設定</string>
+    <string name="auth_step_avatar">設定頭像</string>
+    <string name="auth_account_placeholder">使用者名稱或電子郵件</string>
+    <string name="auth_password_placeholder">輸入密碼</string>
+    <string name="auth_confirm_placeholder">再次輸入密碼</string>
+    <string name="auth_username_placeholder">設定一個使用者名稱</string>
+    <string name="auth_email_placeholder">輸入你的電子郵件</string>
+    <string name="auth_code_placeholder">6 位數驗證碼</string>
+    <string name="auth_account_required">請輸入使用者名稱或電子郵件</string>
+    <string name="auth_password_required">請輸入密碼</string>
+    <string name="auth_email_invalid">請輸入有效的電子郵件地址</string>
+    <string name="auth_code_required">請先取得電子郵件驗證碼</string>
+    <string name="auth_code_hint">驗證碼將傳送至你的信箱</string>
+    <string name="auth_username_hint">4–20 位字母、數字或底線</string>
+    <string name="auth_password_hint">至少 8 位，包含字母與數字</string>
+    <string name="auth_password_mismatch">兩次輸入的密碼不一致</string>
+    <string name="auth_verify_continue">驗證並繼續</string>
+    <string name="auth_create_account">建立帳號</string>
+    <string name="auth_no_account">還沒有帳號？</string>
+    <string name="auth_have_account">已有帳號？</string>
+    <string name="auth_back_login">返回登入</string>
+    <string name="auth_footer">登入後，可用手機掃碼登入電腦</string>
+    <string name="auth_resend_short">重傳（%1$d 秒）</string>
+    <string name="auth_registered">註冊成功</string>
+    <string name="auth_avatar_title">設定你的頭像</string>
+    <string name="auth_avatar_description">帳號已建立，為它添上你的個人印記。</string>
+    <string name="auth_avatar_choose">點擊頭像，選擇一張喜歡的圖片</string>
+    <string name="auth_avatar_later">之後也可在個人資料中更換頭像</string>
+    <string name="auth_finish">完成，開始對話</string>
+    <string name="auth_skip">暫時略過</string>
+</resources>

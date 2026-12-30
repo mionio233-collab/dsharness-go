@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="phone_control_ready">Contrôle du téléphone : prêt</string>
+    <string name="phone_control_not_ready">Contrôle du téléphone : non prêt</string>
+    <string name="phone_control_authorized">Contrôle du téléphone : autorisé</string>
+    <string name="phone_control_unauthorized">Contrôle du téléphone : non autorisé</string>
+    <string name="attachment_image_preview">Image : %1$s, appuyer pour agrandir</string>
+    <string name="attachment_preview_close">Fermer l’aperçu de l’image</string>
+    <string name="attachment_preview_unavailable">Aperçu de l’image indisponible : %1$s</string>
+</resources>

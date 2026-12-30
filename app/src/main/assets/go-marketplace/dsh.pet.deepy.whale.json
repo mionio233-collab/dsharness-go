@@ -1,0 +1,20 @@
+{
+  "id": "dsh.pet.deepy.whale",
+  "name": "Deepy 小鲸鱼 · 桌宠",
+  "version": 1,
+  "author": "DSH-TUI / ccch1mneyyy",
+  "description": "Deepy 像素小鲸鱼陪伴插件。干活时敲代码，做完来个空翻，等你确认会举牌，闲置自动戴睡帽睡觉。支持打开「App 外显示」悬浮到桌面陪你干活。",
+  "minAppVersion": 10007,
+  "schemaVersion": 2,
+  "sourceUrl": "https://github.com/ccch1mneyyy/dsh-go",
+  "licenseNotice": "来源：ccch1mneyyy/dsh-go（DSH-TUI 吉祥物 Deepy 小鲸鱼）。素材版权归 DSH-TUI / ccch1mneyyy 所有，按上游 ASSETS.md 仅用于本机学习、构建与测试，不作重新许可。",
+  "pet": {
+    "idle": ["🐋"],
+    "working": ["🐋", "💻"],
+    "tapped": ["🐋", "✨"],
+    "sizeDp": 84,
+    "frameMillis": 500,
+    "packAsset": "deepy-whale",
+    "supportsDesktopOverlay": true
+  }
+}

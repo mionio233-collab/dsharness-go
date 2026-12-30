@@ -1,0 +1,6 @@
+120e3e875c5501c1babb50c0966122cb569d12d4
+ggml d25b121ce1d6ae0c7e62ad080460d9fc1e46dd93
+
+Local patches (DeepSeek Harness mobile build):
+- src/tokenizers/vocab/vocab.cpp: only the CLIP tokenizer is bundled; other embedded vocabularies removed.
+- Removed: .git, assets/, examples/server/frontend, thirdparty/libwebp, thirdparty/libwebm (WebP/WebM disabled).

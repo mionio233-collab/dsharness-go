@@ -1,149 +1,540 @@
 package io.github.hakunm.deepseekharness.ui
 
-import android.content.Intent
-import android.net.Uri
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.TextButton
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.hakunm.deepseekharness.BuildConfig
-import io.github.hakunm.deepseekharness.local.*
-import java.io.File
+import io.github.hakunm.deepseekharness.HarnessState
+import io.github.hakunm.deepseekharness.HarnessViewModel
+import io.github.hakunm.deepseekharness.R
+import io.github.hakunm.deepseekharness.ConnectionMode
+import io.github.hakunm.deepseekharness.ui.theme.DswTheme
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
+import io.github.neoruaa.glasmio.glass.glassBackdropSource
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.glass.trackBackdropPosition
+import kotlinx.coroutines.launch
+
+private enum class MainSection(val label: Int) {
+    Chat(R.string.chat), Files(R.string.files), Settings(R.string.settings), Plugins(R.string.community_plugins), DesktopPlugins(R.string.community_plugins), Automations(R.string.sidebar_panel_automation),
+}
+
+internal val LocalAccountNavigation = androidx.compose.runtime.staticCompositionLocalOf<() -> Unit> { {} }
+
+@Composable
+fun DeepSeekHarnessApp(viewModel: HarnessViewModel) {
+    val state by viewModel.state.collectAsState()
+    val snackbar = remember { SnackbarHostState() }
+    val errorMessage = state.error?.let { localError(it) }
+    LaunchedEffect(errorMessage) {
+        if (errorMessage != null) {
+            snackbar.showSnackbar(errorMessage)
+            viewModel.clearError()
+        }
+    }
+    var localConfig by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    val local = remember { LocalModeController.get(context.applicationContext) }
+    // 用户主动“切回本地 API 模式”后保留电脑端配对，只是不再走联机界面；重启后仍保持本地。
+    val modePrefs = remember { context.getSharedPreferences("connection_mode", android.content.Context.MODE_PRIVATE) }
+    var preferLocal by remember { mutableStateOf(modePrefs.getBoolean(KEY_PREFER_LOCAL, false)) }
+    val setPreferLocal = { value: Boolean ->
+        preferLocal = value
+        modePrefs.edit().putBoolean(KEY_PREFER_LOCAL, value).apply()
+    }
+    var showConnection by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(state.connected) { if (state.connected) showConnection = false }
+    val signedInAccount by io.github.hakunm.deepseekharness.data.AccountStore.current.collectAsState()
+    LaunchedEffect(signedInAccount) {
+        // Logging out automatically returns to phone-local mode and closes desktop connect sheets.
+        if (signedInAccount == null) {
+            showConnection = false
+            setPreferLocal(true)
+        }
+    }
+
+    var localPlugins by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var showSettings by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val settingsNavigation = rememberSettingsNavigation()
+    val connectedScreens = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    var showFiles by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var showAccount by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var showLiveVoice by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val resultSession by io.github.hakunm.deepseekharness.agent.PhoneConversationReturn.requested.collectAsState()
+    var returningLocal by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val onlineActive = state.connected && !preferLocal && !returningLocal
+    val connectionMode = ConnectionMode.derive(onlineActive, local.hasUsableApi)
+    val switchToLocal = {
+        setPreferLocal(true)
+        if (!local.hasUsableApi) localConfig = true
+    }
+    // 本地界面里点“连接电脑端”：已有配对就直接切回联机，否则进入配对页。
+    val connectDesktop = {
+        setPreferLocal(false)
+        returningLocal = false
+        if (!state.connected) showConnection = true
+    }
+    // 点按电脑端会话的完成通知：回到联机界面并打开该会话。
+    val desktopSession by io.github.hakunm.deepseekharness.ChatNotifications.desktopRequested.collectAsState()
+    LaunchedEffect(desktopSession, state.connected) {
+        val id = desktopSession ?: return@LaunchedEffect
+        if (!state.connected) return@LaunchedEffect
+        connectDesktop()
+        localConfig = false; localPlugins = false; showSettings = false; showFiles = false
+        viewModel.selectSession(id)
+        io.github.hakunm.deepseekharness.ChatNotifications.desktopRequested.value = null
+    }
+    // 首次开始生成时申请通知权限（Android 13+），用于后台生成完成提醒；只问一次。
+    val notificationPermission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
+    val generating = local.busy || state.liveChat != null
+    LaunchedEffect(generating) {
+        if (!generating || android.os.Build.VERSION.SDK_INT < 33) return@LaunchedEffect
+        if (io.github.hakunm.deepseekharness.ChatNotifications.canNotify(context)) return@LaunchedEffect
+        if (modePrefs.getBoolean(KEY_NOTIFICATION_ASKED, false)) return@LaunchedEffect
+        modePrefs.edit().putBoolean(KEY_NOTIFICATION_ASKED, true).apply()
+        notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+    }
+    LaunchedEffect(resultSession) {
+        val id = resultSession ?: return@LaunchedEffect
+        if (local.sessions.any { it.id == id }) {
+            local.switchSession(id)
+            returningLocal = true
+            localConfig = false; localPlugins = false; showSettings = false; showFiles = false; showConnection = false; showAccount = false
+        }
+        io.github.hakunm.deepseekharness.agent.PhoneConversationReturn.requested.value = null
+    }
+    // Hoisted global Automation notification tap handler: works from Desktop mode, Settings, Files, or Local mode
+    // and strictly defaults to viewing the completed run without silently re-running!
+    val pendingAutomationRunId by io.github.hakunm.deepseekharness.automation.AutomationNavigation.pendingRun.collectAsState()
+    LaunchedEffect(pendingAutomationRunId) {
+        val runId = pendingAutomationRunId ?: return@LaunchedEffect
+        val run = io.github.hakunm.deepseekharness.automation.AutomationStore.get(context).state.value.runs.find { it.id == runId }
+        if (run != null) {
+            returningLocal = true
+            setPreferLocal(true)
+            localConfig = false; localPlugins = false; showSettings = false; showFiles = false; showConnection = false; showAccount = false
+            local.openAutomationRun(run)
+        }
+        io.github.hakunm.deepseekharness.automation.AutomationNavigation.pendingRun.value = null
+    }
+    val wideLocal = LocalConfiguration.current.screenWidthDp >= 840
+    val showingOwnChatScene = !state.restoring && !showAccount && !showLiveVoice && !localConfig &&
+        !showConnection && !showFiles && !localPlugins && !showSettings && connectionMode != ConnectionMode.ONLINE
+    val modalBlurActive = io.github.hakunm.deepseekharness.ui.glass.ModalBackdropBlurHost.isBlurred &&
+        !DswTheme.glass.reduceTransparency &&
+        !DswTheme.glass.slimMode
+    val rootBlurRadius by animateDpAsState(
+        targetValue = if (modalBlurActive) 12.dp else 0.dp,
+        animationSpec = tween(durationMillis = 220),
+        label = "root-modal-frosted-blur",
+    )
+    val rootModalScale by animateFloatAsState(
+        targetValue = if (modalBlurActive && !DswTheme.glass.reduceMotion) 0.985f else 1f,
+        animationSpec = tween(durationMillis = 220),
+        label = "root-modal-recede-scale",
+    )
+    val inAppViewer = remember { io.github.hakunm.deepseekharness.ui.viewer.InAppViewerController() }
+    val defaultUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+    val inAppUriHandler = remember(inAppViewer, defaultUriHandler) {
+        io.github.hakunm.deepseekharness.ui.viewer.InAppUriHandler(inAppViewer, defaultUriHandler)
+    }
+    val rootPageBackdrop = rememberLayerBackdrop()
+    val appFocusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val appKeyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalAccountNavigation provides { showAccount = true },
+        io.github.hakunm.deepseekharness.ui.viewer.LocalInAppViewer provides inAppViewer,
+        androidx.compose.ui.platform.LocalUriHandler provides inAppUriHandler,
+    ) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    var downPos = androidx.compose.ui.geometry.Offset.Zero
+                    var downConsumed = false
+                    while (true) {
+                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Final)
+                        val change = event.changes.firstOrNull() ?: continue
+                        if (change.pressed && !change.previousPressed) {
+                            downPos = change.position
+                            downConsumed = event.changes.any { it.isConsumed }
+                        } else if (!change.pressed && change.previousPressed) {
+                            val moved = (change.position - downPos).getDistance()
+                            if (!downConsumed && event.changes.all { !it.isConsumed } && moved < 24f) {
+                                appFocusManager.clearFocus()
+                                appKeyboardController?.hide()
+                            }
+                        }
+                    }
+                }
+            },
+    ) {
+    GlasmioBackdropHost(
+        modifier = Modifier.fillMaxSize(),
+        sampledContent = { _ ->
+            // Avoid double-drawing LiquidGlassAmbientBackdrop when ChatScreen owns its own mood-aware backdrop.
+            if (!showingOwnChatScene) {
+                io.github.hakunm.deepseekharness.ui.glass.LiquidGlassAmbientBackdrop(Modifier.fillMaxSize())
+            } else {
+                Box(Modifier.fillMaxSize())
+            }
+        },
+        overlayContent = { _ ->
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalBlurBackdrop provides rootPageBackdrop,
+        ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .glassBackdropSource(rootPageBackdrop)
+                .trackBackdropPosition(rootPageBackdrop)
+                .graphicsLayer {
+                    scaleX = rootModalScale
+                    scaleY = rootModalScale
+                }
+                .then(
+                    if (rootBlurRadius > 0.5.dp) Modifier.blur(rootBlurRadius, BlurredEdgeTreatment.Rectangle)
+                    else Modifier,
+                ),
+        ) {
+    when {
+        state.restoring -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(strokeWidth = 2.dp)
+        }
+        showAccount -> AccountScreen(onBack = { showAccount = false })
+        showLiveVoice -> io.github.hakunm.deepseekharness.ui.voice.LiveVoiceExperienceScreen(
+            local = local,
+            onDismiss = { showLiveVoice = false },
+            onOpenVoiceSettings = {
+                showLiveVoice = false
+                settingsNavigation.reset()
+                settingsNavigation.open("live_voice")
+                showSettings = true
+            },
+        )
+        localConfig -> LocalModeScreen(
+            onExit = { local.reload(); localConfig = false },
+            onConfigurationChanged = local::reload,
+        )
+        showConnection -> {
+            androidx.activity.compose.BackHandler { showConnection = false }
+            Box(Modifier.fillMaxSize()) {
+                ConnectScreen(state, viewModel, onBack = { showConnection = false })
+                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp))
+            }
+        }
+        showFiles -> {
+            androidx.activity.compose.BackHandler { showFiles = false }
+            LocalFilesScreen(local, onBack = { showFiles = false })
+        }
+        localPlugins -> CommunityPluginsScreen(onBack = { localPlugins = false })
+        showSettings -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
+            SettingsScreen(
+                state, viewModel, onBack = { showSettings = false },
+                connectionMode = connectionMode,
+                onLocalConfigurationChanged = local::reload,
+                onSwitchToLocal = switchToLocal,
+                onSwitchToComputer = connectDesktop,
+                navigation = settingsNavigation,
+            )
+        }
+        connectionMode == ConnectionMode.ONLINE -> connectedScreens.SaveableStateProvider("connected") {
+            ConnectedApp(state, viewModel, snackbar,
+            onOpenLocalConfig = { localConfig = true },
+            onConnect = { showConnection = true },
+            onSwitchToLocal = switchToLocal,
+            onSwitchToComputer = connectDesktop,
+            settingsNavigation = settingsNavigation,
+            onLocalConfigurationChanged = local::reload)
+        }
+        else -> Box(Modifier.fillMaxSize()) {
+            ChatScreen(
+                // A phone result, or an explicit switch back to local API mode, belongs to the
+                // local session even while the server connection remains alive. Keep ChatScreen's mode checks local.
+                state = if (state.connected) state.copy(connected = false) else state,
+                viewModel = viewModel,
+                wide = wideLocal,
+                onOpenSettings = { settingsNavigation.reset(); showSettings = true },
+                onOpenAppearanceSettings = { settingsNavigation.reset(); settingsNavigation.open("appearance"); showSettings = true },
+                onOpenMultimodalSettings = { settingsNavigation.reset(); settingsNavigation.open("multimodal"); showSettings = true },
+                onOpenFiles = { showFiles = true },
+                onOpenPlugins = { localPlugins = true },
+                local = local,
+                onOpenLocalConfig = { localConfig = true },
+                onConnect = connectDesktop,
+                onOpenLiveVoice = { showLiveVoice = true },
+            )
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp))
+        }
+    }
+    if (state.syncing) androidx.compose.material3.AlertDialog(
+        onDismissRequest = {},
+        confirmButton = {},
+        title = { Text(stringResource(R.string.remote_sync_title)) },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val percent = if (state.syncTotal == 0) 0 else (state.syncCompleted * 100) / state.syncTotal
+            Text(stringResource(R.string.remote_sync_progress, state.syncCompleted, state.syncTotal, percent))
+            androidx.compose.material3.LinearProgressIndicator(
+                progress = { if (state.syncTotal == 0) 0f else state.syncCompleted.toFloat() / state.syncTotal },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } },
+    )
+    }
+        }
+        },
+    )
+    io.github.hakunm.deepseekharness.ui.viewer.DshInAppFileViewerHost(inAppViewer)
+    io.github.hakunm.deepseekharness.ui.update.DshUpdateLaunchHost()
+    }
+    }
+}
+
+private const val KEY_PREFER_LOCAL = "prefer_local"
+private const val KEY_NOTIFICATION_ASKED = "notification_permission_asked"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GoApp() {
-    val context = LocalContext.current
-    val local = remember { LocalModeController.get(context.applicationContext) }
-    var page by rememberSaveable { mutableStateOf("chat") }
-    var prompt by rememberSaveable { mutableStateOf("") }
-    var sessions by remember { mutableStateOf(false) }
-    val resultSession by io.github.hakunm.deepseekharness.agent.PhoneConversationReturn.requested.collectAsState()
-    LaunchedEffect(resultSession) {
-        resultSession?.let { local.switchSession(it); page = "chat" }
-        io.github.hakunm.deepseekharness.agent.PhoneConversationReturn.requested.value = null
+private fun ConnectedApp(
+    state: HarnessState,
+    viewModel: HarnessViewModel,
+    snackbar: SnackbarHostState,
+    onOpenLocalConfig: () -> Unit,
+    onConnect: () -> Unit,
+    onSwitchToLocal: () -> Unit,
+    onSwitchToComputer: () -> Unit,
+    settingsNavigation: SettingsNavigation,
+    onLocalConfigurationChanged: () -> Unit,
+) {
+    val scopes = state.device?.scopes.orEmpty()
+    var section by androidx.compose.runtime.saveable.rememberSaveable(scopes) {
+        mutableStateOf(
+            when {
+                state.rootSetupRequired -> MainSection.Settings
+                "chat.read" in scopes -> MainSection.Chat
+                "files.read" in scopes -> MainSection.Files
+                else -> MainSection.Settings
+            },
+        )
     }
-    BackHandler(page != "chat") { page = "chat"; local.reload() }
-    if (page == "api") { LocalModeScreen(onExit = { local.reload(); page = "chat" }, onConfigurationChanged = local::reload); return }
-    if (page == "automation") { AutomationTasksScreen(local, { page = "chat" }, { page = "chat" }); return }
-    Scaffold(
-        topBar = {
-            TopAppBar(title = { Text("DSHarness Go") }, actions = {
-                TextButton(onClick = { sessions = true }) { Text("会话") }
-                TextButton(onClick = { page = if (page == "settings") "chat" else "settings" }) { Text(if (page == "settings") "返回" else "设置") }
-            })
-        },
-        bottomBar = { if (page == "chat") Column(Modifier.navigationBarsPadding().imePadding().padding(12.dp)) {
-            local.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            if (!local.active) TextButton(onClick = { page = "api" }) { Text("配置 API 供应商") }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(prompt, { prompt = it }, modifier = Modifier.weight(1f), placeholder = { Text("提问或描述你要完成的任务…") }, maxLines = 5)
-                Button(onClick = { if (local.busy) local.cancel() else { local.send(prompt); prompt = "" } }, enabled = local.busy || (local.active && prompt.isNotBlank())) { Text(if (local.busy) "停止" else "发送") }
-            }
-        } }
-    ) { inset ->
-        Box(Modifier.fillMaxSize().padding(inset)) {
-            when (page) {
-                "settings" -> Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("设置", style = MaterialTheme.typography.headlineSmall)
-                    Text("任务模式")
-                    Row(Modifier.fillMaxWidth()) {
-                        LocalTaskMode.entries.forEach { mode -> TextButton(onClick = { local.updateTaskMode(mode) }, enabled = !local.busy) { Text(mode.name) } }
-                    }
-                    Text("工具权限")
-                    Row(Modifier.fillMaxWidth()) {
-                        LocalPermission.selectable.forEach { permission -> TextButton(onClick = { local.updatePermission(permission) }, enabled = !local.busy) { Text(androidx.compose.ui.res.stringResource(permission.labelRes)) } }
-                    }
-                    Row {
-                        Checkbox(local.phoneAgentEnabled, { local.enablePhoneAgent(it) })
-                        Text("允许当前会话使用手机控制工具")
-                    }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
 
-                    Button(onClick = { page = "api" }) { Text("API 供应商与模型") }
-                    Button(onClick = { page = "media" }) { Text("图片、音乐和视频") }
-                    Button(onClick = { page = "files" }) { Text("工作区文件") }
-                    Button(onClick = { page = "phone" }) { Text("手机控制") }
-                    Button(onClick = { page = "automation" }) { Text("自动化任务") }
-                    Text("v${BuildConfig.VERSION_NAME}")
-                    TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/mionio233-collab/dsharness-go"))) }) { Text("GitHub") }
-                }
-                "phone" -> Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) { PhoneControlSection(onServiceStatusChanged = local::refreshPhoneStatus, visualAllowed = local.phoneAgentEnabled) }
-                "files" -> WorkspaceFiles(local.sandboxRoot)
-                "media" -> MediaSettings(local.multimodalSettings)
-                else -> Column(Modifier.fillMaxSize()) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { page = "api" }) { Text(local.model ?: "选择模型") }
-                        TextButton(onClick = { local.newSession() }) { Text("新建会话") }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 840.dp
+        val content: @Composable () -> Unit = {
+            Scaffold(
+                containerColor = if (DswTheme.glass.isLiquidGlassActive) androidx.compose.ui.graphics.Color.Transparent else DswTheme.colors.bgBase,
+                snackbarHost = { SnackbarHost(snackbar) },
+                topBar = {
+                    if (!wide && section == MainSection.Files) {
+                        TopAppBar(
+                            navigationIcon = {
+                                IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                    Icon(Icons.Outlined.Menu, stringResource(R.string.navigation))
+                                }
+                            },
+                            title = {
+                                Column {
+                                    Text(
+                                        stringResource(R.string.app_name),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Text(
+                                        stringResource(section.label),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
+                            },
+                            actions = {
+                                if (state.busy) {
+                                    CircularProgressIndicator(Modifier.padding(14.dp).size(20.dp), strokeWidth = 2.dp)
+                                } else {
+                                    IconButton(onClick = viewModel::refreshDashboard) {
+                                        Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
+                                    }
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = if (DswTheme.glass.isLiquidGlassActive) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.background,
+                                scrolledContainerColor = if (DswTheme.glass.isLiquidGlassActive) DswTheme.colors.bgLayer1 else MaterialTheme.colorScheme.surfaceContainerLow,
+                            ),
+                        )
                     }
-                    LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        items(local.messages) { message ->
-                            Column {
-                                Text(if (message.role == "user") "你" else if (message.role == "assistant") "助手" else "工具", style = MaterialTheme.typography.labelMedium)
-                                if (!message.reasoningContent.isNullOrBlank()) Text(message.reasoningContent.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(message.content)
-                                message.attachments.forEach { attachment -> Text(attachment.name) }
-                            }
+                },
+            ) { padding ->
+                Row(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .consumeWindowInsets(padding),
+                ) {
+                    AnimatedVisibility(
+                        visible = wide && section != MainSection.Chat,
+                        enter = fadeIn() + slideInHorizontally { -it / 3 },
+                        exit = fadeOut() + slideOutHorizontally { -it / 3 },
+                    ) {
+                        androidx.compose.runtime.CompositionLocalProvider(LocalSessionDrawerSelected provides { section = MainSection.Chat }) {
+                        SessionPane(state, viewModel,
+                            onCreate = { viewModel.selectSession(null); section = MainSection.Chat },
+                            onManageWorkspaces = { section = MainSection.Chat },
+                            modifier = Modifier.width(288.dp).fillMaxHeight(),
+                            onOpenSettings = { settingsNavigation.reset(); section = MainSection.Settings },
+                            onOpenFiles = { section = MainSection.Files },
+                            onOpenPlugins = { section = MainSection.Plugins },
+                            onOpenAutomation = { section = MainSection.Automations },
+                            onConnect = onConnect, onSwitchToLocal = onSwitchToLocal,
+                        )
                         }
-                        if (local.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    }
+                    if (wide && section != MainSection.Chat) {
+                        VerticalDivider(Modifier.fillMaxHeight(), color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                    AnimatedContent(
+                        targetState = section,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        transitionSpec = {
+                            (fadeIn() + slideInHorizontally { it / 14 }) togetherWith
+                                (fadeOut() + slideOutHorizontally { -it / 14 })
+                        },
+                        label = "main-section",
+                    ) { target ->
+                        when (target) {
+                            MainSection.Chat -> ChatScreen(
+                                state = state,
+                                viewModel = viewModel,
+                                wide = wide,
+                                onOpenSettings = { settingsNavigation.reset(); section = MainSection.Settings },
+                                onOpenAppearanceSettings = { settingsNavigation.reset(); settingsNavigation.open("appearance"); section = MainSection.Settings },
+                                onOpenFiles = { section = MainSection.Files },
+                                onOpenPlugins = { section = MainSection.Plugins },
+                                onOpenLocalConfig = onOpenLocalConfig,
+                                onConnect = onConnect,
+                                onSwitchToLocal = onSwitchToLocal,
+                            )
+                            MainSection.Files -> FilesScreen(state, viewModel, wide)
+                            MainSection.Settings -> SettingsScreen(state, viewModel,
+                                onBack = { section = MainSection.Chat },
+                                connectionMode = ConnectionMode.ONLINE,
+                                onSwitchToLocal = onSwitchToLocal,
+                                onSwitchToComputer = onSwitchToComputer,
+                                onLocalConfigurationChanged = onLocalConfigurationChanged,
+                                navigation = settingsNavigation)
+                            MainSection.Plugins -> CommunityPluginsScreen(onBack = { section = MainSection.Chat }, onOpenDesktop = { section = MainSection.DesktopPlugins })
+                            MainSection.DesktopPlugins, MainSection.Automations -> DesktopFeaturesScreen(viewModel,
+                                if (target == MainSection.DesktopPlugins) "plugins" else "automations",
+                                onBack = { section = MainSection.Chat }, onMenu = { scope.launch { drawerState.open() } },
+                                onOpenSession = { viewModel.selectSession(it); section = MainSection.Chat })
+                        }
                     }
                 }
             }
         }
-    }
-    if (sessions) AlertDialog(onDismissRequest = { sessions = false }, title = { Text("会话") }, text = {
-        LazyColumn { items(local.sessions.filterNot { it.archived }) { item -> TextButton(onClick = { local.switchSession(item.id); sessions = false; page = "chat" }) { Text(item.title) } } }
-    }, confirmButton = { TextButton(onClick = { local.newSession(); sessions = false; page = "chat" }) { Text("新建") } })
-    local.pendingUpgradeTool?.let { tool -> AlertDialog(onDismissRequest = local::denyPermissionUpgrade,
-        title = { Text("允许手机控制") }, text = { Text("当前任务需要手机控制工具。允许后会在本次会话启用完全工具权限。") },
-        confirmButton = { TextButton(onClick = local::approvePermissionUpgrade) { Text("允许") } },
-        dismissButton = { TextButton(onClick = local::denyPermissionUpgrade) { Text("取消") } }) }
-    local.pendingApproval?.let { call -> AlertDialog(onDismissRequest = local::denyTool, title = { Text("工具调用确认") }, text = { Text("${call.name}\n${call.arguments}") }, confirmButton = { TextButton(onClick = local::approveTool) { Text("允许一次") } }, dismissButton = { TextButton(onClick = local::denyTool) { Text("拒绝") } }) }
-}
 
-@Composable
-private fun WorkspaceFiles(root: File) {
-    var selected by remember { mutableStateOf<File?>(null) }
-    var content by remember { mutableStateOf("") }
-    var notice by remember { mutableStateOf("") }
-    val files = remember(root, notice) { root.walkTopDown().maxDepth(5).filter { it.isFile && it.canonicalPath.startsWith(root.canonicalPath + File.separator) }.take(500).toList() }
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        val file = selected
-        if (file == null) LazyColumn { items(files) { entry -> TextButton(onClick = { runCatching { require(entry.length() <= 500_000); content = entry.readText(); selected = entry }.onFailure { notice = it.message.orEmpty() } }) { Text(entry.relativeTo(root).path) } } }
-        else {
-            Text(file.relativeTo(root).path)
-            OutlinedTextField(content, { content = it }, modifier = Modifier.weight(1f).fillMaxWidth())
-            Row {
-                TextButton(onClick = { runCatching { file.writeText(content) }.onSuccess { notice = "已保存" }.onFailure { notice = it.message.orEmpty() } }) { Text("保存") }
-                TextButton(onClick = { selected = null }) { Text("返回目录") }
+        if (wide || section == MainSection.Chat) {
+            content()
+        } else {
+            Box(Modifier.fillMaxSize()) {
+                content()
+                if (drawerState.isOpen) SidebarDrawer(
+                    state, viewModel,
+                    onCreate = { viewModel.selectSession(null); section = MainSection.Chat; scope.launch { drawerState.close() } },
+                    onManageWorkspaces = { section = MainSection.Chat; scope.launch { drawerState.close() } },
+                    onOpenSettings = { settingsNavigation.reset(); section = MainSection.Settings; scope.launch { drawerState.close() } },
+                    onOpenFiles = { section = MainSection.Files; scope.launch { drawerState.close() } },
+                    onOpenPlugins = { section = MainSection.Plugins; scope.launch { drawerState.close() } },
+                    onOpenAutomation = { section = MainSection.Automations; scope.launch { drawerState.close() } },
+                    onConnect = onConnect, onSwitchToLocal = onSwitchToLocal,
+                    onClose = { scope.launch { drawerState.close() } },
+                    onSessionSelected = { section = MainSection.Chat; scope.launch { drawerState.close() } },
+                )
+                androidx.activity.compose.BackHandler(drawerState.isOpen) { scope.launch { drawerState.close() } }
             }
         }
-        Text(notice)
     }
 }
 
 @Composable
-private fun MediaSettings(store: MultimodalSettings) {
-    var config by remember { mutableStateOf(store.config) }
-    var type by remember { mutableIntStateOf(0) }
-    var notice by remember { mutableStateOf("") }
-    val api = when(type) { 0 -> config.image.custom; 1 -> config.music.api; else -> config.video.api }
-    fun update(value: CustomApi) { config = when(type) { 0 -> config.copy(image = config.image.copy(useCustom = true, custom = value)); 1 -> config.copy(music = config.music.copy(api = value)); else -> config.copy(video = config.video.copy(api = value)) } }
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row { listOf("图片", "音乐", "视频").forEachIndexed { index, label -> TextButton(onClick = { type = index }) { Text(if (type == index) "✓ $label" else label) } } }
-        OutlinedTextField(api.baseUrl, { update(api.copy(baseUrl = it)) }, label = { Text("API 地址") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(api.apiKey, { update(api.copy(apiKey = it)) }, label = { Text("API Key") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(api.model, { update(api.copy(model = it)) }, label = { Text("模型") }, modifier = Modifier.fillMaxWidth())
-        Button(onClick = { runCatching { store.save(config) }.onSuccess { notice = "已保存" }.onFailure { notice = it.message.orEmpty() } }) { Text("保存") }
-        Text(notice)
-    }
+private fun localError(value: String): String = when {
+    value == "FILE_TOO_LARGE" -> stringResource(R.string.file_too_large)
+    value == "BINARY_FILE" -> stringResource(R.string.binary_file)
+    value.startsWith("ETAG_MISMATCH") || value.startsWith("HTTP 412") -> stringResource(R.string.etag_conflict)
+    value.startsWith("RATE_LIMITED") -> stringResource(R.string.rate_limited)
+    value.startsWith("AGENT_PRESET_LOCKED") || value.startsWith("DSH_AGENT_PRESET_LOCKED") ->
+        stringResource(R.string.agent_preset_locked)
+    else -> value
 }
-
-internal fun imageUrlsInReply(text: String): List<String> = Regex("https://[^\\s)<>\\\"]+", RegexOption.IGNORE_CASE).findAll(text).map { it.value }.filter { it.substringBefore('?').endsWith(".png", true) || it.substringBefore('?').endsWith(".jpg", true) || it.substringBefore('?').endsWith(".webp", true) }.distinct().toList()

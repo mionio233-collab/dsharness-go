@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mobile_scan_pair">掃碼配對</string>
+    <string name="mobile_scan_prompt">掃描電腦「DSHarness Go 互聯外掛」的配對 QR 碼</string>
+    <string name="mobile_camera_permission">掃碼需要相機權限。請允許使用相機，或貼上配對連結進行連線；若已多次拒絕，請至系統設定中開啟權限。</string>
+    <string name="mobile_camera_unavailable">無法開啟相機，請重試或貼上配對連結。</string>
+    <string name="mobile_invalid_qr">這不是有效的 DSHarness Go 配對 QR 碼。請掃描電腦「DSHarness Go 互聯外掛」面板中目前的 QR 碼。</string>
+    <string name="mobile_connect_help">開啟電腦互聯外掛，掃碼或貼上配對連結。</string>
+    <string name="mobile_remote_hint">掃碼配對適用於區域網路；遠端連線請在上方選擇同帳號電腦。</string>
+    <string name="mobile_account_computers">同帳號電腦</string>
+    <string name="mobile_account_login_hint">登入後即可遠端連線電腦，無需公開 IP。</string>
+    <string name="mobile_no_computers">請在電腦互聯外掛中登入同一帳號，並開啟遠端連線。</string>
+    <string name="mobile_computers_error">無法重新整理電腦清單，請檢查網路連線。</string>
+    <string name="mobile_computer_online">線上 · 連線</string>
+    <string name="mobile_computer_offline">離線</string>
+    <string name="mobile_wait_computer_approval">正在連線，請在電腦互聯外掛中核對安全碼並允許存取。</string>
+    <string name="mobile_verify_computer">核對電腦安全碼</string>
+    <string name="mobile_verify_computer_help">請與電腦互聯外掛顯示的安全碼核對。確認一致後連線，並在電腦上允許這支手機存取。已授權的手機可直接重新連線。</string>
+    <string name="mobile_security_code_matches">一致，連線</string>
+    <string name="mobile_connection_help">如何連線至區域網路或遠端電腦</string>
+    <string name="mobile_hide_help">收合連線說明</string>
+    <string name="mobile_connection_details">遠端：手機與電腦登入同一帳號，在上方選擇線上電腦。首次連線請核對安全碼，並在電腦互聯外掛中允許存取。無需設定公開 IP、連接埠轉發或 VPN；電腦須保持開機並連網。\n\n區域網路：手機與電腦連線至同一網路，在電腦 DSH Go-workspace 外掛中產生配對 QR 碼或連結。配對資訊僅可使用一次，過期後請在電腦重新產生。</string>
+    <string name="mobile_pairing_key">配對連結或金鑰</string>
+    <string name="mobile_gateway_address">DSHarness Go HTTPS 位址</string>
+</resources>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="visual_title">可選視覺備援</string>
+    <string name="visual_help">預設僅讀取無障礙節點。開啟並在系統彈出視窗授權後，AI 僅會在請求視覺觀察時截圖，並將暫時圖片傳送給目前的本機模型供應商，不會連續上傳。登入、密碼、驗證碼、付款及受保護或無法判斷的畫面不會上傳。圖片不會儲存至對話或匯出檔案，任務完成、停止、鎖定螢幕或撤銷授權後即會關閉，下次需重新授權。純圖片目標無法安全操作時請手動完成。</string>
+    <string name="visual_need_phone_consent">請先在對話的手機控制面板啟用手機控制，並選擇 Full 或 AutoReview 與 OpenAI 相容供應商。</string>
+    <string name="visual_enabled">視覺已授權 · 等待按需觀察</string>
+    <string name="visual_disabled">視覺已關閉 · 僅無障礙觀察</string>
+    <string name="visual_enable_action">授權本次視覺觀察</string>
+    <string-array name="phone_observation_modes">
+        <item>無障礙</item>
+        <item>視覺</item>
+        <item>混合</item>
+    </string-array>
+</resources>

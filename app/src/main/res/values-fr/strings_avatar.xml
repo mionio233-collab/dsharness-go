@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="author_open_website">Ouvrir le site de l’auteur dans le navigateur</string>
+    <string name="avatar_crop_title">Modifier l’avatar</string>
+    <string name="avatar_crop_done">Terminé</string>
+    <string name="avatar_crop_help">Faites glisser pour recadrer. Pincez ou utilisez le curseur pour zoomer. L’image carrée est enregistrée ; le cercle indique la zone d’affichage.</string>
+    <string name="avatar_crop_preview">Aperçu du recadrage de l’avatar, glisser ou pincer pour ajuster</string>
+    <string name="avatar_crop_zoom">Zoom</string>
+    <string name="avatar_crop_error">Impossible de lire ou d’enregistrer cette image. Réessayez ou choisissez-en une autre. Votre avatar précédent est conservé.</string>
+</resources>

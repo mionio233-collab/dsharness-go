@@ -13,19 +13,19 @@ import org.junit.Test
 class LocalTaskModeTest {
     @Test fun scopesAreClosedAndModeSpecific() {
         assertEquals(LocalTaskScope.workspaceTools, LocalTaskScope.offered(LocalTaskMode.Workspace, LocalPermission.Full, true, true))
-        assertEquals(LocalTaskScope.phoneTools, LocalTaskScope.offered(LocalTaskMode.Phone, LocalPermission.Full, true, true))
+        assertEquals(LocalTaskScope.phoneTools + LocalTaskScope.systemActionTool, LocalTaskScope.offered(LocalTaskMode.Phone, LocalPermission.Full, true, true))
         assertTrue(LocalTaskScope.offered(LocalTaskMode.ChatOnly, LocalPermission.AutoReview, true, true).isEmpty())
-        assertEquals(LocalTaskScope.workspaceTools + "http_get" + LocalTaskScope.phoneTools,
+        assertEquals(LocalTaskScope.workspaceTools + "http_get" + LocalTaskScope.systemActionTool + LocalTaskScope.phoneTools,
             LocalTaskScope.offered(LocalTaskMode.Smart, LocalPermission.Full, true, true))
     }
     @Test fun smartDoesNotBypassPhoneOrProviderGates() {
         assertFalse(LocalTaskScope.offered(LocalTaskMode.Smart, LocalPermission.Full, true, false).contains("phone_action"))
-        assertTrue(LocalTaskScope.offered(LocalTaskMode.Phone, LocalPermission.Full, true, false).isEmpty())
+        assertEquals(setOf(LocalTaskScope.systemActionTool), LocalTaskScope.offered(LocalTaskMode.Phone, LocalPermission.Full, true, false))
         LocalTaskMode.entries.forEach { mode ->
             assertTrue(LocalTaskScope.offered(mode, LocalPermission.Full, false, true).isEmpty())
             assertFalse(LocalTaskScope.offered(mode, LocalPermission.ReadOnly, true, true).contains("phone_action"))
         }
-        assertEquals(setOf("read_file", "list_files"), LocalTaskScope.offered(LocalTaskMode.Workspace, LocalPermission.ReadOnly, true, false))
+        assertEquals(setOf("read_file", "list_files", "search_files"), LocalTaskScope.offered(LocalTaskMode.Workspace, LocalPermission.ReadOnly, true, false))
     }
     @Test fun executionRejectsHallucinationsAndRechecksChangedAuthorization() {
         val offered = LocalTaskScope.offered(LocalTaskMode.Smart, LocalPermission.Full, true, true)

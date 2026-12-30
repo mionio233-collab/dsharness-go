@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="desktop_features_source">來自目前連線的電腦</string>
+    <string name="desktop_features_search">搜尋</string>
+    <string name="desktop_features_retry">請重試；若電腦端版本不支援此功能，請更新 Go-workspace 外掛。</string>
+    <string name="desktop_features_empty">尚無內容</string>
+    <string name="desktop_automation_create_hint">在電腦對話中傳送排程任務需求即可建立自動化，任務將由電腦執行。</string>
+    <string name="desktop_plugin_enabled">已啟用</string>
+    <string name="desktop_plugin_disabled">未啟用</string>
+    <string name="desktop_task_active">執行中</string>
+    <string name="desktop_task_inactive">已結束</string>
+    <string name="desktop_open_session">開啟對話</string>
+    <string name="desktop_edit">編輯</string>
+    <string name="desktop_delete">刪除</string>
+    <string name="desktop_delete_confirm">刪除電腦上的自動化任務？</string>
+    <string name="desktop_title">任務名稱</string>
+    <string name="desktop_prompt">任務內容</string>
+    <string name="desktop_save">儲存</string>
+</resources>

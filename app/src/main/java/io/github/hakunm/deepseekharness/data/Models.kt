@@ -493,6 +493,7 @@ data class UserQuestionAnswerBatch(val answers: List<UserQuestionAnswerItem>)
 
 data class FileContent(val bytes: ByteArray, val etag: String, val contentType: String?)
 
+class StoredConnection(val endpoint: String, val token: String, val mobile: MobileCredential? = null)
 
 class DshApiException(
     val status: Int,

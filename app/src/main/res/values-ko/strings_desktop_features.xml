@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="desktop_features_source">연결된 컴퓨터에서 제공</string>
+    <string name="desktop_features_search">검색</string>
+    <string name="desktop_features_retry">다시 시도하세요. 컴퓨터 버전에서 이 기능을 지원하지 않으면 Go-workspace 플러그인을 업데이트하세요.</string>
+    <string name="desktop_features_empty">항목 없음</string>
+    <string name="desktop_automation_create_hint">컴퓨터 세션에서 예약 작업 요청을 보내면 자동화가 생성되며, 작업은 컴퓨터에서 실행됩니다.</string>
+    <string name="desktop_plugin_enabled">활성화됨</string>
+    <string name="desktop_plugin_disabled">비활성화됨</string>
+    <string name="desktop_task_active">실행 중</string>
+    <string name="desktop_task_inactive">종료됨</string>
+    <string name="desktop_open_session">세션 열기</string>
+    <string name="desktop_edit">편집</string>
+    <string name="desktop_delete">삭제</string>
+    <string name="desktop_delete_confirm">컴퓨터의 이 자동화 작업을 삭제할까요?</string>
+    <string name="desktop_title">작업 이름</string>
+    <string name="desktop_prompt">작업 지시사항</string>
+    <string name="desktop_save">저장</string>
+</resources>

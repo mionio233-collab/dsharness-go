@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_delete_provider_title">¿Eliminar proveedor de modelos?</string>
+    <string name="local_delete_provider_message">¿Eliminar “%1$s” y su configuración de API local? El historial de chat y los archivos generados se conservarán. Las tareas automáticas vinculadas a este proveedor dejarán de poder usarlo.</string>
+</resources>

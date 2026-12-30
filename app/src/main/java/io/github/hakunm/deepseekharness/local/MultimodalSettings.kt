@@ -18,13 +18,17 @@ data class CustomApi(
     val ready: Boolean get() = baseUrl.isNotBlank() && apiKey.isNotBlank() && model.isNotBlank()
 }
 
-/** 生图：可选择已有供应商、自定义 OpenAI 兼容 Images API。 */
+/** 生图：可选择已有供应商、本机下载的生图模型，或自定义 OpenAI 兼容 Images API。 */
 @Serializable
 data class ImageSetting(
     val useCustom: Boolean = false,
     val providerId: String? = null,
     val model: String? = null,
     val custom: CustomApi = CustomApi(),
+    /** 使用本机生图模型（stable-diffusion.cpp），优先于 [useCustom]。 */
+    val useLocal: Boolean = false,
+    /** [LocalImageModelCatalog] 里的条目 id。 */
+    val localModelId: String? = null,
 )
 
 /** 音乐生成：自定义 API（MiniMax 音乐接口）。 */
@@ -61,7 +65,7 @@ data class MultimodalConfig(
     val imageModel: String? = null,
 )
 
-/** 生图实际要用的目标：远端 Images API。 */
+/** 生图实际要用的目标：远端 Images API，或本机生图模型。 */
 sealed interface ImageTarget {
     /** 用于界面展示和判断是否已配置。 */
     val model: String
@@ -71,6 +75,17 @@ sealed interface ImageTarget {
 /** 远端供应商 + 模型（OpenAI 兼容 Images API）。 */
 data class RemoteImageTarget(val provider: LocalProvider, override val model: String) : ImageTarget {
     override val label: String get() = "${provider.name} / $model"
+}
+
+/** 本机下载的生图模型（stable-diffusion.cpp）。 */
+data class OnDeviceImageTarget(
+    val catalog: CatalogModel,
+    val path: String,
+    val components: ImageComponents = ImageComponents(),
+) : ImageTarget {
+    override val model: String get() = catalog.id
+    override val label: String get() = "本机 · ${catalog.name} ${catalog.quantization}"
+    val spec: LocalImageSpec get() = checkNotNull(catalog.imageSpec)
 }
 
 /**
@@ -120,6 +135,15 @@ class MultimodalSettings(context: Context) {
      */
     fun resolveImage(providers: List<LocalProvider>, fallback: LocalProvider?): ImageTarget? {
         val img = config.image
+        if (img.useLocal) {
+            val catalog = LocalImageModelCatalog.find(img.localModelId) ?: return null
+            if (!LocalImageModelCatalog.isInstalled(appContext, catalog)) return null
+            return OnDeviceImageTarget(
+                catalog = catalog,
+                path = LocalImageModelCatalog.file(appContext, catalog).absolutePath,
+                components = LocalImageModelCatalog.components(appContext, catalog),
+            )
+        }
         if (img.useCustom) {
             if (!img.custom.ready) return null
             val virtual = LocalProvider(

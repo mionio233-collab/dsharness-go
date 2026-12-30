@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="approval_already_resolved">この承認はすでに完了しているため状態を更新しました。今回の操作が反映されたかは確認できません。</string>
+    <string name="approval_refresh_failed">承認を送信しましたが、状態の更新に失敗しました。再確認しています。</string>
+    <string name="approval_connection_failed">承認中に接続が中断されたため、送信完了を確認できません。PCとの接続を確認して再試行してください。</string>
+    <string name="remote_sync_title">PCの会話を同期中</string>
+    <string name="remote_sync_progress">%1$d / %2$d 件の会話を同期済み・%3$d%%</string>
+    <string name="remote_edit_notice">編集して再送信すると元の会話を残したまま新しい分岐が作成されます</string>
+    <string name="remote_process">思考とプロセス</string>
+    <string name="remote_process_running">思考とプロセス・実行中</string>
+    <string name="remote_image_loading">画像を読み込み中…</string>
+    <string name="remote_image">会話内の画像</string>
+    <string name="remote_image_failed">画像の読み込みに失敗しました。会話を更新して再試行してください</string>
+    <string name="remote_file_transferring">スマホへ転送中…</string>
+    <string name="remote_file_transferring_progress">スマホへ転送中… %1$d%%</string>
+    <string name="remote_file_open_failed">開けませんでした。ファイルがPC上に存在し、スマホに対応アプリがあるか確認してください</string>
+    <string name="remote_file_open">転送してこのスマホで開く</string>
+    <string name="remote_file_kind">ファイル</string>
+    <string name="remote_sync_failed">%1$d 件の会話の同期に失敗しました。更新して再試行してください</string>
+</resources>

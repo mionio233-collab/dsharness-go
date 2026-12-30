@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="auth_welcome">Te damos la bienvenida</string>
+    <string name="auth_tagline">Sigue conversando desde cualquier lugar con DSHarness Go.</string>
+    <string name="auth_register_title">Crea tu cuenta</string>
+    <string name="auth_register_description">Verifica tu correo, configura tu cuenta y elige un avatar. Tu próxima conversación empieza aquí.</string>
+    <string name="auth_setup_title">Configura tu cuenta</string>
+    <string name="auth_setup_description">Elige un nombre de usuario y una contraseña para iniciar sesión.</string>
+    <string name="auth_step_email">Verificar correo</string>
+    <string name="auth_step_account">Datos de cuenta</string>
+    <string name="auth_step_avatar">Elegir avatar</string>
+    <string name="auth_account_placeholder">Usuario o correo electrónico</string>
+    <string name="auth_password_placeholder">Introduce tu contraseña</string>
+    <string name="auth_confirm_placeholder">Introduce la contraseña de nuevo</string>
+    <string name="auth_username_placeholder">Elige un nombre de usuario</string>
+    <string name="auth_email_placeholder">Introduce tu correo electrónico</string>
+    <string name="auth_code_placeholder">Código de 6 dígitos</string>
+    <string name="auth_account_required">Introduce tu usuario o correo electrónico</string>
+    <string name="auth_password_required">Introduce tu contraseña</string>
+    <string name="auth_email_invalid">Introduce un correo electrónico válido</string>
+    <string name="auth_code_required">Solicita primero un código por correo</string>
+    <string name="auth_code_hint">Se enviará un código de verificación a tu correo</string>
+    <string name="auth_username_hint">4–20 letras, dígitos o guiones bajos</string>
+    <string name="auth_password_hint">Al menos 8 caracteres, con letras y números</string>
+    <string name="auth_password_mismatch">Las contraseñas no coinciden</string>
+    <string name="auth_verify_continue">Verificar y continuar</string>
+    <string name="auth_create_account">Crear cuenta</string>
+    <string name="auth_no_account">¿Aún no tienes cuenta?</string>
+    <string name="auth_have_account">¿Ya tienes cuenta?</string>
+    <string name="auth_back_login">Iniciar sesión</string>
+    <string name="auth_footer">Usa la app para escanear e iniciar sesión en tu ordenador</string>
+    <string name="auth_resend_short">Reenviar (%1$d s)</string>
+    <string name="auth_registered">Cuenta creada</string>
+    <string name="auth_avatar_title">Elige tu avatar</string>
+    <string name="auth_avatar_description">Tu cuenta está lista. Dale tu toque personal.</string>
+    <string name="auth_avatar_choose">Toca el avatar para elegir una imagen</string>
+    <string name="auth_avatar_later">Puedes cambiarlo más adelante en tu perfil</string>
+    <string name="auth_finish">Listo, empezar a chatear</string>
+    <string name="auth_skip">Omitir por ahora</string>
+</resources>

@@ -1,0 +1,170 @@
+{
+  "schemaVersion": 2,
+  "brand": "DSHarness Go",
+  "reference": [
+    "https://liquidglass.onemorethink.dev/docs",
+    "https://github.com/ccch1mneyyy/dsh-Go",
+    "Apple iOS 26 Liquid Glass HIG"
+  ],
+  "defaultThemePreset": "liquid_glass_clear",
+  "presets": {
+    "liquid_glass_clear": {
+      "labelZh": "液态玻璃 · 澄澈",
+      "labelEn": "Liquid Glass",
+      "supportsRefraction": true,
+      "supportsDynamicBackdrop": true
+    },
+    "liquid_glass_aurora": {
+      "labelZh": "极光琉璃",
+      "labelEn": "Aurora Prism",
+      "supportsRefraction": true,
+      "supportsDynamicBackdrop": true
+    },
+    "liquid_glass_obsidian": {
+      "labelZh": "黑曜光学",
+      "labelEn": "Obsidian Optics",
+      "supportsRefraction": true,
+      "supportsDynamicBackdrop": true
+    },
+    "liquid_glass_glacier": {
+      "labelZh": "冰川磨砂",
+      "labelEn": "Glacier Frost",
+      "supportsRefraction": true,
+      "supportsDynamicBackdrop": true
+    },
+    "classic_minimal": {
+      "labelZh": "经典极简",
+      "labelEn": "Classic Minimal",
+      "supportsRefraction": false,
+      "supportsDynamicBackdrop": true
+    }
+  },
+  "materialTiers": {
+    "chrome": {
+      "variant": "clear",
+      "blurDp": 12.0,
+      "bevelDp": 14.0,
+      "ior": 1.48,
+      "dispersion": 0.02,
+      "rimOpacityLight": 0.88,
+      "rimOpacityDark": 0.52,
+      "specularLight": 0.78,
+      "specularDark": 0.6,
+      "tintAlphaLight": 0.22,
+      "tintAlphaDark": 0.16,
+      "saturation": 1.32,
+      "cornerRadiusDp": 28.0
+    },
+    "floating": {
+      "variant": "clear",
+      "blurDp": 16.0,
+      "bevelDp": 18.0,
+      "ior": 1.52,
+      "dispersion": 0.024,
+      "rimOpacityLight": 0.92,
+      "rimOpacityDark": 0.58,
+      "specularLight": 0.84,
+      "specularDark": 0.64,
+      "tintAlphaLight": 0.46,
+      "tintAlphaDark": 0.26,
+      "saturation": 1.44,
+      "cornerRadiusDp": 28.0
+    },
+    "card": {
+      "variant": "tinted",
+      "blurDp": 14.0,
+      "bevelDp": 11.0,
+      "ior": 1.36,
+      "dispersion": 0.01,
+      "rimOpacityLight": 0.76,
+      "rimOpacityDark": 0.36,
+      "specularLight": 0.54,
+      "specularDark": 0.38,
+      "tintAlphaLight": 0.56,
+      "tintAlphaDark": 0.3,
+      "saturation": 1.24,
+      "cornerRadiusDp": 20.0
+    },
+    "sheet": {
+      "variant": "tinted",
+      "blurDp": 28.0,
+      "bevelDp": 14.0,
+      "ior": 1.34,
+      "dispersion": 0.008,
+      "rimOpacityLight": 0.72,
+      "rimOpacityDark": 0.38,
+      "specularLight": 0.48,
+      "specularDark": 0.34,
+      "tintAlphaLight": 0.82,
+      "tintAlphaDark": 0.78,
+      "saturation": 1.22,
+      "cornerRadiusDp": 28.0
+    },
+    "pill": {
+      "variant": "clear",
+      "blurDp": 10.0,
+      "bevelDp": 14.0,
+      "ior": 1.5,
+      "dispersion": 0.022,
+      "rimOpacityLight": 0.9,
+      "rimOpacityDark": 0.54,
+      "specularLight": 0.8,
+      "specularDark": 0.62,
+      "tintAlphaLight": 0.44,
+      "tintAlphaDark": 0.24,
+      "saturation": 1.4,
+      "cornerRadiusDp": 100.0
+    }
+  },
+  "intensityMultipliers": {
+    "airy": {
+      "labelZh": "通透",
+      "labelEn": "Airy",
+      "tintScale": 0.78,
+      "refractionScale": 1.2,
+      "blurScale": 0.8
+    },
+    "balanced": {
+      "labelZh": "平衡",
+      "labelEn": "Balanced",
+      "tintScale": 1.0,
+      "refractionScale": 1.0,
+      "blurScale": 1.0
+    },
+    "frosted": {
+      "labelZh": "高对比磨砂",
+      "labelEn": "Frosted",
+      "tintScale": 1.24,
+      "refractionScale": 0.7,
+      "blurScale": 1.35
+    }
+  },
+  "springs": {
+    "press": {
+      "stiffness": 520.0,
+      "dampingRatio": 0.64,
+      "pressedScale": 1.05
+    },
+    "lensTravel": {
+      "stiffness": 380.0,
+      "dampingRatio": 0.74
+    },
+    "merge": {
+      "stiffness": 320.0,
+      "dampingRatio": 0.72
+    },
+    "dragReturn": {
+      "stiffness": 420.0,
+      "dampingRatio": 0.6
+    }
+  },
+  "ambientBackdrop": {
+    "light": ["#E8F0FC", "#F3F7FD", "#E5EEFA", "#EDF4FF"],
+    "dark": ["#0A101C", "#0E1626", "#090F1A", "#0D1524"]
+  },
+  "contrastGuard": {
+    "minTextContrastAA": 4.5,
+    "busyBackdropTintBoost": 0.1,
+    "idleShutdownDelayMs": 320
+  }
+}

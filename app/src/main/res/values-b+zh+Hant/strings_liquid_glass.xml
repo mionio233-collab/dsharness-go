@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_appearance">外觀與玻璃主題</string>
+    <string name="settings_appearance_hint">液態玻璃 · 經典極簡 · 深淺色模式 · 極簡開發者模式</string>
+    <string name="appearance_theme_style">主題風格</string>
+    <string name="appearance_preset_glass">液態玻璃</string>
+    <string name="appearance_preset_classic">經典極簡</string>
+    <string name="appearance_color_mode">深淺色模式</string>
+    <string name="appearance_mode_system">跟隨系統</string>
+    <string name="appearance_mode_light">淺色</string>
+    <string name="appearance_mode_dark">深色</string>
+    <string name="appearance_glass_intensity">玻璃材質強度</string>
+    <string name="appearance_intensity_airy">通透</string>
+    <string name="appearance_intensity_balanced">平衡</string>
+    <string name="appearance_intensity_frosted">高對比霧面</string>
+    <string name="appearance_slim_mode">極簡開發者模式（Slim Mode）</string>
+    <string name="appearance_slim_mode_hint">隱藏桌寵、Live2D、動態桌布動效與非核心娛樂入口，專注於程式碼撰寫與 Agent 協作</string>
+    <string name="appearance_reduce_motion">減少動態效果</string>
+    <string name="appearance_reduce_motion_hint">關閉彈簧縮放與透鏡滑移動效，改為輕柔淡入淡出</string>
+    <string name="appearance_reduce_transparency">降低透明度</string>
+    <string name="appearance_reduce_transparency_hint">提高背景不透明度並關閉光學著色器，提升強光可讀性與續航力</string>
+    <string name="appearance_live_preview">液態玻璃互動預覽</string>
+    <string name="appearance_preview_hint">參考 liquidglass.onemorethink.dev 與 iOS 26 光學語言設計，支援按壓膨脹、液態融合、透鏡游走與滑動確認</string>
+    <string name="workbench_title">工作台</string>
+    <string name="workbench_tab_quick">快捷</string>
+    <string name="workbench_tab_terminal">終端機</string>
+    <string name="workbench_tab_agents">時間軸</string>
+    <string name="workbench_tab_plugins">外掛</string>
+    <string name="queue_add">加入佇列</string>
+    <string name="queue_chime_in">插話</string>
+    <string name="queue_pending_header">待傳送訊息佇列（%1$d）</string>
+    <string name="timeline_title">任務執行時間軸</string>
+    <string name="timeline_subagents">子代理 %1$d</string>
+    <string name="timeline_note_placeholder">給執行中的 Agent 留下註解或插話…</string>
+    <string name="terminal_title">對話終端機</string>
+    <string name="terminal_input_hint">輸入指令（如 ls、pwd、git status）</string>
+    <string name="terminal_new_tab">新增分頁</string>
+    <string name="share_snapshot">產生分享快照</string>
+    <string name="import_deepseek_chat">匯入 DeepSeek 聊天紀錄</string>
+    <string name="workspace_pin">釘選工作區</string>
+    <string name="workspace_unpin">取消釘選</string>
+    <string name="slide_confirm_full_access">滑動確認以完整權限執行</string>
+</resources>

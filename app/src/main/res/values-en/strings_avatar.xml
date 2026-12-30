@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="author_open_website">Open author website in browser</string>
+    <string name="avatar_crop_title">Edit avatar</string>
+    <string name="avatar_crop_done">Done</string>
+    <string name="avatar_crop_help">Drag to reposition. Pinch or use the slider to zoom. The square image is saved; the circle shows the avatar display area.</string>
+    <string name="avatar_crop_preview">Avatar crop preview, drag or pinch to adjust</string>
+    <string name="avatar_crop_zoom">Zoom</string>
+    <string name="avatar_crop_error">Could not read or save this image. Try again or choose another image. Your previous avatar is preserved.</string>
+</resources>

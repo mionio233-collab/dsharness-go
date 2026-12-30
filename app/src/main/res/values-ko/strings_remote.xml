@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="approval_already_resolved">이 승인 요청은 이미 종료되어 상태를 새로고침했습니다. 이번 제출이 반영되었는지는 확인할 수 없습니다.</string>
+    <string name="approval_refresh_failed">승인 결정을 제출했지만 상태 새로고침에 일시적으로 실패했습니다. 다시 확인하는 중입니다.</string>
+    <string name="approval_connection_failed">승인 연결이 끊겨 제출 완료를 확인할 수 없습니다. 컴퓨터 연결을 확인한 후 다시 시도하세요.</string>
+    <string name="remote_sync_title">컴퓨터 세션 동기화 중</string>
+    <string name="remote_sync_progress">세션 %1$d / %2$d 동기화됨 · %3$d%%</string>
+    <string name="remote_edit_notice">편집 후 재전송하면 기존 세션을 유지한 채 새 세션 분기가 생성됩니다</string>
+    <string name="remote_process">추론 및 처리 과정</string>
+    <string name="remote_process_running">추론 및 처리 과정 · 실행 중</string>
+    <string name="remote_image_loading">이미지 불러오는 중…</string>
+    <string name="remote_image">세션 이미지</string>
+    <string name="remote_image_failed">이미지를 불러오지 못했습니다. 세션을 새로고침한 후 다시 시도하세요.</string>
+    <string name="remote_file_transferring">휴대폰으로 전송 중…</string>
+    <string name="remote_file_transferring_progress">휴대폰으로 전송 중… %1$d%%</string>
+    <string name="remote_file_open_failed">파일을 열 수 없습니다. 컴퓨터에 파일이 남아 있는지, 휴대폰에 호환 앱이 있는지 확인하세요.</string>
+    <string name="remote_file_open">전송 후 이 휴대폰에서 열기</string>
+    <string name="remote_file_kind">파일</string>
+    <string name="remote_sync_failed">세션 %1$d개를 동기화하지 못했습니다. 새로고침하여 다시 시도하세요.</string>
+</resources>

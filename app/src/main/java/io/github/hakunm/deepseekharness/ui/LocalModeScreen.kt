@@ -65,6 +65,7 @@ import io.github.hakunm.deepseekharness.R
 import io.github.hakunm.deepseekharness.local.LocalProtocol
 import io.github.hakunm.deepseekharness.local.LocalProvider
 import io.github.hakunm.deepseekharness.local.LocalProviderStore
+import io.github.hakunm.deepseekharness.local.modelLabel
 import io.github.hakunm.deepseekharness.local.ModelDiscovery
 import io.github.hakunm.deepseekharness.local.parseModelDiscovery
 import io.github.hakunm.deepseekharness.local.withDiscovery
@@ -313,10 +314,11 @@ fun LocalModeScreen(onExit: () -> Unit, onConfigurationChanged: () -> Unit = {},
         )
     }
 
-    // 拉取成功后由用户勾选要加入目录的模型（官方「选择要添加的模型」）。
+    // 拉取成功后由用户勾选要加入目录的模型（官方「选择要添加的模型」，含品牌图标）。
     fetchedOptions?.let { options ->
         LocalModelPickerDialog(
             options = options,
+            provider = editing,
             onDismiss = { fetchedOptions = null },
             onConfirm = { picked ->
                 fetchedOptions = null
@@ -338,10 +340,11 @@ fun LocalModeScreen(onExit: () -> Unit, onConfigurationChanged: () -> Unit = {},
     }
 }
 
-/** 官方「选择要添加的模型」：搜索 + 全选 + 勾选 + 添加所选。 */
+/** 官方「选择要添加的模型」：搜索 + 全选 + 品牌图标 + 勾选 + 添加所选。 */
 @Composable
 private fun LocalModelPickerDialog(
     options: List<String>,
+    provider: LocalProvider? = null,
     onDismiss: () -> Unit,
     onConfirm: (List<String>) -> Unit,
 ) {
@@ -380,11 +383,21 @@ private fun LocalModelPickerDialog(
                 Spacer(Modifier.height(6.dp))
                 Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
                     visible.forEach { model ->
+                        val brand = remember(model, provider) {
+                            BrandResolver.forModel(
+                                modelId = model,
+                                modelName = provider?.modelLabel(model)?.name,
+                                providerId = provider?.id.orEmpty(),
+                                providerName = provider?.name.orEmpty(),
+                                endpoint = provider?.baseUrl.orEmpty(),
+                            )
+                        }
+                        val displayName = provider?.modelLabel(model)?.name?.takeIf { it.isNotBlank() } ?: model
                         Row(
                             Modifier
                                 .fillMaxWidth()
                                 .clickable { picked = if (model in picked) picked - model else picked + model }
-                                .padding(vertical = 4.dp),
+                                .padding(vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -394,14 +407,26 @@ private fun LocalModelPickerDialog(
                                     picked = if (checked) picked + model else picked - model
                                 },
                             )
-                            Text(
-                                model,
-                                color = colors.labelPrimary,
-                                fontSize = 14.sp,
-                                lineHeight = 20.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            ModelBrandBadge(brand = brand, size = 20.dp)
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    displayName,
+                                    color = colors.labelPrimary,
+                                    fontSize = 14.sp,
+                                    lineHeight = 19.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (displayName != model) {
+                                    Text(
+                                        model,
+                                        color = colors.labelTertiary,
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -410,7 +435,10 @@ private fun LocalModelPickerDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
         confirmButton = {
             Button(onClick = { onConfirm(picked.toList()) }, enabled = picked.isNotEmpty()) {
-                Text(stringResource(R.string.local_add_selected))
+                Text(
+                    if (picked.isEmpty()) stringResource(R.string.local_add_selected)
+                    else "${stringResource(R.string.local_add_selected)} (${picked.size})",
+                )
             }
         },
     )

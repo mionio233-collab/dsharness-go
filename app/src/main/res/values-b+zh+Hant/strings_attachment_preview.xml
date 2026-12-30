@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="phone_control_ready">手機控制：已就緒</string>
+    <string name="phone_control_not_ready">手機控制：未就緒</string>
+    <string name="phone_control_authorized">手機控制：已授權</string>
+    <string name="phone_control_unauthorized">手機控制：未授權</string>
+    <string name="attachment_image_preview">圖片：%1$s，點擊檢視大圖</string>
+    <string name="attachment_preview_close">關閉圖片預覽</string>
+    <string name="attachment_preview_unavailable">無法預覽圖片：%1$s</string>
+</resources>

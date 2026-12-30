@@ -62,6 +62,10 @@ data class LiveChatState(
     val revision: Long = 0,
 ) {
     fun append(delta: ChatDelta): LiveChatState {
+        // Drop strictly older out-of-order (turn, step) deltas for the same session!
+        if (sessionId == delta.sessionId && (delta.turn < turn || (delta.turn == turn && delta.step < step))) {
+            return this
+        }
         val base = if (sessionId == delta.sessionId && turn == delta.turn && step == delta.step) this else {
             LiveChatState(delta.sessionId, delta.turn, delta.step)
         }
@@ -82,6 +86,9 @@ data class LiveChatState(
     }
 
     fun appendAction(sessionId: String, turn: Int, step: Int, entry: ProcessEntry): LiveChatState {
+        if (this.sessionId == sessionId && (turn < this.turn || (turn == this.turn && step < this.step))) {
+            return this
+        }
         val base = if (this.sessionId == sessionId && this.turn == turn && this.step == step) this
         else LiveChatState(sessionId, turn, step)
         val reasoning = base.blocks.filter { it.kind == ChatItemKind.REASONING }
@@ -94,6 +101,40 @@ data class LiveChatState(
             processEntries = (withThought + entry).distinct().takeLast(80),
             revision = base.revision + 1,
         )
+    }
+
+    /** Returns true when fetched [history] already contains the streamed assistant reply so live state can be safely cleared. */
+    fun isCoveredBy(history: ChatHistory, allowTurnEndFallback: Boolean = false): Boolean {
+        val liveText = blocks.filter { it.kind == ChatItemKind.ASSISTANT }
+            .joinToString("") { it.text }
+            .trim()
+        val liveReasoning = blocks.filter { it.kind == ChatItemKind.REASONING }
+            .joinToString("") { it.text }
+            .trim()
+        if (liveText.isEmpty() && liveReasoning.isEmpty()) return true
+
+        val items = history.displayItems()
+        val lastUserIdx = items.indexOfLast { it.kind == ChatItemKind.USER }
+        val tailAssistantItems = items.drop(if (lastUserIdx >= 0) lastUserIdx + 1 else 0)
+            .filter { it.kind == ChatItemKind.ASSISTANT }
+        if (tailAssistantItems.isEmpty()) return false
+
+        val combinedBody = tailAssistantItems.joinToString("\n") { it.body }.trim()
+        val combinedReasoning = tailAssistantItems.mapNotNull { it.reasoningBody }.joinToString("\n").trim()
+
+        if (liveText.isNotEmpty()) {
+            val probe = liveText.takeLast(minOf(32, liveText.length))
+            if (combinedBody.contains(probe) || combinedBody.length >= (liveText.length * 0.85).toInt()) {
+                return true
+            }
+        }
+        if (liveText.isEmpty() && liveReasoning.isNotEmpty()) {
+            val rProbe = liveReasoning.takeLast(minOf(32, liveReasoning.length))
+            if (combinedReasoning.contains(rProbe) || combinedBody.isNotEmpty()) {
+                return true
+            }
+        }
+        return allowTurnEndFallback && combinedBody.isNotEmpty()
     }
 
     fun displayItems(): List<ChatDisplayItem> {

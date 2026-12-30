@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_appearance">Appearance &amp; Liquid Glass</string>
+    <string name="settings_appearance_hint">Liquid Glass · Classic Minimal · Dark mode · Slim Mode</string>
+    <string name="appearance_theme_style">Theme style</string>
+    <string name="appearance_preset_glass">Liquid Glass</string>
+    <string name="appearance_preset_classic">Classic Minimal</string>
+    <string name="appearance_color_mode">Color mode</string>
+    <string name="appearance_mode_system">System</string>
+    <string name="appearance_mode_light">Light</string>
+    <string name="appearance_mode_dark">Dark</string>
+    <string name="appearance_glass_intensity">Glass intensity</string>
+    <string name="appearance_intensity_airy">Airy</string>
+    <string name="appearance_intensity_balanced">Balanced</string>
+    <string name="appearance_intensity_frosted">Frosted</string>
+    <string name="appearance_slim_mode">Slim developer mode</string>
+    <string name="appearance_slim_mode_hint">Hide companion pets, Live2D, motion wallpapers and non-core tabs to focus on coding agents</string>
+    <string name="appearance_reduce_motion">Reduce motion</string>
+    <string name="appearance_reduce_motion_hint">Disable spring swell and traveling lens animations in favor of gentle fades</string>
+    <string name="appearance_reduce_transparency">Reduce transparency</string>
+    <string name="appearance_reduce_transparency_hint">Increase surface opacity and disable optical shaders for high-glare contrast and battery life</string>
+    <string name="appearance_live_preview">Liquid Glass live playground</string>
+    <string name="appearance_preview_hint">Crafted from liquidglass.onemorethink.dev &amp; iOS 26 optics: press swell, droplet merge, traveling lens, and slide-to-confirm</string>
+    <string name="workbench_title">Workbench</string>
+    <string name="workbench_tab_quick">Quick</string>
+    <string name="workbench_tab_terminal">Terminal</string>
+    <string name="workbench_tab_agents">Timeline</string>
+    <string name="workbench_tab_plugins">Plugins</string>
+    <string name="queue_add">Queue</string>
+    <string name="queue_chime_in">Chime in</string>
+    <string name="queue_pending_header">Queued messages (%1$d)</string>
+    <string name="timeline_title">Execution timeline</string>
+    <string name="timeline_subagents">%1$d subagents</string>
+    <string name="timeline_note_placeholder">Leave a note or steer the active agent…</string>
+    <string name="terminal_title">Session terminal</string>
+    <string name="terminal_input_hint">Run command (e.g. ls, pwd, git status)</string>
+    <string name="terminal_new_tab">New tab</string>
+    <string name="share_snapshot">Share snapshot</string>
+    <string name="import_deepseek_chat">Import DeepSeek chat</string>
+    <string name="workspace_pin">Pin workspace</string>
+    <string name="workspace_unpin">Unpin workspace</string>
+    <string name="slide_confirm_full_access">Slide to confirm full access</string>
+</resources>

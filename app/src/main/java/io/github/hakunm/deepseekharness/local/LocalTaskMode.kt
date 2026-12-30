@@ -8,42 +8,54 @@ enum class LocalTaskMode { Smart, Phone, Workspace, ChatOnly }
 
 /** A closed allowlist shared by schema selection and the execution boundary. */
 object LocalTaskScope {
-    val workspaceTools = setOf("read_file", "list_files", "write_file")
+    val workspaceTools = setOf("read_file", "list_files", "search_files", "write_file", "delete_file")
     val phoneTools = setOf("phone_observe", "phone_action", "phone_capture")
+    const val officeTool = "create_office_document"
+    const val placesTool = "search_places"
+    const val systemActionTool = "phone_system_action"
     const val imageTool = "generate_image"
     const val musicTool = "generate_music"
     const val videoTool = "generate_video"
 
     fun offered(mode: LocalTaskMode, permission: LocalPermission, toolProvider: Boolean,
                 phoneReady: Boolean, imageReady: Boolean = false, coordinateReady: Boolean = false,
-                musicReady: Boolean = false, videoReady: Boolean = false): Set<String> {
+                musicReady: Boolean = false, videoReady: Boolean = false,
+                officeReady: Boolean = false, placesReady: Boolean = false): Set<String> {
         if (!toolProvider) return emptySet()
         val candidates = when (mode) {
-            LocalTaskMode.Smart -> workspaceTools + "http_get" + if (phoneReady) phoneTools else emptySet()
-            LocalTaskMode.Phone -> if (phoneReady) phoneTools else emptySet()
+            LocalTaskMode.Smart -> workspaceTools + "http_get" + systemActionTool + if (phoneReady) phoneTools else emptySet()
+            LocalTaskMode.Phone -> setOf(systemActionTool) + if (phoneReady) phoneTools else emptySet()
             LocalTaskMode.Workspace -> workspaceTools
             LocalTaskMode.ChatOnly -> emptySet()
         }
         val withCoordinates = if (coordinateReady && phoneReady && mode in setOf(LocalTaskMode.Smart, LocalTaskMode.Phone))
             candidates + "phone_gesture" else candidates
-        val withImage = if (mode == LocalTaskMode.Smart) withCoordinates +
-            listOfNotNull(imageTool.takeIf { imageReady }, musicTool.takeIf { musicReady }, videoTool.takeIf { videoReady })
+        val withMedia = if (mode == LocalTaskMode.Smart) withCoordinates +
+            listOfNotNull(
+                imageTool.takeIf { imageReady },
+                musicTool.takeIf { musicReady },
+                videoTool.takeIf { videoReady },
+                placesTool.takeIf { placesReady },
+            )
             else withCoordinates
-        return withImage.filterTo(linkedSetOf()) { permission.allows(it) && (it != "phone_gesture" || coordinateReady) }
+        val withOffice = if (officeReady && mode in setOf(LocalTaskMode.Smart, LocalTaskMode.Workspace, LocalTaskMode.ChatOnly))
+            withMedia + officeTool else withMedia
+        return withOffice.filterTo(linkedSetOf()) { permission.allows(it) && (it != "phone_gesture" || coordinateReady) }
     }
 
-    /** Keep conversational content while removing the tool protocol from chat-only requests. */
-    fun requestHistory(mode: LocalTaskMode, messages: List<LocalMessage>): List<LocalMessage> =
-        if (mode == LocalTaskMode.ChatOnly) messages.filter { it.role != "tool" }
+    /** Keep conversational content while removing the tool protocol from chat-only requests (unless Office generation is active). */
+    fun requestHistory(mode: LocalTaskMode, messages: List<LocalMessage>, keepToolProtocol: Boolean = false): List<LocalMessage> =
+        if (mode == LocalTaskMode.ChatOnly && !keepToolProtocol) messages.filter { it.role != "tool" }
             .map { it.copy(toolCallsJson = null, toolCallId = null) }
         else messages
 
     fun canExecute(name: String, originallyOffered: Set<String>, mode: LocalTaskMode,
                    permission: LocalPermission, toolProvider: Boolean, phoneReady: Boolean,
                    imageReady: Boolean = false, coordinateReady: Boolean = false,
-                   musicReady: Boolean = false, videoReady: Boolean = false): Boolean =
+                   musicReady: Boolean = false, videoReady: Boolean = false,
+                   officeReady: Boolean = false, placesReady: Boolean = false): Boolean =
         name in originallyOffered && name in offered(mode, permission, toolProvider, phoneReady, imageReady,
-            coordinateReady, musicReady, videoReady)
+            coordinateReady, musicReady, videoReady, officeReady, placesReady)
 
     /** Old releases used the explicit global phone opt-in for every local request. */
     fun restore(saved: LocalTaskMode?, legacyPhoneConsent: Boolean): LocalTaskMode =

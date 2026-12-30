@@ -1,0 +1,9 @@
+<resources>
+    <string name="phone_control_ready">手机控制：已就绪</string>
+    <string name="phone_control_not_ready">手机控制：未就绪</string>
+    <string name="phone_control_authorized">手机控制：已授权</string>
+    <string name="phone_control_unauthorized">手机控制：未授权</string>
+    <string name="attachment_image_preview">图片：%1$s，点按查看大图</string>
+    <string name="attachment_preview_close">关闭图片预览</string>
+    <string name="attachment_preview_unavailable">无法预览图片：%1$s</string>
+</resources>

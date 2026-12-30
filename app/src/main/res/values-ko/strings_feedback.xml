@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="about_feedback">의견 보내기</string>
+    <string name="about_feedback_open">이메일 앱을 열어 의견 보내기</string>
+    <string name="about_feedback_unavailable">이메일 앱을 열 수 없습니다. 이메일 앱을 설치하거나 설정한 후 다시 시도하거나 contact@xmmgd.top으로 메일을 보내 주세요.</string>
+</resources>

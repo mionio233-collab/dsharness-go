@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="approval_already_resolved">Cette approbation est déjà close. État actualisé ; impossible de confirmer si votre action a été prise en compte.</string>
+    <string name="approval_refresh_failed">Décision envoyée, mais l’actualisation de l’état a échoué ; nouvelle vérification en cours.</string>
+    <string name="approval_connection_failed">Connexion d’approbation interrompue. L’envoi n’est pas confirmé. Vérifiez la connexion à l’ordinateur puis réessayez.</string>
+    <string name="remote_sync_title">Synchronisation des discussions</string>
+    <string name="remote_sync_progress">%1$d / %2$d discussions synchronisées · %3$d %%</string>
+    <string name="remote_edit_notice">La modification crée une nouvelle branche tout en conservant la discussion d’origine</string>
+    <string name="remote_process">Réflexion et processus</string>
+    <string name="remote_process_running">Réflexion et processus · En cours</string>
+    <string name="remote_image_loading">Chargement de l’image…</string>
+    <string name="remote_image">Image de discussion</string>
+    <string name="remote_image_failed">Échec du chargement de l’image. Actualisez pour réessayer.</string>
+    <string name="remote_file_transferring">Transfert vers le téléphone…</string>
+    <string name="remote_file_transferring_progress">Transfert vers le téléphone… %1$d %%</string>
+    <string name="remote_file_open_failed">Ouverture impossible. Vérifiez que le fichier existe toujours sur l’ordinateur et qu’une app compatible est installée sur le téléphone.</string>
+    <string name="remote_file_open">Transférer et ouvrir sur ce téléphone</string>
+    <string name="remote_file_kind">Fichier</string>
+    <string name="remote_sync_failed">Échec de synchronisation pour %1$d discussions. Actualisez pour réessayer.</string>
+</resources>

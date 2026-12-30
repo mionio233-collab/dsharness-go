@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="author_open_website">在瀏覽器中開啟作者網站</string>
+    <string name="avatar_crop_title">編輯頭像</string>
+    <string name="avatar_crop_done">完成</string>
+    <string name="avatar_crop_help">拖曳圖片調整位置，雙指縮放或使用滑桿。方形圖片將儲存為頭像，圓圈表示顯示範圍。</string>
+    <string name="avatar_crop_preview">頭像裁切預覽，拖曳或雙指縮放調整</string>
+    <string name="avatar_crop_zoom">縮放</string>
+    <string name="avatar_crop_error">無法讀取或儲存圖片，請重試或選擇另一張圖片。原頭像已保留。</string>
+</resources>

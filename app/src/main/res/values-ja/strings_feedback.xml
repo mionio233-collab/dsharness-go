@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="about_feedback">フィードバック</string>
+    <string name="about_feedback_open">メールアプリを開いて送信</string>
+    <string name="about_feedback_unavailable">メールアプリを開けませんでした。メールアプリをインストールまたは設定のうえ再試行するか、contact@xmmgd.top までご連絡ください。</string>
+</resources>

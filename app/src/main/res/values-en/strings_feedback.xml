@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="about_feedback">Feedback</string>
+    <string name="about_feedback_open">Open email app to send feedback</string>
+    <string name="about_feedback_unavailable">Unable to open an email app. Install or configure one and try again, or email contact@xmmgd.top.</string>
+</resources>

@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "go.sample.cat",
+  "name": "陪伴小猫",
+  "version": 1,
+  "author": "DSH Go 示例",
+  "description": "可拖动、点击互动的小猫。聊天生成时会切换到思考状态，无需联网。",
+  "minAppVersion": 10007,
+  "pet": {
+    "idle": ["🐱", "😺"],
+    "working": ["🐱", "💭"],
+    "tapped": ["😻", "💕"],
+    "sizeDp": 64,
+    "frameMillis": 900
+  }
+}

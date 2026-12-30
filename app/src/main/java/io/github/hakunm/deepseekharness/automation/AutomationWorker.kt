@@ -87,10 +87,10 @@ class AutomationWorker(context: Context, parameters: WorkerParameters) : Corouti
                 delivery = { call, output -> if (call.name == "write_file") registry.writtenAttachment(call.arguments, output) else null },
             ).execute(task.prompt)
             } finally { client.cancelActive() }
-            store.finish(run.id, RunStatus.Succeeded)
+            store.finish(run.id, RunStatus.Succeeded, disableOnceIfScheduled = !manual)
         } catch (failure: CancellationException) {
             withContext(NonCancellable) {
-                store.finish(run.id, RunStatus.Interrupted, "Execution stopped. Partial output is retained; file changes are not rolled back.")
+                store.finish(run.id, RunStatus.Interrupted, "Execution stopped. Partial output is retained; file changes are not rolled back.", disableOnceIfScheduled = !manual)
                 store.update { state -> state.copy(tasks = state.tasks.map {
                     if (it.id == task.id && it.revision == revision) it.copy(enabled = false) else it
                 }) }
@@ -99,7 +99,8 @@ class AutomationWorker(context: Context, parameters: WorkerParameters) : Corouti
         } catch (failure: Exception) {
             // Do not persist transport errors containing URLs/keys or log secrets.
             store.finish(run.id, if (failure is AutomationNeedsAttention) RunStatus.NeedsAttention else RunStatus.Failed,
-                if (failure is AutomationNeedsAttention) failure.message.orEmpty() else "Execution failed (${failure.javaClass.simpleName}). Check provider configuration and partial output.")
+                if (failure is AutomationNeedsAttention) failure.message.orEmpty() else "Execution failed (${failure.javaClass.simpleName}). Check provider configuration and partial output.",
+                disableOnceIfScheduled = !manual)
         }
         if (!manual && task.schedule == TaskSchedule.Once) store.update { state -> state.copy(tasks = state.tasks.map {
             if (it.id == task.id && it.revision == revision) it.copy(enabled = false) else it

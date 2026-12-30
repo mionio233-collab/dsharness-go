@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mobile_scan_pair">Scanner pour jumeler</string>
+    <string name="mobile_scan_prompt">Scannez le code QR de jumelage dans le plugin d’interconnexion DSHarness Go sur votre ordinateur</string>
+    <string name="mobile_camera_permission">L’accès à la caméra est requis pour scanner. Autorisez la caméra ou collez un lien de jumelage ; si l’accès a été refusé plusieurs fois, activez-le dans les réglages système.</string>
+    <string name="mobile_camera_unavailable">Impossible d’ouvrir la caméra. Réessayez ou collez un lien de jumelage.</string>
+    <string name="mobile_invalid_qr">Ce code QR de jumelage DSHarness Go n’est pas valide. Scannez le code QR actuel dans le plugin d’interconnexion DSHarness Go sur votre ordinateur.</string>
+    <string name="mobile_connect_help">Ouvrez le plugin d’interconnexion sur ordinateur, puis scannez ou collez un lien de jumelage.</string>
+    <string name="mobile_remote_hint">Le scan QR sert au jumelage LAN. Pour l’accès à distance, sélectionnez un ordinateur de votre compte ci-dessus.</string>
+    <string name="mobile_account_computers">Ordinateurs du compte</string>
+    <string name="mobile_account_login_hint">Connectez-vous pour accéder à vos ordinateurs à distance sans IP publique.</string>
+    <string name="mobile_no_computers">Connectez-vous au même compte dans le plugin sur ordinateur et activez l’accès à distance.</string>
+    <string name="mobile_computers_error">Impossible d’actualiser la liste des ordinateurs. Vérifiez votre réseau.</string>
+    <string name="mobile_computer_online">En ligne · Connecter</string>
+    <string name="mobile_computer_offline">Hors ligne</string>
+    <string name="mobile_wait_computer_approval">Connexion en cours. Comparez le code de sécurité et autorisez l’accès dans le plugin sur ordinateur.</string>
+    <string name="mobile_verify_computer">Vérifier le code de sécurité</string>
+    <string name="mobile_verify_computer_help">Comparez ce code avec celui affiché dans le plugin sur ordinateur. S’ils correspondent, connectez-vous et autorisez ce téléphone sur l’ordinateur. Les téléphones déjà autorisés se reconnectent directement.</string>
+    <string name="mobile_security_code_matches">Codes identiques, connecter</string>
+    <string name="mobile_connection_help">Aide à la connexion LAN et distante</string>
+    <string name="mobile_hide_help">Masquer l’aide à la connexion</string>
+    <string name="mobile_connection_details">À distance : connectez-vous au même compte sur les deux appareils et sélectionnez un ordinateur en ligne ci-dessus. Comparez le code de sécurité et autorisez le premier accès dans le plugin sur ordinateur. Aucune IP publique, redirection de port ni VPN requis ; laissez l’ordinateur allumé et connecté.\n\nLAN : connectez les deux appareils au même réseau et générez un code QR ou un lien de jumelage dans le plugin DSH Go-workspace sur ordinateur. Les liens de jumelage sont à usage unique ; générez-en un nouveau s’il expire.</string>
+    <string name="mobile_pairing_key">Lien ou clé de jumelage</string>
+    <string name="mobile_gateway_address">Adresse HTTPS DSHarness Go</string>
+</resources>

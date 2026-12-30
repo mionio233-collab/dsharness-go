@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mobile_scan_pair">Scan to pair</string>
+    <string name="mobile_scan_prompt">Scan the pairing QR in the DSHarness Go Connection Plugin on your computer</string>
+    <string name="mobile_camera_permission">Scanning needs camera permission. Allow the camera or paste a pairing link. If permission was denied repeatedly, enable it in system settings.</string>
+    <string name="mobile_camera_unavailable">Cannot open the camera. Retry or paste a pairing link.</string>
+    <string name="mobile_invalid_qr">This is not a valid DSHarness Go pairing QR. Scan the current QR in the DSHarness Go Connection Plugin on your computer.</string>
+    <string name="mobile_connect_help">Open the desktop connection plugin, then scan or paste a pairing link.</string>
+    <string name="mobile_remote_hint">Scan for LAN pairing. For remote access, select an account computer above.</string>
+    <string name="mobile_account_computers">Account computers</string>
+    <string name="mobile_account_login_hint">Sign in to connect remotely without a public IP.</string>
+    <string name="mobile_no_computers">Sign in to the same account in the desktop plugin and enable remote access.</string>
+    <string name="mobile_computers_error">Could not refresh computers. Check your network.</string>
+    <string name="mobile_computer_online">Online · Connect</string>
+    <string name="mobile_computer_offline">Offline</string>
+    <string name="mobile_wait_computer_approval">Connecting. Compare the security code and allow access in the desktop plugin.</string>
+    <string name="mobile_verify_computer">Verify computer security code</string>
+    <string name="mobile_verify_computer_help">Compare this code with the desktop plugin. If it matches, connect and allow this phone on the computer. Previously authorized phones can reconnect directly.</string>
+    <string name="mobile_security_code_matches">Codes match, connect</string>
+    <string name="mobile_connection_help">LAN and remote connection help</string>
+    <string name="mobile_hide_help">Hide connection help</string>
+    <string name="mobile_connection_details">Remote: sign in to the same account on both devices and select an online computer above. Compare the security code and allow first access in the desktop plugin. No public IP, port forwarding or VPN is needed. Keep the computer running and online.\n\nLAN: connect both devices to the same network and generate a pairing QR or link in the desktop DSH Go-workspace plugin. Pairing links are single-use; generate a new one when expired.</string>
+    <string name="mobile_pairing_key">Pairing link or key</string>
+    <string name="mobile_gateway_address">DSHarness Go HTTPS address</string>
+</resources>

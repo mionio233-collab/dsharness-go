@@ -1,0 +1,9 @@
+# Host-only build of the vendored shader generator. Never use the Android compiler here.
+set(CMAKE_SYSTEM_NAME "@CMAKE_HOST_SYSTEM_NAME@")
+set(CMAKE_C_COMPILER "@HOST_C_COMPILER@")
+set(CMAKE_CXX_COMPILER "@HOST_CXX_COMPILER@")
+set(CMAKE_MAKE_PROGRAM [=[@HOST_MAKE_PROGRAM@]=] CACHE FILEPATH "Host Ninja" FORCE)
+# Portable MinGW builds should not require compiler DLLs on the application's PATH.
+if(CMAKE_HOST_WIN32)
+    set(CMAKE_EXE_LINKER_FLAGS_INIT "-static")
+endif()

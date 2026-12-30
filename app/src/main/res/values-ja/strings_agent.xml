@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_description">DeepSeek AI Agentがデバイスを自動操作してタスクを実行するために、この権限が必要です。\n\nこのサービスで可能な操作：\n• 画面内容の読み取り\n• タップやスワイプの実行\n• テキスト入力\n\nすべての操作には事前の許可が必要で、重要な操作では再度確認を求めます。</string>
+    <string name="phone_control_title">スマホ操作</string>
+    <string name="phone_control_enable">スマホ操作を有効にする</string>
+    <string name="phone_control_description">ユーザー補助サービスを通じて画面を読み取り、タップ・スワイプ・入力などを実行します。画面キャプチャには別途許可が必要です。</string>
+    <string name="accessibility_not_enabled">ユーザー補助サービス：オフ</string>
+    <string name="accessibility_enabled">ユーザー補助サービス：オン</string>
+    <string name="go_to_accessibility_settings">ユーザー補助設定を開く</string>
+    <string name="screen_capture_not_started">画面キャプチャ：停止中</string>
+    <string name="screen_capture_running">画面キャプチャ：実行中</string>
+    <string name="start_screen_capture">画面キャプチャを開始</string>
+    <string name="stop_screen_capture">キャプチャを停止</string>
+    <string name="screen_capture_denied">画面キャプチャの権限が拒否されました</string>
+    <string name="phone_command_hint">コマンド（例：tap 500,800 または taptext 設定）</string>
+    <string name="phone_command_run">実行</string>
+    <string name="phone_command_result">実行結果：%1$s</string>
+    <string name="screen_capture_size">最新のスクリーンショット：%1$d × %2$d</string>
+    <string name="phone_read_screen">画面を読み取る</string>
+    <string name="phone_unknown_command">認識できないコマンドです</string>
+    <string name="attachment_add">添付ファイルを追加（ローカルAPI）</string>
+    <string name="commands">セッションコマンド</string>
+    <string name="attachment_images">画像を選択</string>
+    <string name="attachment_files">ファイルを選択</string>
+    <string name="attachment_limit">1メッセージにつき添付できるのは最大4件です。選択し直してください。</string>
+    <string name="attachment_importing">添付ファイルを読み込み中…</string>
+    <string name="attachment_import_error">添付ファイルを読み込めないか、ファイル選択を開けません。</string>
+    <string name="attachment_remove">%1$sを削除</string>
+    <string name="local_agent_label">Local Agent</string>
+    <string name="local_agent_unavailable">スマホエージェントは利用できません。先に設定でスマホ操作を有効にしてください。</string>
+</resources>

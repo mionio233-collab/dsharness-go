@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_delete_provider_title">Supprimer le fournisseur de modèles ?</string>
+    <string name="local_delete_provider_message">Supprimer « %1$s » et sa configuration API locale ? L’historique des discussions et les fichiers générés seront conservés. Les tâches automatisées liées à ce fournisseur ne pourront plus l’utiliser.</string>
+</resources>

@@ -94,4 +94,24 @@ class ModelDiscoveryTest {
             }
         }
     }
+
+    @Test fun parsesReasoningEffortsAndDisplayNamesAndPreservesFiveTierSlider() {
+        val discovery = parseModelDiscovery(
+            """{"data":[
+                {"id":"deepseek-v4.1-flash-1214","display_name":"DeepSeek V4.1 Flash","context_length":1000000,"reasoning_efforts":["off","low","medium","high","max"]},
+                {"id":"gpt-6.3-astra","display_name":"GPT-6.3 Astra","context_length":1000000,"reasoning":{"efforts":["off","low","medium","high","max"]}}
+            ]}"""
+        )
+        assertEquals(listOf("off", "low", "medium", "high", "max"), discovery.reasoningEfforts["deepseek-v4.1-flash-1214"])
+        assertEquals("DeepSeek V4.1 Flash", discovery.displayNames["deepseek-v4.1-flash-1214"])
+        assertEquals("GPT-6.3 Astra", discovery.displayNames["gpt-6.3-astra"])
+
+        val updated = provider().withDiscovery(discovery)
+        assertEquals(listOf("Off", "Low", "Medium", "High", "Max"), updated.reasoningEfforts("deepseek-v4.1-flash-1214"))
+        assertEquals("DeepSeek V4.1 Flash", updated.modelLabel("deepseek-v4.1-flash-1214").name)
+        assertEquals(
+            mapOf("reasoning_effort" to kotlinx.serialization.json.JsonPrimitive("off")),
+            updated.reasoningRequestFields("deepseek-v4.1-flash-1214", "Off"),
+        )
+    }
 }

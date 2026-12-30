@@ -7,6 +7,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.hakunm.deepseekharness.ui.glass.GlassEnvironment
+import io.github.hakunm.deepseekharness.ui.glass.LocalGlassEnvironment
 
 /**
  * DeepSeek Harness 官方设计令牌。
@@ -167,7 +169,57 @@ internal val LocalDswColors = staticCompositionLocalOf { DswLightColors }
 internal val LocalDswSpacing = staticCompositionLocalOf { DswSpacing() }
 internal val LocalDswRadius = staticCompositionLocalOf { DswRadius() }
 
-/** 屏幕里取令牌的统一入口：`DswTheme.colors.labelPrimary`。 */
+/** 液态玻璃 · 浅色：纯白画布与冰川冷蓝强调（100% 对齐 iOS LiquidGlassKit）。 */
+val DswLiquidGlassLightColors = DswLightColors.copy(
+    bgBase = Color(0xFFFFFFFF),
+    bgLayer1 = Color(0xCCFFFFFF),
+    bgLayer2 = Color(0xD9F7FAFF),
+    bgLayer3 = Color(0xE6EDF4FF),
+    bgModule = Color(0xB8EAF1FC),
+    bgOverlay = Color(0xCCE2EBF9),
+    sidebarFill = Color(0xFFFFFFFF),
+    inputFill = Color(0xD9FFFFFF),
+    selectorFill = Color(0xB8ECF2FC),
+    bubbleFill = Color(0xFFF1F3F5),
+    chatUserFill = Color(0xFFF1F3F5),
+    chatUserContent = Color(0xFF1F2937),
+    chatAssistantFill = Color(0xCCFFFFFF),
+    chatAssistantContent = Color(0xFF0D1320),
+    borderL1 = Color(0x1C2A457A),
+    borderL2 = Color(0x2EFFFFFF),
+    borderL3 = Color(0x402A457A),
+    borderL4 = Color(0x522A457A),
+    accent = Color(0xFF2D6BFF),
+    accentSoft = Color(0xCCDFEBFF),
+    codeBg = Color(0xCCF4F8FF),
+)
+
+/** 液态玻璃 · 深色：纯 OLED #000000 曜石黑底与冷光晶体描边（100% 对齐 iOS LiquidGlassKit）。 */
+val DswLiquidGlassDarkColors = DswDarkColors.copy(
+    bgBase = Color(0xFF000000),
+    bgLayer1 = Color(0xB8182236),
+    bgLayer2 = Color(0xC81E2B42),
+    bgLayer3 = Color(0xD4263652),
+    bgModule = Color(0xA8182338),
+    bgOverlay = Color(0xCC293B5C),
+    sidebarFill = Color(0xFF000000),
+    inputFill = Color(0xC4172236),
+    selectorFill = Color(0xB31E2C45),
+    bubbleFill = Color(0x21FFFFFF),
+    chatUserFill = Color(0x21FFFFFF),
+    chatUserContent = Color(0xFFFFFFFF),
+    chatAssistantFill = Color(0xB8172235),
+    chatAssistantContent = Color(0xFFF4F8FF),
+    borderL1 = Color(0x1ADCEBFF),
+    borderL2 = Color(0x2EDCEBFF),
+    borderL3 = Color(0x42DCEBFF),
+    borderL4 = Color(0x54DCEBFF),
+    accent = Color(0xFF78AEFF),
+    accentSoft = Color(0x88243E6B),
+    codeBg = Color(0xC8101826),
+)
+
+/** 屏幕里取令牌的统一入口：`DswTheme.colors.labelPrimary` / `DswTheme.glass`。 */
 object DswTheme {
     val colors: DswColors
         @Composable @ReadOnlyComposable get() = LocalDswColors.current
@@ -177,4 +229,7 @@ object DswTheme {
 
     val radius: DswRadius
         @Composable @ReadOnlyComposable get() = LocalDswRadius.current
+
+    val glass: GlassEnvironment
+        @Composable @ReadOnlyComposable get() = LocalGlassEnvironment.current
 }

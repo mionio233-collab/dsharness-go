@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="author_open_website">Abrir el sitio web del autor en el navegador</string>
+    <string name="avatar_crop_title">Editar avatar</string>
+    <string name="avatar_crop_done">Listo</string>
+    <string name="avatar_crop_help">Arrastra para recolocar. Pellizca o usa el control deslizante para hacer zoom. Se guarda la imagen cuadrada; el círculo indica el área visible del avatar.</string>
+    <string name="avatar_crop_preview">Vista previa del recorte de avatar; arrastra o pellizca para ajustar</string>
+    <string name="avatar_crop_zoom">Zoom</string>
+    <string name="avatar_crop_error">No se pudo leer ni guardar la imagen. Inténtalo de nuevo o elige otra; se conserva tu avatar anterior.</string>
+</resources>

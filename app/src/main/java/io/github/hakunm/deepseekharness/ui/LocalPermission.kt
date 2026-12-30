@@ -24,17 +24,18 @@ enum class LocalPermission(@StringRes val labelRes: Int) {
     /** 该级别允许调用的工具名。Auto 不含手机工具，需升级为 Full。 */
     fun allows(toolName: String): Boolean = when (this) {
         ReadOnly -> toolName in READ_ONLY_TOOLS
-        WorkspaceWrite -> toolName in READ_ONLY_TOOLS || toolName == "write_file"
+        WorkspaceWrite -> toolName in READ_ONLY_TOOLS || toolName in WORKSPACE_WRITE_TOOLS
         Auto -> toolName !in PHONE_TOOLS
         Full, AutoReview -> true
     }
 
-    /** WorkspaceWrite 保留逐次写入确认；Auto 的手机升级走单独的升级对话框，不在这里逐次确认。 */
+    /** WorkspaceWrite 保留逐次写入/删除确认；Auto 的手机升级走单独的升级对话框，不在这里逐次确认。 */
     fun needsConfirmation(toolName: String): Boolean =
-        this == WorkspaceWrite && toolName == "write_file"
+        this == WorkspaceWrite && toolName in WORKSPACE_WRITE_TOOLS
 
     companion object {
-        val READ_ONLY_TOOLS = setOf("read_file", "list_files")
+        val READ_ONLY_TOOLS = setOf("read_file", "list_files", "search_files", "search_places")
+        val WORKSPACE_WRITE_TOOLS = setOf("write_file", "delete_file", "create_office_document")
         /** 与 LocalTaskScope.phoneTools 一致，另含坐标手势工具。 */
         val PHONE_TOOLS = setOf("phone_observe", "phone_action", "phone_capture", "phone_gesture")
         /** 菜单里展示的选项（不含遗留的 AutoReview，避免出现两个「自动」）。 */

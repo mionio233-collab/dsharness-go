@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="approval_already_resolved">此項核准已結束，已重新整理狀態；無法確認是否由本次操作處理。</string>
+    <string name="approval_refresh_failed">核准已送出，狀態重新整理暫時失敗，正在重新查詢。</string>
+    <string name="approval_connection_failed">核准連線中斷，尚未確認是否送出成功。請檢查電腦連線後重試。</string>
+    <string name="remote_sync_title">正在同步電腦對話</string>
+    <string name="remote_sync_progress">已同步 %1$d / %2$d 個對話 · %3$d%%</string>
+    <string name="remote_edit_notice">編輯重傳將建立新的對話分支，並保留原對話</string>
+    <string name="remote_process">思考與過程</string>
+    <string name="remote_process_running">思考與過程 · 進行中</string>
+    <string name="remote_image_loading">正在載入圖片…</string>
+    <string name="remote_image">對話圖片</string>
+    <string name="remote_image_failed">圖片載入失敗，請重新整理對話後重試</string>
+    <string name="remote_file_transferring">正在傳輸至手機…</string>
+    <string name="remote_file_transferring_progress">正在傳輸至手機… %1$d%%</string>
+    <string name="remote_file_open_failed">開啟失敗，請確認檔案仍存在於電腦且手機已安裝相容應用程式</string>
+    <string name="remote_file_open">傳輸並在手機上開啟</string>
+    <string name="remote_file_kind">檔案</string>
+    <string name="remote_sync_failed">%1$d 個對話同步失敗，請重新整理重試</string>
+</resources>

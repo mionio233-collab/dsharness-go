@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="phone_control_ready">スマホ操作：準備完了</string>
+    <string name="phone_control_not_ready">スマホ操作：未準備</string>
+    <string name="phone_control_authorized">スマホ操作：許可済み</string>
+    <string name="phone_control_unauthorized">スマホ操作：未許可</string>
+    <string name="attachment_image_preview">画像：%1$s、タップして拡大表示</string>
+    <string name="attachment_preview_close">画像プレビューを閉じる</string>
+    <string name="attachment_preview_unavailable">画像をプレビューできません：%1$s</string>
+</resources>

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mobile_scan_pair">QRスキャンでペアリング</string>
+    <string name="mobile_scan_prompt">PCの「DSHarness Go 連携プラグイン」に表示されたペアリングQRコードをスキャン</string>
+    <string name="mobile_camera_permission">QRスキャンにはカメラ権限が必要です。カメラを許可するか、ペアリングリンクを貼り付けてください。複数回拒否した場合はシステム設定から許可できます。</string>
+    <string name="mobile_camera_unavailable">カメラを起動できません。再試行するかペアリングリンクを貼り付けてください。</string>
+    <string name="mobile_invalid_qr">有効なDSHarness GoペアリングQRコードではありません。PCの「DSHarness Go 連携プラグイン」に表示中のQRコードをスキャンしてください。</string>
+    <string name="mobile_connect_help">PCの連携プラグインを開き、QRスキャンまたはペアリングリンクの貼り付けを行ってください。</string>
+    <string name="mobile_remote_hint">QRペアリングはLAN接続用です。リモート接続する場合は上の「同一アカウントのPC」から選択してください。</string>
+    <string name="mobile_account_computers">同一アカウントのPC</string>
+    <string name="mobile_account_login_hint">サインインすると、グローバルIP不要でリモートPCに接続できます。</string>
+    <string name="mobile_no_computers">PCの連携プラグインで同じアカウントにサインインし、リモート接続を有効にしてください。</string>
+    <string name="mobile_computers_error">PC一覧を更新できませんでした。ネットワークをご確認ください。</string>
+    <string name="mobile_computer_online">オンライン・接続</string>
+    <string name="mobile_computer_offline">オフライン</string>
+    <string name="mobile_wait_computer_approval">接続中… PCの連携プラグインでセキュリティコードを確認し、アクセスを許可してください。</string>
+    <string name="mobile_verify_computer">PCのセキュリティコードを確認</string>
+    <string name="mobile_verify_computer_help">PCの連携プラグインに表示されたセキュリティコードと一致しているか確認してください。一致していれば接続し、PC側でこのスマホを許可します。承認済みのスマホは直接再接続できます。</string>
+    <string name="mobile_security_code_matches">一致を確認して接続</string>
+    <string name="mobile_connection_help">LAN・リモートPCの接続方法</string>
+    <string name="mobile_hide_help">接続ヘルプを閉じる</string>
+    <string name="mobile_connection_details">リモート接続：スマホとPCで同じアカウントにサインインし、上のオンラインPCを選択します。初回接続時はセキュリティコードを確認し、PCの連携プラグインでアクセスを許可してください。グローバルIPやポート転送、VPNは不要です（PCを起動しオンラインに保つ必要があります）。\n\nLAN接続：両端末を同じネットワークに接続し、PCのDSH Go-workspaceプラグインでペアリングQRコードまたはリンクを生成します。ペアリング情報は1回限り有効で、期限切れ時はPC側で再生成してください。</string>
+    <string name="mobile_pairing_key">ペアリングリンクまたはキー</string>
+    <string name="mobile_gateway_address">DSHarness Go HTTPSアドレス</string>
+</resources>

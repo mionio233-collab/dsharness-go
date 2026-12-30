@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_delete_provider_title">モデルプロバイダーを削除しますか？</string>
+    <string name="local_delete_provider_message">「%1$s」とそのローカルAPI設定を削除しますか？チャット履歴と生成ファイルは保持されます。このプロバイダーに紐づくオートメーションは呼び出せなくなります。</string>
+</resources>

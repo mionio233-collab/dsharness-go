@@ -19,9 +19,18 @@ import io.github.hakunm.deepseekharness.ui.LocalPermission
 class AccessibilityPhoneBackend(private val context: Context,
     private val policy: PhonePermissionPolicy = PhonePermissionPolicy({ LocalPermission.ReadOnly })) : PhoneBackend, io.github.hakunm.deepseekharness.local.PhoneVisualBackend {
     private val visualStore = io.github.hakunm.deepseekharness.local.EphemeralVisualStore(java.io.File(context.cacheDir, "phone-visual"))
-    override fun visualEnabled() = ScreenCaptureService.isRunning()
-    override fun visualReadinessReason() = ScreenCaptureService.state.value.let { if (it.ready) null else it.reason }
-    override fun visualSessionId() = ScreenCaptureService.getInstance()?.imageEpoch ?: 0L
+    private val supportsNativeScreenshot: Boolean
+        get() = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R
+
+    override fun visualEnabled() = ScreenCaptureService.isRunning() || (supportsNativeScreenshot && PhoneControlService.isConnected())
+    override fun visualReadinessReason(): String? = when {
+        ScreenCaptureService.isRunning() -> ScreenCaptureService.state.value.let { if (it.ready) null else it.reason }
+        supportsNativeScreenshot && PhoneControlService.isConnected() -> null
+        else -> ScreenCaptureService.state.value.let { if (it.ready) null else it.reason }
+    }
+    override fun visualSessionId(): Long =
+        ScreenCaptureService.getInstance()?.imageEpoch
+            ?: if (supportsNativeScreenshot && PhoneControlService.isConnected()) PhoneControlService.connectionEpoch else 0L
     override fun stopVisual() { clearVisual(); ScreenCaptureService.stop(context, "phone_consent_revoked") }
     override fun clearVisual() = visualStore.clear()
     override suspend fun captureVisual(): PhoneVisualFrame? {
@@ -31,7 +40,9 @@ class AccessibilityPhoneBackend(private val context: Context,
         val captureGrant = io.github.hakunm.deepseekharness.local.PhoneCoordinatePolicy.scope(before) ?: return null
         val service = PhoneControlService.getInstance() ?: return null
         return try { service.withCaptureOverlaysHidden {
-            val bitmap = ScreenCaptureService.getInstance()?.awaitFreshFrame() ?: return@withCaptureOverlaysHidden null
+            val bitmap = ScreenCaptureService.getInstance()?.awaitFreshFrame()
+                ?: (if (supportsNativeScreenshot) service.takeAccessibilityScreenshot() else null)
+                ?: return@withCaptureOverlaysHidden null
             try {
                 val live = observe()
                 if (!io.github.hakunm.deepseekharness.local.VisualFallbackPolicy.sameWindow(before, live) ||

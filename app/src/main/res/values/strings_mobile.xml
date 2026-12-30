@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mobile_connect_help">打开电脑互联插件，扫码或粘贴配对链接。</string>
+    <string name="mobile_remote_hint">扫码配对适用于局域网；远程连接请在上方选择同账号电脑。</string>
+    <string name="mobile_account_computers">同账号电脑</string>
+    <string name="mobile_account_login_hint">登录后可连接远程电脑，无需公网 IP。</string>
+    <string name="mobile_no_computers">请在电脑互联插件中登录同一账号，并开启远程连接。</string>
+    <string name="mobile_computers_error">无法刷新电脑列表，请检查网络。</string>
+    <string name="mobile_computer_online">在线 · 连接</string>
+    <string name="mobile_computer_offline">离线</string>
+    <string name="mobile_wait_computer_approval">正在连接，请在电脑互联插件中核对安全码并允许访问。</string>
+    <string name="mobile_verify_computer">核对电脑安全码</string>
+    <string name="mobile_verify_computer_help">请与电脑互联插件显示的安全码核对。一致后连接，并在电脑上允许此手机访问。已授权的手机可直接重连。</string>
+    <string name="mobile_security_code_matches">一致，连接</string>
+    <string name="mobile_connection_help">如何连接局域网或远程电脑</string>
+    <string name="mobile_hide_help">收起连接帮助</string>
+    <string name="mobile_connection_details">远程：手机和电脑登录同一账号，在上方选择在线电脑。首次连接核对安全码，并在电脑互联插件中允许访问。无需配置公网 IP、端口转发或 VPN；电脑需保持运行并联网。\n\n局域网：手机和电脑连接同一网络，在电脑 DSH Go-workspace 插件中生成配对二维码或链接。配对信息仅可使用一次，过期后请在电脑重新生成。</string>
+    <string name="mobile_scan_pair">扫码配对</string>
+    <string name="mobile_scan_prompt">扫描电脑“DSHarness Go 互联插件”的配对二维码</string>
+    <string name="mobile_camera_permission">扫码需要相机权限。请允许使用相机，或粘贴配对链接连接；如已拒绝多次，可在系统设置中开启权限。</string>
+    <string name="mobile_camera_unavailable">无法打开相机，请重试或粘贴配对链接。</string>
+    <string name="mobile_invalid_qr">这不是有效的 DSHarness Go 配对二维码。请扫描电脑“DSHarness Go 互联插件”面板当前的二维码。</string>
+    <string name="mobile_pairing_key">配对链接或密钥</string>
+    <string name="mobile_gateway_address">DSHarness Go HTTPS 地址</string>
+</resources>

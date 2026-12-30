@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="desktop_features_source">接続中のPCから取得</string>
+    <string name="desktop_features_search">検索</string>
+    <string name="desktop_features_retry">再試行してください。PC側がこの機能に非対応の場合は、Go-workspaceプラグインを更新してください。</string>
+    <string name="desktop_features_empty">項目がありません</string>
+    <string name="desktop_automation_create_hint">PCセッションのチャットでスケジュールタスクを依頼するとオートメーションを作成できます。実行はPC側で行われます。</string>
+    <string name="desktop_plugin_enabled">有効</string>
+    <string name="desktop_plugin_disabled">無効</string>
+    <string name="desktop_task_active">実行中</string>
+    <string name="desktop_task_inactive">終了</string>
+    <string name="desktop_open_session">チャットを開く</string>
+    <string name="desktop_edit">編集</string>
+    <string name="desktop_delete">削除</string>
+    <string name="desktop_delete_confirm">PC上のこのオートメーションを削除しますか？</string>
+    <string name="desktop_title">タスク名</string>
+    <string name="desktop_prompt">実行指示</string>
+    <string name="desktop_save">保存</string>
+</resources>

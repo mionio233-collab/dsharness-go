@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="desktop_features_source">来自当前连接的电脑</string>
+    <string name="desktop_features_search">搜索</string>
+    <string name="desktop_features_retry">请重试；若电脑端版本不支持此功能，请更新 Go-workspace 插件。</string>
+    <string name="desktop_features_empty">暂无内容</string>
+    <string name="desktop_automation_create_hint">在电脑会话中发送定时任务需求即可创建自动化，任务由电脑执行。</string>
+    <string name="desktop_plugin_enabled">已启用</string>
+    <string name="desktop_plugin_disabled">未启用</string>
+    <string name="desktop_task_active">运行中</string>
+    <string name="desktop_task_inactive">已结束</string>
+    <string name="desktop_open_session">打开会话</string>
+    <string name="desktop_edit">编辑</string>
+    <string name="desktop_delete">删除</string>
+    <string name="desktop_delete_confirm">删除电脑上的自动化任务？</string>
+    <string name="desktop_title">任务名称</string>
+    <string name="desktop_prompt">任务内容</string>
+    <string name="desktop_save">保存</string>
+</resources>

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_appearance">Apariencia y Liquid Glass</string>
+    <string name="settings_appearance_hint">Liquid Glass · Clásico minimalista · Modo oscuro · Slim Mode</string>
+    <string name="appearance_theme_style">Estilo de tema</string>
+    <string name="appearance_preset_glass">Liquid Glass</string>
+    <string name="appearance_preset_classic">Clásico minimalista</string>
+    <string name="appearance_color_mode">Modo de color</string>
+    <string name="appearance_mode_system">Sistema</string>
+    <string name="appearance_mode_light">Claro</string>
+    <string name="appearance_mode_dark">Oscuro</string>
+    <string name="appearance_glass_intensity">Intensidad del cristal</string>
+    <string name="appearance_intensity_airy">Ligero</string>
+    <string name="appearance_intensity_balanced">Equilibrado</string>
+    <string name="appearance_intensity_frosted">Esmerilado</string>
+    <string name="appearance_slim_mode">Modo minimalista (Slim Mode)</string>
+    <string name="appearance_slim_mode_hint">Oculta mascotas virtuales, Live2D, fondos animados y pestañas secundarias para centrarte en programación y agentes</string>
+    <string name="appearance_reduce_motion">Reducir movimiento</string>
+    <string name="appearance_reduce_motion_hint">Desactiva los efectos de rebote y lente deslizante y usa fundidos suaves</string>
+    <string name="appearance_reduce_transparency">Reducir transparencia</string>
+    <string name="appearance_reduce_transparency_hint">Aumenta la opacidad de los fondos y desactiva sombreadores ópticos para mejorar la legibilidad bajo luz intensa y ahorrar batería</string>
+    <string name="appearance_live_preview">Vista previa interactiva de Liquid Glass</string>
+    <string name="appearance_preview_hint">Inspirado en liquidglass.onemorethink.dev y la óptica de iOS 26: expansión al pulsar, fusión líquida, lente móvil y deslizar para confirmar</string>
+    <string name="workbench_title">Panel de trabajo</string>
+    <string name="workbench_tab_quick">Rápido</string>
+    <string name="workbench_tab_terminal">Terminal</string>
+    <string name="workbench_tab_agents">Cronología</string>
+    <string name="workbench_tab_plugins">Plugins</string>
+    <string name="queue_add">Encolar</string>
+    <string name="queue_chime_in">Intervenir</string>
+    <string name="queue_pending_header">Mensajes en cola (%1$d)</string>
+    <string name="timeline_title">Cronología de ejecución</string>
+    <string name="timeline_subagents">%1$d subagentes</string>
+    <string name="timeline_note_placeholder">Deja una nota o guía al agente activo…</string>
+    <string name="terminal_title">Terminal de sesión</string>
+    <string name="terminal_input_hint">Ejecutar comando (p. ej. ls, pwd, git status)</string>
+    <string name="terminal_new_tab">Nueva pestaña</string>
+    <string name="share_snapshot">Compartir captura</string>
+    <string name="import_deepseek_chat">Importar chat de DeepSeek</string>
+    <string name="workspace_pin">Fijar espacio de trabajo</string>
+    <string name="workspace_unpin">Desfijar espacio de trabajo</string>
+    <string name="slide_confirm_full_access">Desliza para confirmar acceso completo</string>
+</resources>

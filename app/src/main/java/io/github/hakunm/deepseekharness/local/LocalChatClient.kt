@@ -48,12 +48,16 @@ data class LocalMessage(
     /** Durable stopped/failed request checkpoint; never sent as a request field. */
     val runStatus: String? = null,
     val interrupted: Boolean = false,
+    /** Confirmed formula chips attached by the user; serialized as `$$\n...\n$$` into outgoing wire payloads. */
+    val attachedFormulas: List<io.github.hakunm.deepseekharness.markdown.AttachedFormula> = emptyList(),
+    /** Verified place cards returned by `search_places` in chat/task mode. */
+    val deliveredPlaces: List<io.github.hakunm.deepseekharness.voice.PlaceCardItem> = emptyList(),
     @kotlinx.serialization.Transient val ephemeralVisual: LocalAttachment? = null,
 )
 
-/** Non-user deliveries are display-only; only user attachments retain request hydration. */
+/** Non-user deliveries are display-only; only user attachments & formulas retain request hydration. */
 fun LocalMessage.forOutgoingRequest(): LocalMessage =
-    if (role != "user") copy(attachments = emptyList(), ephemeralVisual = null) else this
+    if (role != "user") copy(attachments = emptyList(), attachedFormulas = emptyList(), deliveredPlaces = emptyList(), ephemeralVisual = null) else this
 
 /** 模型要求执行的一次工具调用。 */
 data class LocalToolCall(val id: String, val name: String, val arguments: String)
@@ -153,7 +157,10 @@ class LocalChatClient {
         effort: String?,
         stream: Boolean,
         toolsJson: String? = null,
+        fastBoost: Boolean = false,
+        maxTokensOverride: Int? = null,
     ): JsonObject {
+        require(model.isNotBlank()) { "请先为「${provider.name}」选择或填写模型名称" }
         require(originalMessages.none { it.role == "system" && it.attachments.isNotEmpty() }) {
             "System attachments are not supported"
         }
@@ -176,8 +183,10 @@ class LocalChatClient {
                     // function calling 往返：tool 消息要带回 tool_call_id，助手消息要带回 tool_calls。
                     message.toolCallId?.let { entry["tool_call_id"] = JsonPrimitive(it) }
                     message.toolCallsJson?.let { entry["tool_calls"] = Json.parseToJsonElement(it) }
-                    // DeepSeek thinking models require reasoning alongside assistant tool calls.
-                    if (model.contains("deepseek", ignoreCase = true) && message.toolCallsJson != null) {
+                    // Thinking models (DeepSeek/GLM/Kimi/MiniMax/Qwen) require reasoning_content alongside assistant tool_calls.
+                    val needsReasoningEcho = listOf("deepseek", "glm", "kimi", "minimax", "qwen", "mimo", "somnia")
+                        .any { model.contains(it, ignoreCase = true) }
+                    if (needsReasoningEcho && message.toolCallsJson != null) {
                         message.reasoningContent?.let { entry["reasoning_content"] = JsonPrimitive(it) }
                     }
                     JsonObject(entry)
@@ -185,8 +194,10 @@ class LocalChatClient {
             ),
             "stream" to JsonPrimitive(stream),
         )
-        if (stream) fields["stream_options"] = JsonObject(mapOf("include_usage" to JsonPrimitive(true)))
-        // Official DeepSeek separates disabling thinking from its low/high/max effort.
+        if (stream && !fastBoost) fields["stream_options"] = JsonObject(mapOf("include_usage" to JsonPrimitive(true)))
+        if (fastBoost) fields["temperature"] = JsonPrimitive(0.35)
+        if (maxTokensOverride != null && maxTokensOverride > 0) fields["max_tokens"] = JsonPrimitive(maxTokensOverride)
+        // Official DeepSeek & third-party reasoning models (Qwen, GLM-4.5/5, Doubao/Seed, Gemini 2.5/3, GPT-5).
         fields.putAll(provider.reasoningRequestFields(model, effort))
         if (!toolsJson.isNullOrBlank()) {
             fields["tools"] = Json.parseToJsonElement(toolsJson)
@@ -195,10 +206,17 @@ class LocalChatClient {
         return JsonObject(fields)
     }
 
+    private fun enrichedUserText(message: LocalMessage): String {
+        if (message.role != "user" || message.attachedFormulas.isEmpty()) return message.content
+        val formulaBlocks = message.attachedFormulas.joinToString("\n\n") { "$$\n${it.latex.trim()}\n$$" }
+        val body = message.content.trim()
+        return if (body.isEmpty()) formulaBlocks else "$formulaBlocks\n\n$body"
+    }
+
     private fun openAiContent(original: LocalMessage, budget: HydrationBudget): JsonElement {
         val originalAttachments = original.ephemeralVisual?.let { listOf(it) } ?: original.attachments
         val message = original.copy(attachments = originalAttachments.map { it.withDetectedLegacyImageType() })
-        if (message.attachments.isEmpty()) return JsonPrimitive(message.content)
+        if (message.attachments.isEmpty()) return JsonPrimitive(enrichedUserText(message))
         require(message.attachments.size <= LocalAttachmentStore.MAX_ATTACHMENTS_PER_MESSAGE) {
             "At most ${LocalAttachmentStore.MAX_ATTACHMENTS_PER_MESSAGE} attachments can be sent in one message"
         }
@@ -231,7 +249,7 @@ class LocalChatClient {
      * it is never promoted to an OpenAI system message or an Anthropic system field.
      */
     private fun attachmentText(message: LocalMessage, budget: HydrationBudget): String {
-        val prompt = message.content.ifBlank {
+        val prompt = enrichedUserText(message).ifBlank {
             if (message.attachments.any { it.isImage }) {
                 "Please analyze the attached image(s)."
             } else {
@@ -333,12 +351,15 @@ class LocalChatClient {
         messages: List<LocalMessage>,
         effort: String? = null,
         toolsJson: String? = null,
+        fastBoost: Boolean = false,
+        maxTokensOverride: Int? = null,
         visualRequestGuard: (() -> Boolean)? = null,
         onVisualRequestSent: () -> Unit = {},
         onProgress: (LocalMessage) -> Unit = {},
     ): Result<LocalCompletion> = withContext(Dispatchers.IO) {
         runCatching {
             require(provider.apiKey.isNotBlank()) { "API key is empty" }
+            require(model.isNotBlank()) { "请先为「${provider.name}」选择或填写模型名称" }
             require(messages.isNotEmpty()) { "no messages" }
             val hasVisual = messages.any { it.ephemeralVisual != null }
             require(!hasVisual || visualRequestGuard != null) { "visual_requires_live_security_guard" }
@@ -353,7 +374,18 @@ class LocalChatClient {
                 .url(apiRoot(provider.baseUrl) + "/chat/completions")
                 .header("Authorization", "Bearer ${provider.apiKey}")
                 .header("Accept", "text/event-stream")
-                .post(openAiFields(provider, model, messages, effort, stream = true, toolsJson = toolsJson).toString().toRequestBody(JSON))
+                .post(
+                    openAiFields(
+                        provider = provider,
+                        model = model,
+                        originalMessages = messages,
+                        effort = effort,
+                        stream = true,
+                        toolsJson = toolsJson,
+                        fastBoost = fastBoost,
+                        maxTokensOverride = maxTokensOverride,
+                    ).toString().toRequestBody(JSON),
+                )
                 .build()
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             streamingCompletion(streamingHttp, request, if (hasVisual) visualRequestGuard else null, onProgress,

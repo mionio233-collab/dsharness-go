@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mobile_scan_pair">Escanear para emparejar</string>
+    <string name="mobile_scan_prompt">Escanea el código QR de emparejamiento del plugin de conexión DSHarness Go en tu ordenador</string>
+    <string name="mobile_camera_permission">Escanear requiere permiso de cámara. Permite el acceso a la cámara o pega un enlace de emparejamiento; si lo denegaste varias veces, actívalo en los ajustes del sistema.</string>
+    <string name="mobile_camera_unavailable">No se puede abrir la cámara. Reinténtalo o pega un enlace de emparejamiento.</string>
+    <string name="mobile_invalid_qr">No es un código QR válido de emparejamiento de DSHarness Go. Escanea el QR actual del plugin de conexión DSHarness Go en tu ordenador.</string>
+    <string name="mobile_connect_help">Abre el plugin de conexión en el ordenador y escanea o pega un enlace de emparejamiento.</string>
+    <string name="mobile_remote_hint">El escaneo QR es para red local (LAN). Para acceso remoto, elige un ordenador de tu cuenta arriba.</string>
+    <string name="mobile_account_computers">Ordenadores de la cuenta</string>
+    <string name="mobile_account_login_hint">Inicia sesión para conectar de forma remota sin IP pública.</string>
+    <string name="mobile_no_computers">Inicia sesión con la misma cuenta en el plugin de escritorio y activa el acceso remoto.</string>
+    <string name="mobile_computers_error">No se pudo actualizar la lista de ordenadores. Comprueba tu red.</string>
+    <string name="mobile_computer_online">En línea · Conectar</string>
+    <string name="mobile_computer_offline">Sin conexión</string>
+    <string name="mobile_wait_computer_approval">Conectando. Compara el código de seguridad y permite el acceso en el plugin de escritorio.</string>
+    <string name="mobile_verify_computer">Verificar código de seguridad del ordenador</string>
+    <string name="mobile_verify_computer_help">Compara este código con el del plugin de escritorio. Si coinciden, conecta y permite este teléfono en el ordenador. Los teléfonos ya autorizados pueden reconectarse directamente.</string>
+    <string name="mobile_security_code_matches">Coinciden, conectar</string>
+    <string name="mobile_connection_help">Ayuda para conexión LAN y remota</string>
+    <string name="mobile_hide_help">Ocultar ayuda de conexión</string>
+    <string name="mobile_connection_details">Remota: inicia sesión con la misma cuenta en ambos dispositivos y selecciona un ordenador en línea arriba. Compara el código de seguridad y autoriza el primer acceso en el plugin de escritorio. No hace falta IP pública, reenvío de puertos ni VPN; mantén el ordenador encendido y conectado.\n\nLAN: conecta ambos dispositivos a la misma red y genera un código QR o enlace de emparejamiento en el plugin DSH Go-workspace del escritorio. Los enlaces de emparejamiento son de un solo uso; genera uno nuevo si caduca.</string>
+    <string name="mobile_pairing_key">Enlace o clave de emparejamiento</string>
+    <string name="mobile_gateway_address">Dirección HTTPS de DSHarness Go</string>
+</resources>

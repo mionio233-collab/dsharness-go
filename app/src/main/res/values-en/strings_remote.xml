@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="approval_already_resolved">This approval has ended. Status refreshed; this submission could not be confirmed.</string>
+    <string name="approval_refresh_failed">Decision submitted. Status refresh failed; checking again.</string>
+    <string name="approval_connection_failed">Approval connection interrupted. Submission is unconfirmed. Check the computer connection and try again.</string>
+    <string name="remote_sync_title">Syncing computer conversations</string>
+    <string name="remote_sync_progress">Synced %1$d / %2$d conversations · %3$d%%</string>
+    <string name="remote_edit_notice">Editing creates a new conversation branch and keeps the original</string>
+    <string name="remote_process">Reasoning and process</string>
+    <string name="remote_process_running">Reasoning and process · Running</string>
+    <string name="remote_image_loading">Loading image…</string>
+    <string name="remote_image">Conversation image</string>
+    <string name="remote_image_failed">Image failed to load. Refresh to retry.</string>
+    <string name="remote_file_transferring">Transferring to phone…</string>
+    <string name="remote_file_transferring_progress">Transferring to phone… %1$d%%</string>
+    <string name="remote_file_open_failed">Could not open it. Confirm the computer still has the file and the phone has a compatible app.</string>
+    <string name="remote_file_open">Transfer and open on this phone</string>
+    <string name="remote_file_kind">File</string>
+    <string name="remote_sync_failed">%1$d conversations failed to sync. Refresh to retry.</string>
+</resources>

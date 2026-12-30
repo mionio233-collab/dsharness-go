@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_appearance">外観とLiquid Glass</string>
+    <string name="settings_appearance_hint">Liquid Glass・クラシックミニマル・ダークモード・Slim Mode</string>
+    <string name="appearance_theme_style">テーマスタイル</string>
+    <string name="appearance_preset_glass">Liquid Glass</string>
+    <string name="appearance_preset_classic">クラシックミニマル</string>
+    <string name="appearance_color_mode">カラーモード</string>
+    <string name="appearance_mode_system">システムに従う</string>
+    <string name="appearance_mode_light">ライト</string>
+    <string name="appearance_mode_dark">ダーク</string>
+    <string name="appearance_glass_intensity">ガラス質感の強さ</string>
+    <string name="appearance_intensity_airy">クリア</string>
+    <string name="appearance_intensity_balanced">バランス</string>
+    <string name="appearance_intensity_frosted">高コントラストすりガラス</string>
+    <string name="appearance_slim_mode">スリム開発モード（Slim Mode）</string>
+    <string name="appearance_slim_mode_hint">デスクトップペット、Live2D、動く壁紙、非コア機能を非表示にし、コーディングとエージェント連携に集中します</string>
+    <string name="appearance_reduce_motion">視差効果を減らす</string>
+    <string name="appearance_reduce_motion_hint">スプリング拡大やレンズ移動のアニメーションをオフにし、穏やかなフェードに切り替えます</string>
+    <string name="appearance_reduce_transparency">透明度を下げる</string>
+    <string name="appearance_reduce_transparency_hint">背景の不透明度を上げて光学シェーダーをオフにし、屋外での視認性とバッテリー持ちを向上させます</string>
+    <string name="appearance_live_preview">Liquid Glass ライブプレビュー</string>
+    <string name="appearance_preview_hint">liquidglass.onemorethink.devとiOS 26の光学デザインに着想。押下時の膨張、液滴の融合、レンズ移動、スライド確認に対応</string>
+    <string name="workbench_title">ワークベンチ</string>
+    <string name="workbench_tab_quick">クイック</string>
+    <string name="workbench_tab_terminal">ターミナル</string>
+    <string name="workbench_tab_agents">タイムライン</string>
+    <string name="workbench_tab_plugins">プラグイン</string>
+    <string name="queue_add">キューに追加</string>
+    <string name="queue_chime_in">途中指示</string>
+    <string name="queue_pending_header">送信待機キュー（%1$d）</string>
+    <string name="timeline_title">実行タイムライン</string>
+    <string name="timeline_subagents">サブエージェント %1$d</string>
+    <string name="timeline_note_placeholder">実行中のエージェントへメモや追加指示を送る…</string>
+    <string name="terminal_title">セッションターミナル</string>
+    <string name="terminal_input_hint">コマンドを入力（例：ls、pwd、git status）</string>
+    <string name="terminal_new_tab">新規タブ</string>
+    <string name="share_snapshot">共有スナップショットを作成</string>
+    <string name="import_deepseek_chat">DeepSeekチャットをインポート</string>
+    <string name="workspace_pin">ワークスペースをピン留め</string>
+    <string name="workspace_unpin">ピン留めを解除</string>
+    <string name="slide_confirm_full_access">スライドしてフルアクセス実行を承認</string>
+</resources>

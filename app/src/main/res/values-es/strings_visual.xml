@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="visual_title">Respaldo visual opcional</string>
+    <string name="visual_help">De forma predeterminada solo se leen nodos de accesibilidad. Al activar el modo visual y otorgar el permiso del sistema, la IA solo captura la pantalla cuando solicita observación visual y envía una imagen temporal a tu proveedor local actual, nunca de forma continua. Se bloquean pantallas de inicio de sesión, contraseñas, códigos OTP, pagos y pantallas protegidas o ambiguas. Las imágenes no se guardan en el historial ni en exportaciones. Al terminar, detener, bloquear la pantalla o revocar el permiso, la sesión finaliza y requerirá autorización nueva. Completa manualmente los elementos puramente gráficos cuando no haya acciones semánticas seguras.</string>
+    <string name="visual_need_phone_consent">Activa primero el control del teléfono en el panel de conversación con permiso Acceso completo o Automático y un proveedor compatible con OpenAI.</string>
+    <string name="visual_enabled">Observación visual autorizada · en espera de solicitud</string>
+    <string name="visual_disabled">Observación visual desactivada · solo accesibilidad</string>
+    <string name="visual_enable_action">Autorizar esta sesión visual</string>
+    <string-array name="phone_observation_modes">
+        <item>Accesibilidad</item>
+        <item>Visual</item>
+        <item>Híbrido</item>
+    </string-array>
+</resources>

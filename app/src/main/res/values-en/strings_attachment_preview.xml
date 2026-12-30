@@ -1,0 +1,9 @@
+<resources>
+    <string name="phone_control_ready">Phone control: ready</string>
+    <string name="phone_control_not_ready">Phone control: not ready</string>
+    <string name="phone_control_authorized">Phone control: authorized</string>
+    <string name="phone_control_unauthorized">Phone control: not authorized</string>
+    <string name="attachment_image_preview">Image: %1$s, tap to enlarge</string>
+    <string name="attachment_preview_close">Close image preview</string>
+    <string name="attachment_preview_unavailable">Image preview unavailable: %1$s</string>
+</resources>

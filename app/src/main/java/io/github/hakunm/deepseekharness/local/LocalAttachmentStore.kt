@@ -24,16 +24,30 @@ class LocalAttachmentStore(context: Context) {
     private val resolver = appContext.contentResolver
     private val directory = File(appContext.filesDir, DIRECTORY_NAME).apply { mkdirs() }
 
-    /** Downloads an assistant-provided HTTPS image once and persists it locally. */
+    /** Downloads an assistant-provided HTTPS image or decodes a `data:image/...;base64,...` URI once and persists it locally. */
     suspend fun saveRemoteImage(url: String, requestedName: String? = null): LocalAttachment = withContext(Dispatchers.IO) {
+        if (url.startsWith("data:image/", ignoreCase = true)) {
+            val decoded = io.github.hakunm.deepseekharness.ui.decodeDataUriImageBytes(url)
+                ?: error("Invalid base64 image data URI")
+            return@withContext saveGeneratedImage(decoded.first, requestedName)
+        }
         require(url.startsWith("https://")) { "Only HTTPS image URLs are supported" }
         val id = UUID.nameUUIDFromBytes(url.toByteArray(Charsets.UTF_8)).toString()
         val existing = File(directory, id)
         val extensionFor = { mime: String -> if (mime == "image/jpeg") "jpg" else mime.substringAfterLast('/').ifBlank { "png" } }
         if (existing.isFile && existing.length() in 1..MAX_BYTES_PER_ATTACHMENT) {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(existing.absolutePath, bounds)
+            val mime = bounds.outMimeType?.takeIf { it in PREVIEW_MIME_TYPES } ?: "image/png"
             val base = requestedName?.trim()?.replace(Regex("[^\\p{L}\\p{N}._ -]"), "_")?.trim().orEmpty()
                 .ifBlank { "generated-$id" }
-            return@withContext LocalAttachment(id, if (base.contains('.')) base else "$base.png", "image/png", existing.length(), existing.absolutePath)
+            return@withContext LocalAttachment(
+                id,
+                if (base.contains('.')) base else "$base.${extensionFor(mime)}",
+                mime,
+                existing.length(),
+                existing.absolutePath,
+            )
         }
         val client = okhttp3.OkHttpClient.Builder().connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build()
@@ -47,11 +61,32 @@ class LocalAttachmentStore(context: Context) {
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             val mime = bounds.outMimeType
             require(mime in PREVIEW_MIME_TYPES) { "Remote response is not a supported image" }
-            existing.writeBytes(bytes)
+            SafeFileImporter.writeBytesAtomically(existing, bytes)
             val base = requestedName?.trim()?.replace(Regex("[^\\p{L}\\p{N}._ -]"), "_")?.trim().orEmpty()
                 .ifBlank { "generated-$id" }
             LocalAttachment(id, if (base.contains('.')) base else "$base.${extensionFor(mime)}", mime, existing.length(), existing.absolutePath)
         }
+    }
+
+    /** Auto-copies a generated attachment into the active workspace directory atomically without overwriting existing files/dirs. */
+    suspend fun copyToWorkspace(attachment: LocalAttachment, workspaceDir: File): LocalAttachment = withContext(Dispatchers.IO) {
+        val src = File(attachment.localPath)
+        if (!src.isFile) return@withContext attachment
+        workspaceDir.mkdirs()
+        val ext = attachment.name.substringAfterLast('.', "png").lowercase().take(6).ifBlank { "png" }
+        val base = attachment.name.substringBeforeLast('.')
+            .replace(Regex("[^\\p{L}\\p{N}._-]"), "_")
+            .take(64)
+            .ifBlank { "generated-${System.currentTimeMillis()}" }
+        runCatching {
+            val result = SafeFileImporter.importFile(
+                source = src,
+                destDir = workspaceDir,
+                preferredFileName = "$base.$ext",
+                policy = SafeFileImportPolicy.SAVE_AS_UNIQUE_COPY,
+            )
+            attachment.copy(workspacePath = result.destination.parentFile?.absolutePath ?: workspaceDir.absolutePath)
+        }.getOrDefault(attachment)
     }
 
     /** Persists generated image bytes using a user/model supplied name when available. */
@@ -67,7 +102,7 @@ class LocalAttachmentStore(context: Context) {
         val safeName = requestedName.orEmpty().trim().replace(Regex("[^\\p{L}\\p{N}._ -]"), "_")
             .trim().take(120).ifBlank { "generated-$id" }
         val file = File(directory, id)
-        file.writeBytes(bytes)
+        SafeFileImporter.writeBytesAtomically(file, bytes)
         LocalAttachment(id, if (safeName.substringAfterLast('.', "").equals(extension, true)) safeName else "$safeName.$extension",
             bounds.outMimeType, file.length(), file.absolutePath)
     }
@@ -82,7 +117,7 @@ class LocalAttachmentStore(context: Context) {
                 .trim().take(120).ifBlank { "generated-$id" }
             // Keep the extension on disk so the system player resolves the MIME type when opened.
             val file = File(directory, "$id.${extension.filter(Char::isLetterOrDigit).take(8)}")
-            file.writeBytes(bytes)
+            SafeFileImporter.writeBytesAtomically(file, bytes)
             LocalAttachment(id, if (safeName.substringAfterLast('.', "").equals(extension, true)) safeName else "$safeName.$extension",
                 mimeType, file.length(), file.absolutePath)
         }
