@@ -1098,7 +1098,7 @@ private struct AsyncWorkspaceThumbnailView: View {
     @State private var loadedImage: UIImage?
 
     var body: some View {
-        let displayImage = loadedImage ?? DshThumbnailCache.shared.cachedThumbnail(forKey: cacheKey, maxPixelSize: 120)
+        let displayImage = loadedImage ?? MediaAssetCache.shared.cachedThumbnail(forKey: cacheKey, maxPixelSize: 120)
         Group {
             if let displayImage {
                 Image(uiImage: displayImage)
@@ -1119,14 +1119,14 @@ private struct AsyncWorkspaceThumbnailView: View {
             }
         }
         .task(id: cacheKey) {
-            if let cached = DshThumbnailCache.shared.cachedThumbnail(forKey: cacheKey, maxPixelSize: 120) {
+            if let cached = MediaAssetCache.shared.cachedThumbnail(forKey: cacheKey, maxPixelSize: 120) {
                 loadedImage = cached
                 return
             }
             guard let ctx = store.resolveLocalThumbnailContext(relativePath: relativePath, folderId: folderId) else {
                 return
             }
-            let thumb = await DshThumbnailCache.shared.thumbnailAsync(
+            let thumb = await MediaAssetCache.shared.loadThumbnailAsync(
                 forURL: ctx.fileURL,
                 scopeRoot: ctx.scopeRoot,
                 isSecurityScoped: ctx.isScoped,

@@ -51,26 +51,38 @@ struct ChatMessageRow: View {
                     HStack(spacing: 8) {
                         ForEach(message.attachments) { att in
                             #if canImport(UIKit)
-                            if att.isImage, let uiImg = DshThumbnailCache.shared.thumbnail(forPath: att.resolvedLocalPath, maxPixelSize: 320) {
-                                Button {
-                                    onOpenFile(
-                                        DeliveredFile(
-                                            name: att.name,
-                                            relativePath: att.name,
-                                            sizeBytes: att.sizeBytes,
-                                            kind: .image,
-                                            localURLString: att.resolvedLocalURL.absoluteString
+                            if att.isImage, !att.resolvedLocalPath.isEmpty {
+                                DshCachedThumbnail(
+                                    source: .path(att.resolvedLocalPath),
+                                    maxPixelSize: 320
+                                ) { uiImg in
+                                    Button {
+                                        onOpenFile(
+                                            DeliveredFile(
+                                                name: att.name,
+                                                relativePath: att.name,
+                                                sizeBytes: att.sizeBytes,
+                                                kind: .image,
+                                                localURLString: att.resolvedLocalURL.absoluteString
+                                            )
                                         )
-                                    )
-                                } label: {
-                                    Image(uiImage: uiImg)
-                                        .resizable()
-                                        .scaledToFill()
-                                        .frame(width: 96, height: 96)
-                                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                                        .shadow(color: .black.opacity(dark ? 0.30 : 0.08), radius: 8, y: 2)
+                                    } label: {
+                                        Image(uiImage: uiImg)
+                                            .resizable()
+                                            .scaledToFill()
+                                            .frame(width: 96, height: 96)
+                                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                            .shadow(color: .black.opacity(dark ? 0.30 : 0.08), radius: 8, y: 2)
+                                    }
+                                    .buttonStyle(.plain)
+                                } placeholder: {
+                                    Label(att.name, systemImage: "doc.fill")
+                                        .font(.caption.weight(.medium))
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 8)
+                                        .dshGlassCard(cornerRadius: 14, theme: theme)
                                 }
-                                .buttonStyle(.plain)
                             } else {
                                 Label(att.name, systemImage: "doc.fill")
                                     .font(.caption)
@@ -518,13 +530,24 @@ struct ChatMessageRow: View {
     @ViewBuilder
     private func deliveryThumbnail(file: DeliveredFile, accentColor: Color) -> some View {
         #if canImport(UIKit)
-        if file.kind == .image, let u = file.resolvedLocalURL,
-           let ui = DshThumbnailCache.shared.thumbnail(forPath: u.path, maxPixelSize: 140) {
-            Image(uiImage: ui)
-                .resizable()
-                .scaledToFill()
-                .frame(width: 40, height: 40)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        if file.kind == .image, let u = file.resolvedLocalURL {
+            let tint = tintColor(for: file, fallback: accentColor)
+            DshCachedThumbnail(
+                source: .path(u.path),
+                maxPixelSize: 140
+            ) { ui in
+                Image(uiImage: ui)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 40, height: 40)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            } placeholder: {
+                Image(systemName: iconName(for: file))
+                    .font(.title3)
+                    .foregroundStyle(tint)
+                    .frame(width: 40, height: 40)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(tint.opacity(0.13)))
+            }
         } else {
             let tint = tintColor(for: file, fallback: accentColor)
             Image(systemName: iconName(for: file))

@@ -1152,334 +1152,6 @@ private struct PluginDetailSheet: View {
 ///    by keying caches with short asset IDs or off-main SHA-256 content digests (zero collisions!).
 /// 2. Eliminates `CA::Render::copy_image -> WebPReadPlugin` repeated sub-image decompression (86.8% of app CPU samples)
 ///    by pre-rendering static images and cropped sprite frames ONCE off `@MainActor` into concrete GPU-native
-///    BGRA8888 `CGContext` bitmaps sized to display pixels, strictly bounded by a byte-cost `NSCache` with automatic
-///    memory-warning eviction.
-@MainActor
-final class Base64ImageCache {
-    static let shared = Base64ImageCache()
-
-    final class SpriteFrameAtlas: NSObject {
-        let frames: [UIImage]
-        let byteCost: Int
-        init(frames: [UIImage], byteCost: Int) {
-            self.frames = frames
-            self.byteCost = byteCost
-        }
-    }
-
-    private let imageCache = NSCache<NSString, UIImage>()
-    private let spriteCache = NSCache<NSString, SpriteFrameAtlas>()
-    private var latestImageKeyByLogicalKey: [String: String] = [:]
-    private var latestSpriteKeyByLogicalKey: [String: String] = [:]
-    private var inFlightImages: [String: Task<UIImage?, Never>] = [:]
-    private var inFlightSprites: [String: Task<[UIImage], Never>] = [:]
-    nonisolated(unsafe) private var memoryWarningObserver: NSObjectProtocol?
-
-    init() {
-        // Strict pixel-byte caps so continuous browsing never climbs in memory.
-        imageCache.totalCostLimit = 24 * 1024 * 1024 // 24 MiB
-        imageCache.countLimit = 48
-        spriteCache.totalCostLimit = 48 * 1024 * 1024
-        spriteCache.countLimit = 24
-
-        #if canImport(UIKit)
-        memoryWarningObserver = NotificationCenter.default.addObserver(
-            forName: UIApplication.didReceiveMemoryWarningNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.evictAll()
-                PetPackCache.shared.prebakedAnims.removeAllObjects()
-            }
-        }
-        #endif
-    }
-
-    deinit {
-        if let obs = memoryWarningObserver {
-            NotificationCenter.default.removeObserver(obs)
-        }
-    }
-
-    func evictAll() {
-        imageCache.removeAllObjects()
-        spriteCache.removeAllObjects()
-        latestImageKeyByLogicalKey.removeAll()
-        latestSpriteKeyByLogicalKey.removeAll()
-    }
-
-    /// Evicts cached artwork associated with a replaced/updated plugin ID so same-version updates never show stale artwork.
-    func invalidatePluginAssets(pluginId: String) {
-        let token = "|\(pluginId)|"
-        let imgKeys = latestImageKeyByLogicalKey.keys.filter { $0.contains(token) }
-        for k in imgKeys {
-            if let resolved = latestImageKeyByLogicalKey.removeValue(forKey: k) {
-                imageCache.removeObject(forKey: resolved as NSString)
-            }
-        }
-        let sprKeys = latestSpriteKeyByLogicalKey.keys.filter { $0.contains(token) }
-        for k in sprKeys {
-            if let resolved = latestSpriteKeyByLogicalKey.removeValue(forKey: k) {
-                spriteCache.removeObject(forKey: resolved as NSString)
-            }
-        }
-    }
-
-    /// Computes a collision-free SHA-256 content key off the main thread without calling O(N) `String.count`.
-    nonisolated static func contentDigestKey(for base64: String, namespace: String) -> String {
-        let digest = SHA256.hash(data: Data(base64.utf8))
-        let hex = digest.prefix(16).map { String(format: "%02x", $0) }.joined()
-        return "\(namespace)|\(hex)"
-    }
-
-    /// Synchronous O(1) cache lookup by short logical key (zero string scanning on main thread).
-    func cachedImage(forKey key: String) -> UIImage? {
-        if let resolved = latestImageKeyByLogicalKey[key],
-           let hit = imageCache.object(forKey: resolved as NSString) {
-            return hit
-        }
-        return imageCache.object(forKey: key as NSString)
-    }
-
-    /// Synchronous O(1) pre-baked sprite frame array lookup by short logical key.
-    func cachedSpriteFrames(forKey key: String) -> [UIImage]? {
-        if let resolved = latestSpriteKeyByLogicalKey[key],
-           let hit = spriteCache.object(forKey: resolved as NSString) {
-            return hit.frames
-        }
-        return spriteCache.object(forKey: key as NSString)?.frames
-    }
-
-    /// Synchronous lookup incorporating full content digest so same explicit `assetKey` with updated image bytes
-    /// ALWAYS returns the newly decoded concrete bitmap instead of a stale cached image.
-    func image(for base64: String?, assetKey: String? = nil, maxPixelEdge: Int = 960) -> UIImage? {
-        guard let base64, !base64.isEmpty else { return nil }
-        let logical = assetKey.map { "\($0)|p\(maxPixelEdge)" }
-        let contentKey = Self.contentDigestKey(for: base64, namespace: logical ?? "img-\(maxPixelEdge)")
-        if let hit = imageCache.object(forKey: contentKey as NSString) {
-            if let logical { latestImageKeyByLogicalKey[logical] = contentKey }
-            return hit
-        }
-        guard let concrete = Self.decodeConcreteBitmap(base64: base64, maxPixelEdge: maxPixelEdge) else {
-            return nil
-        }
-        let cost = Self.pixelByteCost(of: concrete)
-        imageCache.setObject(concrete, forKey: contentKey as NSString, cost: cost)
-        if let logical { latestImageKeyByLogicalKey[logical] = contentKey }
-        return concrete
-    }
-
-    /// Asynchronous off-main-thread static image decoding & concrete BGRA8888 baking with in-flight coalescing.
-    /// Always incorporates a background SHA-256 content hash so replacing a same-version plugin image under
-    /// the exact same logical `assetKey` NEVER returns the stale old bitmap!
-    func loadImageAsync(assetKey: String?, base64: String, maxPixelEdge: Int = 960) async -> UIImage? {
-        let logicalKey = assetKey.map { "\($0)|p\(maxPixelEdge)" }
-        let contentKey = await Task.detached(priority: .userInitiated) {
-            Self.contentDigestKey(for: base64, namespace: logicalKey ?? "img-\(maxPixelEdge)")
-        }.value
-
-        if let hit = imageCache.object(forKey: contentKey as NSString) {
-            if let logicalKey { latestImageKeyByLogicalKey[logicalKey] = contentKey }
-            return hit
-        }
-        if let inFlight = inFlightImages[contentKey] {
-            return await inFlight.value
-        }
-        let task = Task.detached(priority: .userInitiated) { () -> UIImage? in
-            Self.decodeConcreteBitmap(base64: base64, maxPixelEdge: maxPixelEdge)
-        }
-        inFlightImages[contentKey] = task
-        let img = await task.value
-        inFlightImages.removeValue(forKey: contentKey)
-        if let img {
-            imageCache.setObject(img, forKey: contentKey as NSString, cost: Self.pixelByteCost(of: img))
-            if let logicalKey { latestImageKeyByLogicalKey[logicalKey] = contentKey }
-        }
-        return img
-    }
-
-    /// Asynchronous off-main-thread spritesheet decode + concrete per-frame BGRA8888 baking.
-    /// Incorporates background SHA-256 content hash so same-version sprite replacements never collide with old frames!
-    func loadSpriteFramesAsync(
-        assetKey: String?,
-        base64: String,
-        columns: Int,
-        rows: Int,
-        fixedRow: Int?,
-        frameCount: Int,
-        targetPixelSize: Int,
-        interpolation: CGInterpolationQuality = .medium
-    ) async -> [UIImage] {
-        let safeCols = max(1, columns)
-        let safeRows = max(1, rows)
-        let safePx = max(32, min(512, targetPixelSize))
-        let logicalKey = assetKey.map { "\($0)|\(safeCols)x\(safeRows)|r\(fixedRow ?? -1)|n\(frameCount)|px\(safePx)" }
-        let contentKey = await Task.detached(priority: .userInitiated) {
-            Self.contentDigestKey(
-                for: base64,
-                namespace: logicalKey ?? "spr-\(safeCols)x\(safeRows)-r\(fixedRow ?? -1)-n\(frameCount)-px\(safePx)"
-            )
-        }.value
-
-        if let hit = spriteCache.object(forKey: contentKey as NSString) {
-            if let logicalKey { latestSpriteKeyByLogicalKey[logicalKey] = contentKey }
-            return hit.frames
-        }
-        if let inFlight = inFlightSprites[contentKey] {
-            return await inFlight.value
-        }
-
-        let task = Task.detached(priority: .userInitiated) { () -> [UIImage] in
-            Self.bakeConcreteSpriteFrames(
-                base64: base64,
-                columns: safeCols,
-                rows: safeRows,
-                fixedRow: fixedRow,
-                frameCount: frameCount,
-                targetPixelSize: safePx,
-                interpolation: interpolation
-            )
-        }
-        inFlightSprites[contentKey] = task
-        let frames = await task.value
-        inFlightSprites.removeValue(forKey: contentKey)
-        if !frames.isEmpty {
-            let totalCost = frames.reduce(0) { $0 + Self.pixelByteCost(of: $1) }
-            spriteCache.setObject(SpriteFrameAtlas(frames: frames, byteCost: totalCost), forKey: contentKey as NSString, cost: totalCost)
-            if let logicalKey { latestSpriteKeyByLogicalKey[logicalKey] = contentKey }
-        }
-        return frames
-    }
-
-    nonisolated private static func stripDataURLPrefix(_ base64: String) -> String {
-        // Check only the first 64 bytes for a data URL comma so we never scan multi-MB strings.
-        let prefixSlice = base64.utf8.prefix(64)
-        if let commaOffset = prefixSlice.firstIndex(of: UInt8(ascii: ",")) {
-            let nextIdx = base64.utf8.index(after: commaOffset)
-            return String(base64[nextIdx...])
-        }
-        return base64
-    }
-
-    nonisolated private static func decodeRawImageData(base64: String) -> Data? {
-        let clean = stripDataURLPrefix(base64)
-        return Data(base64Encoded: clean, options: .ignoreUnknownCharacters)
-    }
-
-    /// Decodes compressed WebP/PNG/JPEG data and renders into a concrete BGRA8888 bitmap at display size.
-    nonisolated static func decodeConcreteBitmap(base64: String, maxPixelEdge: Int) -> UIImage? {
-        guard let data = decodeRawImageData(base64: base64) else { return nil }
-        return decodeConcreteBitmap(data: data, maxPixelEdge: maxPixelEdge)
-    }
-
-    nonisolated static func decodeConcreteBitmap(data: Data, maxPixelEdge: Int) -> UIImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(32, maxPixelEdge),
-            kCGImageSourceShouldCacheImmediately: true,
-        ]
-        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-                ?? CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else {
-            return nil
-        }
-        guard let baked = renderConcreteBGRA(cg, targetWidth: cg.width, targetHeight: cg.height, interpolation: .high) else {
-            return UIImage(cgImage: cg)
-        }
-        return UIImage(cgImage: baked)
-    }
-
-    nonisolated private static func bakeConcreteSpriteFrames(
-        base64: String,
-        columns: Int,
-        rows: Int,
-        fixedRow: Int?,
-        frameCount: Int,
-        targetPixelSize: Int,
-        interpolation: CGInterpolationQuality
-    ) -> [UIImage] {
-        guard let data = decodeRawImageData(base64: base64),
-              let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let fullCG = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else {
-            return []
-        }
-        // Force-decode the source sheet ONCE into an in-memory BGRA bitmap before cropping cells,
-        // so cropping N frames never re-invokes WebPReadPlugin N times!
-        let decodedAtlas = renderConcreteBGRA(fullCG, targetWidth: fullCG.width, targetHeight: fullCG.height, interpolation: .none) ?? fullCG
-
-        let cellW = decodedAtlas.width / columns
-        let cellH = decodedAtlas.height / rows
-        guard cellW > 0, cellH > 0 else { return [] }
-
-        let totalSlots: Int
-        if fixedRow != nil {
-            totalSlots = max(1, min(columns, frameCount > 0 ? frameCount : columns))
-        } else {
-            let maxCells = columns * rows
-            totalSlots = max(1, min(maxCells, frameCount > 0 ? frameCount : maxCells))
-        }
-
-        // Compute concrete display pixel dimensions preserving aspect ratio
-        let scaleFactor = min(1.0, Double(targetPixelSize) / Double(max(cellW, cellH)))
-        let outW = max(1, Int((Double(cellW) * scaleFactor).rounded()))
-        let outH = max(1, Int((Double(cellH) * scaleFactor).rounded()))
-
-        var bakedFrames: [UIImage] = []
-        bakedFrames.reserveCapacity(totalSlots)
-
-        for idx in 0..<totalSlots {
-            let col: Int
-            let row: Int
-            if let r = fixedRow {
-                col = idx % columns
-                row = min(r, rows - 1)
-            } else {
-                col = idx % columns
-                row = idx / columns
-            }
-            let cropRect = CGRect(x: col * cellW, y: row * cellH, width: cellW, height: cellH)
-            guard let sub = decodedAtlas.cropping(to: cropRect),
-                  let concrete = renderConcreteBGRA(sub, targetWidth: outW, targetHeight: outH, interpolation: interpolation) else {
-                continue
-            }
-            bakedFrames.append(UIImage(cgImage: concrete))
-        }
-        return bakedFrames
-    }
-
-    nonisolated static func renderConcreteBGRA(
-        _ image: CGImage,
-        targetWidth: Int,
-        targetHeight: Int,
-        interpolation: CGInterpolationQuality
-    ) -> CGImage? {
-        guard targetWidth > 0, targetHeight > 0 else { return nil }
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
-        guard let ctx = CGContext(
-            data: nil,
-            width: targetWidth,
-            height: targetHeight,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: colorSpace,
-            bitmapInfo: bitmapInfo
-        ) else {
-            return nil
-        }
-        ctx.interpolationQuality = interpolation
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
-        return ctx.makeImage()
-    }
-
-    nonisolated private static func pixelByteCost(of image: UIImage) -> Int {
-        guard let cg = image.cgImage else { return 64 * 1024 }
-        return max(4096, cg.bytesPerRow * cg.height)
-    }
-}
-
 /// Asynchronous concrete-bitmap image view for Base64 plugin backgrounds & static pets (zero main-thread decoding).
 struct AsyncBase64BannerImageView: View {
     let assetKey: String
@@ -1490,7 +1162,7 @@ struct AsyncBase64BannerImageView: View {
     @State private var decodedImage: UIImage?
 
     var body: some View {
-        let effective = decodedImage ?? Base64ImageCache.shared.cachedImage(forKey: "\(assetKey)|p\(maxPixelEdge)")
+        let effective = decodedImage ?? MediaAssetCache.shared.cachedImage(forKey: "\(assetKey)|p\(maxPixelEdge)")
         Group {
             if let effective {
                 if contentMode == .fill {
@@ -1511,11 +1183,11 @@ struct AsyncBase64BannerImageView: View {
             }
         }
         .task(id: "\(assetKey)|p\(maxPixelEdge)") {
-            if let hit = Base64ImageCache.shared.cachedImage(forKey: "\(assetKey)|p\(maxPixelEdge)") {
+            if let hit = MediaAssetCache.shared.cachedImage(forKey: "\(assetKey)|p\(maxPixelEdge)") {
                 decodedImage = hit
                 return
             }
-            decodedImage = await Base64ImageCache.shared.loadImageAsync(
+            decodedImage = await MediaAssetCache.shared.loadBase64ImageAsync(
                 assetKey: assetKey,
                 base64: base64,
                 maxPixelEdge: maxPixelEdge
@@ -1574,7 +1246,7 @@ struct ThinkingStatusSpriteView: View {
         .task(id: loadTaskId) {
             guard thinking.columns > 0, thinking.rows > 0, !thinking.imageBase64.isEmpty else { return }
             let count = max(thinking.frameDurations.count, thinking.columns * thinking.rows)
-            frames = await Base64ImageCache.shared.loadSpriteFramesAsync(
+            frames = await MediaAssetCache.shared.loadSpriteFramesAsync(
                 assetKey: assetKey,
                 base64: thinking.imageBase64,
                 columns: thinking.columns,
@@ -1637,7 +1309,7 @@ struct Base64SpriteFrameView: View {
         .task(id: loadTaskId) {
             guard columns > 0, rows > 0, !base64.isEmpty else { return }
             let count = max(frameDurations.count, rowIndex != nil ? columns : columns * rows)
-            frames = await Base64ImageCache.shared.loadSpriteFramesAsync(
+            frames = await MediaAssetCache.shared.loadSpriteFramesAsync(
                 assetKey: assetKey,
                 base64: base64,
                 columns: columns,
@@ -1694,99 +1366,6 @@ struct PetFourStatePreviewStrip: View {
     }
 }
 
-private struct PetPackSpec: Decodable {
-    struct AnimFrame: Decodable {
-        let i: Int
-        let ms: Int
-    }
-    struct AnimSpec: Decodable {
-        let sheet: String
-        let frameW: Int
-        let frameH: Int
-        let cols: Int
-        let frames: [AnimFrame]
-    }
-    let animations: [String: AnimSpec]
-}
-
-@MainActor
-private final class PetPackCache {
-    static let shared = PetPackCache()
-    final class PrebakedAnimation: Sendable {
-        nonisolated init(frames: [UIImage], durations: [Int], totalMs: Int) {
-            self.frames = frames
-            self.durations = durations
-            self.totalMs = totalMs
-        }
-        let frames: [UIImage]
-        let durations: [Int]
-        let totalMs: Int
-    }
-
-    let prebakedAnims = NSCache<NSString, PrebakedAnimation>()
-    private var inFlight: [String: Task<PrebakedAnimation?, Never>] = [:]
-
-    /// O(1) main-thread RAM hit (never touches disk or decodes PNGs on `@MainActor`).
-    func cachedAnimation(packAsset: String, spriteName: String) -> PrebakedAnimation? {
-        prebakedAnims.object(forKey: "\(packAsset)/\(spriteName)" as NSString)
-    }
-
-    /// Loads `pack.json` and bakes concrete BGRA pixel frames off `@MainActor` with in-flight coalescing.
-    func loadAnimationAsync(packAsset: String, spriteName: String) async -> PrebakedAnimation? {
-        let key = "\(packAsset)/\(spriteName)"
-        if let hit = prebakedAnims.object(forKey: key as NSString) { return hit }
-        if let existing = inFlight[key] { return await existing.value }
-
-        let task = Task.detached(priority: .userInitiated) { () -> PrebakedAnimation? in
-            Self.bakeSyncOffMain(packAsset: packAsset, spriteName: spriteName)
-        }
-        inFlight[key] = task
-        let result = await task.value
-        inFlight.removeValue(forKey: key)
-        if let result {
-            prebakedAnims.setObject(result, forKey: key as NSString)
-        }
-        return result
-    }
-
-    nonisolated private static func bakeSyncOffMain(packAsset: String, spriteName: String) -> PrebakedAnimation? {
-        guard let url = Bundle.main.url(forResource: "pack", withExtension: "json", subdirectory: "Pets/\(packAsset)"),
-              let data = try? Data(contentsOf: url),
-              let pack = try? JSONDecoder().decode(PetPackSpec.self, from: data),
-              let anim = pack.animations[spriteName] ?? pack.animations["idle"],
-              !anim.frames.isEmpty, anim.cols > 0, anim.frameW > 0, anim.frameH > 0 else {
-            return nil
-        }
-        let baseName = (anim.sheet as NSString).deletingPathExtension
-        let ext = (anim.sheet as NSString).pathExtension.isEmpty ? "png" : (anim.sheet as NSString).pathExtension
-        guard let sheetURL = Bundle.main.url(forResource: baseName, withExtension: ext, subdirectory: "Pets/\(packAsset)"),
-              let img = UIImage(contentsOfFile: sheetURL.path),
-              let rawCG = img.cgImage else {
-            return nil
-        }
-        let cg = Base64ImageCache.renderConcreteBGRA(rawCG, targetWidth: rawCG.width, targetHeight: rawCG.height, interpolation: .none) ?? rawCG
-
-        var baked: [UIImage] = []
-        var durations: [Int] = []
-        baked.reserveCapacity(anim.frames.count)
-        durations.reserveCapacity(anim.frames.count)
-
-        for f in anim.frames {
-            let col = f.i % anim.cols
-            let row = f.i / anim.cols
-            let rect = CGRect(x: col * anim.frameW, y: row * anim.frameH, width: anim.frameW, height: anim.frameH)
-            if let sub = cg.cropping(to: rect),
-               let concrete = Base64ImageCache.renderConcreteBGRA(sub, targetWidth: anim.frameW, targetHeight: anim.frameH, interpolation: .none) {
-                baked.append(UIImage(cgImage: concrete))
-                durations.append(max(16, f.ms))
-            }
-        }
-        guard !baked.isEmpty else { return nil }
-        let total = max(1, durations.reduce(0, +))
-        return PrebakedAnimation(frames: baked, durations: durations, totalMs: total)
-    }
-}
-
 /// Slices 2D PNG pixel sprite grids ONCE off `@MainActor` into concrete BGRA bitmaps, pauses offscreen
 /// & while scrolling, and renders with nearest-neighbor pixel crispness matching Android `DshPetPackEngine.kt`.
 struct PixelSpriteAnimatorView: View {
@@ -1796,11 +1375,11 @@ struct PixelSpriteAnimatorView: View {
 
     @Environment(\.dshPauseSpriteAnimations) private var pauseFromScroll
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var loadedAnim: PetPackCache.PrebakedAnimation?
+    @State private var loadedAnim: MediaAssetCache.PrebakedPetAnimation?
     @State private var isVisible = false
 
     var body: some View {
-        let anim = loadedAnim ?? PetPackCache.shared.cachedAnimation(packAsset: packAsset, spriteName: spriteName)
+        let anim = loadedAnim ?? MediaAssetCache.shared.cachedPetAnimation(packAsset: packAsset, spriteName: spriteName)
         let shouldPause = !isVisible || pauseFromScroll || reduceMotion || (anim?.frames.count ?? 0) <= 1
 
         TimelineView(.animation(minimumInterval: 0.08, paused: shouldPause)) { timeline in
@@ -1828,11 +1407,11 @@ struct PixelSpriteAnimatorView: View {
         .onAppear { isVisible = true }
         .onDisappear { isVisible = false }
         .task(id: "\(packAsset)/\(spriteName)") {
-            if let hit = PetPackCache.shared.cachedAnimation(packAsset: packAsset, spriteName: spriteName) {
+            if let hit = MediaAssetCache.shared.cachedPetAnimation(packAsset: packAsset, spriteName: spriteName) {
                 loadedAnim = hit
                 return
             }
-            loadedAnim = await PetPackCache.shared.loadAnimationAsync(packAsset: packAsset, spriteName: spriteName)
+            loadedAnim = await MediaAssetCache.shared.loadPetAnimationAsync(packAsset: packAsset, spriteName: spriteName)
         }
     }
 }

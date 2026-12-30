@@ -1042,78 +1042,6 @@ private struct CodeBlockCard: View {
 
 #if canImport(UIKit)
 /// Thread-safe memory + persistent disk cache for Markdown remote/base64 generated images so signed
-/// image URLs remain visible offline even after remote links expire.
-private final class DshRemoteImageCache: @unchecked Sendable {
-    static let shared = DshRemoteImageCache()
-    private let memCache: NSCache<NSString, UIImage> = {
-        let c = NSCache<NSString, UIImage>()
-        c.countLimit = 40
-        c.totalCostLimit = 48 * 1024 * 1024
-        return c
-    }()
-
-    private func cache(_ img: UIImage, key: NSString) {
-        guard let cg = img.cgImage else { return }
-        memCache.setObject(img, forKey: key, cost: cg.bytesPerRow * cg.height)
-    }
-
-    @MainActor
-    private func cacheDirectory() -> URL {
-        if let store = AppStore.sharedLiveInstance { return store.generatedImageCacheDirectoryURL() }
-        return URL.applicationSupportDirectory.appending(path: "DSHarnessGo/.generated-cache")
-    }
-
-    @MainActor
-    func cacheFileURL(for urlString: String) -> URL {
-        let fileName = LocalDeliveryExtractor.imageCacheFileName(for: urlString)
-        return cacheDirectory().appendingPathComponent(fileName)
-    }
-
-    func loadImage(for urlString: String) async throws -> (image: UIImage, data: Data, fileURL: URL) {
-        let key = urlString as NSString
-        let local = URL(string: urlString).flatMap { $0.isFileURL ? URL(fileURLWithPath: SandboxPathResolver.resolvePath($0.path)) : nil }
-        let diskURL = await cacheFileURL(for: urlString)
-        let source = local ?? diskURL
-        let diskData = try await Task.detached(priority: .utility) {
-            guard FileManager.default.fileExists(atPath: source.path) else { return Data?.none }
-            return try Data(contentsOf: source)
-        }.value
-        if let hit = memCache.object(forKey: key), let diskData { return (hit, diskData, source) }
-        if let diskData, let img = UIImage(data: diskData) {
-            cache(img, key: key)
-            return (img, diskData, source)
-        }
-        if local != nil { throw URLError(.cannotOpenFile) }
-
-        let data: Data
-        if urlString.hasPrefix("data:image/"), let comma = urlString.firstIndex(of: ",") {
-            let payload = String(urlString[urlString.index(after: comma)...])
-            guard let decoded = Data(base64Encoded: payload, options: .ignoreUnknownCharacters), !decoded.isEmpty else {
-                throw URLError(.cannotDecodeContentData)
-            }
-            data = decoded
-        } else if let remoteURL = URL(string: urlString), (remoteURL.scheme == "https" || remoteURL.scheme == "http") {
-            var req = URLRequest(url: remoteURL)
-            req.timeoutInterval = 35
-            let (fetched, resp) = try await URLSession.shared.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode), !fetched.isEmpty else {
-                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                throw NSError(domain: "DSHImage", code: code, userInfo: [NSLocalizedDescriptionKey: String(format: L10n.t("图片加载失败 (HTTP %@)", lang: AppStore.savedLanguage), "\(code)")])
-            }
-            data = fetched
-        } else {
-            throw URLError(.badURL)
-        }
-
-        guard let img = UIImage(data: data) else {
-            throw URLError(.cannotDecodeContentData)
-        }
-        try? data.write(to: diskURL, options: .atomic)
-        cache(img, key: key)
-        return (img, data, diskURL)
-    }
-}
-
 struct MarkdownGeneratedImageCard: View {
     @Environment(AppStore.self) private var store
     let alt: String
@@ -1263,7 +1191,7 @@ struct MarkdownGeneratedImageCard: View {
             isLoading = true
             defer { isLoading = false }
             do {
-                let res = try await DshRemoteImageCache.shared.loadImage(for: urlString)
+                let res = try await MediaAssetCache.shared.loadRemoteImage(for: urlString)
                 loadedImage = res.image
                 loadedData = res.data
                 localFileURL = res.fileURL
@@ -1272,97 +1200,6 @@ struct MarkdownGeneratedImageCard: View {
                 loadError = error.localizedDescription
             }
         }
-    }
-}
-#endif
-
-#if canImport(UIKit)
-/// Downsampled thumbnail cache backed by ImageIO (`CGImageSourceCreateThumbnailAtIndex`) so SwiftUI
-/// never decodes full 12-48 MP camera JPEGs synchronously on the main thread inside `body`.
-final class DshThumbnailCache: @unchecked Sendable {
-    static let shared = DshThumbnailCache()
-    private let cache: NSCache<NSString, UIImage> = {
-        let c = NSCache<NSString, UIImage>()
-        c.countLimit = 80
-        c.totalCostLimit = 24 * 1024 * 1024
-        return c
-    }()
-
-    func thumbnail(forPath path: String, maxPixelSize: CGFloat = 320) -> UIImage? {
-        guard !path.isEmpty else { return nil }
-        let key = "\(path)#\(Int(maxPixelSize))" as NSString
-        if let hit = cache.object(forKey: key) { return hit }
-        let url = URL(fileURLWithPath: path)
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
-            return nil
-        }
-        let img = decodeThumbnail(from: source, maxPixelSize: maxPixelSize)
-        if let img {
-            cache.setObject(img, forKey: key, cost: estimatedBytes(img))
-        }
-        return img
-    }
-
-    func cachedThumbnail(forKey cacheKey: String, maxPixelSize: CGFloat = 144) -> UIImage? {
-        let key = "\(cacheKey)#\(Int(maxPixelSize))" as NSString
-        return cache.object(forKey: key)
-    }
-
-    func thumbnailAsync(
-        forURL url: URL,
-        scopeRoot: URL? = nil,
-        isSecurityScoped: Bool = false,
-        cacheKey: String,
-        maxPixelSize: CGFloat = 144
-    ) async -> UIImage? {
-        let key = "\(cacheKey)#\(Int(maxPixelSize))" as NSString
-        if let hit = cache.object(forKey: key) { return hit }
-        return await Task.detached(priority: .utility) { [weak self] in
-            guard let self else { return nil }
-            let scopeTarget = scopeRoot ?? url
-            let started = isSecurityScoped ? scopeTarget.startAccessingSecurityScopedResource() : false
-            defer { if started { scopeTarget.stopAccessingSecurityScopedResource() } }
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
-                return nil
-            }
-            let img = self.decodeThumbnail(from: source, maxPixelSize: maxPixelSize)
-            if let img {
-                self.cache.setObject(img, forKey: key, cost: self.estimatedBytes(img))
-            }
-            return img
-        }.value
-    }
-
-    func thumbnail(forData data: Data, cacheKey: String, maxPixelSize: CGFloat = 144) -> UIImage? {
-        guard !data.isEmpty else { return nil }
-        let key = "\(cacheKey)#\(Int(maxPixelSize))" as NSString
-        if let hit = cache.object(forKey: key) { return hit }
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
-            return nil
-        }
-        let img = decodeThumbnail(from: source, maxPixelSize: maxPixelSize)
-        if let img {
-            cache.setObject(img, forKey: key, cost: estimatedBytes(img))
-        }
-        return img
-    }
-
-    private func decodeThumbnail(from source: CGImageSource, maxPixelSize: CGFloat) -> UIImage? {
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(32, Int(maxPixelSize)),
-        ]
-        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            return nil
-        }
-        return UIImage(cgImage: cgImage)
-    }
-
-    private func estimatedBytes(_ img: UIImage) -> Int {
-        guard let cg = img.cgImage else { return 64 * 1024 }
-        return max(16 * 1024, cg.bytesPerRow * cg.height)
     }
 }
 #endif

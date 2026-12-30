@@ -36,7 +36,7 @@ extension AppStore {
         }
         // Invalidate cached preview bitmaps for this plugin ID so same-version image updates refresh immediately!
         #if canImport(UIKit)
-        Base64ImageCache.shared.invalidatePluginAssets(pluginId: plugin.id)
+        MediaAssetCache.shared.invalidatePlugin(id: plugin.id)
         #endif
         // Exclusive activation for pet, theme, and thinking plugins
         if plugin.pet != nil {
@@ -83,6 +83,9 @@ extension AppStore {
     func uninstallPlugin(_ id: String) {
         installedPlugins.removeAll { $0.id == id }
         enabledPluginIds.remove(id)
+        #if canImport(UIKit)
+        MediaAssetCache.shared.invalidatePlugin(id: id)
+        #endif
         persistPlugins()
     }
 

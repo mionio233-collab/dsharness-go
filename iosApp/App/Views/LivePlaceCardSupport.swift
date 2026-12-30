@@ -751,15 +751,10 @@ final class LivePlaceSearchService {
 final class PlaceThumbnailStore {
     static let shared = PlaceThumbnailStore()
     #if canImport(UIKit)
-    private let cache = NSCache<NSString, UIImage>()
     private var snapshotBusy = false
     private var snapshotWaiters: [CheckedContinuation<Void, Never>] = []
     #endif
-    private init() {
-        #if canImport(UIKit)
-        cache.countLimit = 80
-        #endif
-    }
+    private init() {}
 
     #if canImport(UIKit)
     private func acquireSnapshotSlot() async {
@@ -782,12 +777,12 @@ final class PlaceThumbnailStore {
     }
 
     func cachedImage(key: String) -> UIImage? {
-        cache.object(forKey: key as NSString)
+        MediaAssetCache.shared.cachedImage(forKey: "place:\(key)")
     }
 
     func loadThumbnail(for place: PlaceCardItem, dark: Bool) async -> (image: UIImage?, isPhoto: Bool) {
-        let cacheKey = "\(place.id)::\(dark ? "d" : "l")::\(place.thumbnailURLString ?? "")"
-        if let existing = cache.object(forKey: cacheKey as NSString) {
+        let cacheKey = "place:\(place.id)::\(dark ? "d" : "l")::\(place.thumbnailURLString ?? "")"
+        if let existing = MediaAssetCache.shared.cachedImage(forKey: cacheKey) {
             return (existing, place.thumbnailURLString != nil)
         }
 
@@ -797,8 +792,11 @@ final class PlaceThumbnailStore {
             req.timeoutInterval = 3.5
             if let (data, resp) = try? await URLSession.shared.data(for: req),
                let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-               let img = UIImage(data: data), img.size.width >= 48, img.size.height >= 48 {
-                cache.setObject(img, forKey: cacheKey as NSString)
+               let img = await Task.detached(priority: .utility, operation: {
+                   MediaAssetCache.decodeConcreteBitmap(data: data, maxPixelEdge: 448)
+               }).value,
+               img.size.width >= 48, img.size.height >= 48 {
+                MediaAssetCache.shared.storeImage(img, forKey: cacheKey)
                 return (img, true)
             }
         }
@@ -814,7 +812,7 @@ final class PlaceThumbnailStore {
                 opts.traitCollection = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
                 let snap = MKLookAroundSnapshotter(scene: scene, options: opts)
                 if let img = try? await snap.snapshot.image {
-                    cache.setObject(img, forKey: cacheKey as NSString)
+                    MediaAssetCache.shared.storeImage(img, forKey: cacheKey)
                     return (img, true)
                 }
             }
@@ -861,13 +859,13 @@ final class PlaceThumbnailStore {
             }
         }()
         if let mapKitImg {
-            cache.setObject(mapKitImg, forKey: cacheKey as NSString)
+            MediaAssetCache.shared.storeImage(mapKitImg, forKey: cacheKey)
             return (mapKitImg, false)
         }
 
         // Tier 5: Guaranteed Polished Styled Mini-Map Vector Card (even in Airplane Mode — NEVER an empty gray box!)
         let styled = Self.renderStyledFallbackMapCard(category: place.category, dark: dark)
-        cache.setObject(styled, forKey: cacheKey as NSString)
+        MediaAssetCache.shared.storeImage(styled, forKey: cacheKey)
         return (styled, false)
     }
 

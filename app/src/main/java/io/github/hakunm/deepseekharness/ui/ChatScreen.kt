@@ -1865,12 +1865,15 @@ private fun HeroScreen(
                                                     )
                                                 }
                                             } else {
-                                                val displayMarkdown = stripInlineDataUriImagesForDisplay(
-                                                    imageReplyText(
-                                                        io.github.hakunm.deepseekharness.local.deliveredReplyText(message),
-                                                        message.attachments.any { it.isImage },
-                                                    ),
-                                                )
+                                                val hasImageAttachment = message.attachments.any { it.isImage }
+                                                val displayMarkdown = remember(message.content, message.attachments, hasImageAttachment) {
+                                                    stripInlineDataUriImagesForDisplay(
+                                                        imageReplyText(
+                                                            io.github.hakunm.deepseekharness.local.deliveredReplyText(message),
+                                                            hasImageAttachment,
+                                                        ),
+                                                    )
+                                                }
                                                 if (displayMarkdown.isNotBlank()) {
                                                     io.github.hakunm.deepseekharness.ui.markdown.RichMarkdownView(
                                                         markdown = displayMarkdown,
@@ -1880,7 +1883,10 @@ private fun HeroScreen(
                                                         onOpenLink = { inAppViewer.openUrl(it) },
                                                     )
                                                 }
-                                                if (message.attachments.none { it.isImage } && imageUrlsInReply(message.content).isNotEmpty()) {
+                                                val hasReplyImages = remember(message.content, hasImageAttachment) {
+                                                    !hasImageAttachment && imageUrlsInReply(message.content).isNotEmpty()
+                                                }
+                                                if (hasReplyImages) {
                                                     RemoteImagePreviews(
                                                         content = message.content,
                                                         workspaceDir = local.activeWorkspaceDir(),

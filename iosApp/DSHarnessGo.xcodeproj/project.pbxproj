@@ -20,6 +20,7 @@
 		7C7DC415F7DF6F4941033055 /* AppStore+Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F22C0BEDF53B686A298532F /* AppStore+Workspace.swift */; };
 		4E23EC8D9DB3324DF8D996C4 /* AppStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2164FEAE8486C9E711EC8B2 /* AppStore.swift */; };
 		07187FA43E6EA1FE9F1401E1 /* BackgroundStreamKeepAlive.swift in Sources */ = {isa = PBXBuildFile; fileRef = A112D0341336E592AEF4590C /* BackgroundStreamKeepAlive.swift */; };
+		48391CC5A101F7FEDE8225BE /* MediaAssetCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 773A768532B32DBD89692A94 /* MediaAssetCache.swift */; };
 		661AE451288137F4F2507C47 /* LiquidGlassKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8891F6F1D9CCDC41AE2F3A7D /* LiquidGlassKit.swift */; };
 		44484C7D1C48ACCE7814DB42 /* ThemeSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DE3E103F8EB6D20D5AF6570 /* ThemeSettingsView.swift */; };
 		3F392D058156CB0472F7FBA7 /* AccountView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 875144871EA75A7F79F3BE25 /* AccountView.swift */; };
@@ -105,6 +106,7 @@
 		6F22C0BEDF53B686A298532F /* AppStore+Workspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/State/AppStore+Workspace.swift"; sourceTree = "<group>"; };
 		F2164FEAE8486C9E711EC8B2 /* AppStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/State/AppStore.swift"; sourceTree = "<group>"; };
 		A112D0341336E592AEF4590C /* BackgroundStreamKeepAlive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/State/BackgroundStreamKeepAlive.swift"; sourceTree = "<group>"; };
+		773A768532B32DBD89692A94 /* MediaAssetCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/Support/MediaAssetCache.swift"; sourceTree = "<group>"; };
 		8891F6F1D9CCDC41AE2F3A7D /* LiquidGlassKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/Theme/LiquidGlassKit.swift"; sourceTree = "<group>"; };
 		4DE3E103F8EB6D20D5AF6570 /* ThemeSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/Theme/ThemeSettingsView.swift"; sourceTree = "<group>"; };
 		875144871EA75A7F79F3BE25 /* AccountView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/Views/AccountView.swift"; sourceTree = "<group>"; };
@@ -211,6 +213,7 @@
 				6F22C0BEDF53B686A298532F /* AppStore+Workspace.swift */,
 				F2164FEAE8486C9E711EC8B2 /* AppStore.swift */,
 				A112D0341336E592AEF4590C /* BackgroundStreamKeepAlive.swift */,
+				773A768532B32DBD89692A94 /* MediaAssetCache.swift */,
 				8891F6F1D9CCDC41AE2F3A7D /* LiquidGlassKit.swift */,
 				4DE3E103F8EB6D20D5AF6570 /* ThemeSettingsView.swift */,
 				875144871EA75A7F79F3BE25 /* AccountView.swift */,
@@ -414,6 +417,7 @@
 				7C7DC415F7DF6F4941033055 /* AppStore+Workspace.swift in Sources */,
 				4E23EC8D9DB3324DF8D996C4 /* AppStore.swift in Sources */,
 				07187FA43E6EA1FE9F1401E1 /* BackgroundStreamKeepAlive.swift in Sources */,
+				48391CC5A101F7FEDE8225BE /* MediaAssetCache.swift in Sources */,
 				661AE451288137F4F2507C47 /* LiquidGlassKit.swift in Sources */,
 				44484C7D1C48ACCE7814DB42 /* ThemeSettingsView.swift in Sources */,
 				3F392D058156CB0472F7FBA7 /* AccountView.swift in Sources */,

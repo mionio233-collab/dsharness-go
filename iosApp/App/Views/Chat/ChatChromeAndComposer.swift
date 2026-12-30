@@ -275,17 +275,28 @@ extension ChatView {
 
         let avatarInnerContent = Group {
             #if canImport(UIKit)
-            if let data = store.accountAvatarData,
-               let img = DshThumbnailCache.shared.thumbnail(
-                   forData: data,
-                   cacheKey: "avatar-\(data.count)-\((data.prefix(64) + data.suffix(64)).hashValue)",
-                   maxPixelSize: 120
-               ) {
-                Image(uiImage: img)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 36, height: 36)
-                    .clipShape(Circle())
+            if let data = store.accountAvatarData {
+                DshCachedThumbnail(
+                    source: .data(data, cacheKey: MediaAssetCache.stableDataKey(prefix: "avatar", data: data)),
+                    maxPixelSize: 120
+                ) { img in
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 36, height: 36)
+                        .clipShape(Circle())
+                } placeholder: {
+                    if let name = store.accountCredential?.user?.nickname ?? store.accountCredential?.username,
+                       let first = name.first {
+                        Text(String(first).uppercased())
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(accentColor)
+                    } else {
+                        Image(systemName: "person.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.primary.opacity(0.84))
+                    }
+                }
             } else if let name = store.accountCredential?.user?.nickname ?? store.accountCredential?.username,
                       let first = name.first {
                 Text(String(first).uppercased())
@@ -694,17 +705,35 @@ extension ChatView {
 
                 ForEach(store.pendingAttachments) { att in
                     #if canImport(UIKit)
-                    if att.isImage, let uiImg = DshThumbnailCache.shared.thumbnail(forPath: att.resolvedLocalPath, maxPixelSize: 320) {
+                    if att.isImage, !att.resolvedLocalPath.isEmpty {
                         // Exact Gemini Fig. 1 sleek pill-rounded inline photo preview with floating circular `✕`
                         ZStack(alignment: .trailing) {
-                            Image(uiImage: uiImg)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: 112, height: 46)
-                                .clipShape(Capsule())
-                                .overlay(
-                                    Capsule().strokeBorder(Color.white.opacity(dark ? 0.18 : 0.72), lineWidth: 0.8)
-                                )
+                            DshCachedThumbnail(
+                                source: .path(att.resolvedLocalPath),
+                                maxPixelSize: 320
+                            ) { uiImg in
+                                Image(uiImage: uiImg)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 112, height: 46)
+                                    .clipShape(Capsule())
+                                    .overlay(
+                                        Capsule().strokeBorder(Color.white.opacity(dark ? 0.18 : 0.72), lineWidth: 0.8)
+                                    )
+                            } placeholder: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "photo")
+                                        .font(.caption)
+                                        .foregroundStyle(accentColor)
+                                    Text(att.name)
+                                        .font(.caption2.weight(.medium))
+                                        .lineLimit(1)
+                                }
+                                .padding(.leading, 12)
+                                .padding(.trailing, 34)
+                                .frame(minWidth: 112, minHeight: 46, maxHeight: 46)
+                                .background(Capsule().fill(Color.primary.opacity(dark ? 0.10 : 0.06)))
+                            }
                             Button {
                                 withAnimation(.snappy) { store.removePendingAttachment(att.id) }
                             } label: {

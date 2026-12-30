@@ -32,12 +32,26 @@ struct SettingsView: View {
                     } label: {
                         HStack(spacing: 14) {
                             #if canImport(UIKit)
-                            if store.hasUsableAccountSession, let data = store.accountAvatarData, let img = UIImage(data: data) {
-                                Image(uiImage: img)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(width: 48, height: 48)
-                                    .clipShape(Circle())
+                            if store.hasUsableAccountSession, let data = store.accountAvatarData {
+                                DshCachedThumbnail(
+                                    source: .data(data, cacheKey: MediaAssetCache.stableDataKey(prefix: "avatar", data: data)),
+                                    maxPixelSize: 144
+                                ) { img in
+                                    Image(uiImage: img)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: 48, height: 48)
+                                        .clipShape(Circle())
+                                } placeholder: {
+                                    Circle()
+                                        .fill(accentColor.opacity(0.18))
+                                        .frame(width: 48, height: 48)
+                                        .overlay(
+                                            Image(systemName: "person.fill")
+                                                .font(.title3)
+                                                .foregroundStyle(accentColor)
+                                        )
+                                }
                             } else if store.accountAuthState == .expiredReauthRequired {
                                 Circle()
                                     .fill(Color.orange.opacity(0.18))

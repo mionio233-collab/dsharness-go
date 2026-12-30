@@ -77,6 +77,23 @@ private const val MAX_DISK_CACHE_BYTES = 100L * 1024 * 1024
 private val remoteImageMemCache = object : android.util.LruCache<String, Bitmap>(16 * 1024 * 1024) {
     override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
 }
+private val remoteImageMemTrimRegistered = java.util.concurrent.atomic.AtomicBoolean(false)
+
+private fun ensureRemoteImageMemoryTrim(context: Context) {
+    val appContext = context.applicationContext ?: return
+    if (!remoteImageMemTrimRegistered.compareAndSet(false, true)) return
+    appContext.registerComponentCallbacks(object : android.content.ComponentCallbacks2 {
+        override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {}
+        @Deprecated("Deprecated in Java")
+        override fun onLowMemory() { remoteImageMemCache.evictAll() }
+        override fun onTrimMemory(level: Int) {
+            when {
+                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> remoteImageMemCache.evictAll()
+                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> remoteImageMemCache.trimToSize(8 * 1024 * 1024)
+            }
+        }
+    })
+}
 
 private fun decodeSampledBitmapFromBytes(bytes: ByteArray, maxEdge: Int = MAX_PREVIEW_EDGE_PX): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -139,8 +156,15 @@ internal fun stripInlineDataUriImagesForDisplay(content: String): String =
     }.trim()
 
 internal fun imageCacheKey(source: String): String {
-    val digest = MessageDigest.getInstance("SHA-256").digest(source.toByteArray(Charsets.UTF_8))
-    return digest.joinToString("") { "%02x".format(it) }.take(32)
+    val digest = MessageDigest.getInstance("SHA-256")
+    val chunkSize = 65536
+    var offset = 0
+    while (offset < source.length) {
+        val end = minOf(offset + chunkSize, source.length)
+        digest.update(source.substring(offset, end).toByteArray(Charsets.UTF_8))
+        offset = end
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }.take(32)
 }
 
 internal fun decodeDataUriImageBytes(dataUri: String): Pair<ByteArray, String>? {
@@ -161,6 +185,7 @@ private suspend fun loadCachedOrRemoteImage(
     source: String,
     allowRemoteFetch: Boolean = true,
 ): Bitmap? = withContext(Dispatchers.IO) {
+    ensureRemoteImageMemoryTrim(context)
     runCatching {
         val key = imageCacheKey(source)
         remoteImageMemCache.get(key)?.let { return@runCatching it }

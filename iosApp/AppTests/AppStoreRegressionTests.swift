@@ -827,8 +827,8 @@ final class AppStoreRegressionTests: XCTestCase {
         let img1 = prefix + "MIDDLE_PAYLOAD_ONE_1111" + suffix
         let img2 = prefix + "MIDDLE_PAYLOAD_TWO_2222" + suffix
         XCTAssertEqual(img1.count, img2.count)
-        let key1 = Base64ImageCache.contentDigestKey(for: img1, namespace: "test")
-        let key2 = Base64ImageCache.contentDigestKey(for: img2, namespace: "test")
+        let key1 = MediaAssetCache.contentDigestKey(for: img1, namespace: "test")
+        let key2 = MediaAssetCache.contentDigestKey(for: img2, namespace: "test")
         XCTAssertNotEqual(key1, key2, "Two equal-length Base64 images with identical prefix/suffix MUST produce distinct cache keys")
     }
 
@@ -1128,15 +1128,19 @@ final class AppStoreRegressionTests: XCTestCase {
         let blueB64 = makeSolidPNGBase64(red: 0.0, green: 0.0, blue: 1.0)
         let sharedKey = "bg|same.version.plugin|v1|light"
 
-        let firstImg = await Base64ImageCache.shared.loadImageAsync(assetKey: sharedKey, base64: redB64, maxPixelEdge: 64)
+        let firstImg = await MediaAssetCache.shared.loadBase64ImageAsync(assetKey: sharedKey, base64: redB64, maxPixelEdge: 64)
         let firstRGB = try XCTUnwrap(firstImg.flatMap(centerRGB))
         XCTAssertGreaterThan(firstRGB.r, 200)
         XCTAssertLessThan(firstRGB.b, 50)
 
-        let secondImg = await Base64ImageCache.shared.loadImageAsync(assetKey: sharedKey, base64: blueB64, maxPixelEdge: 64)
+        let secondImg = await MediaAssetCache.shared.loadBase64ImageAsync(assetKey: sharedKey, base64: blueB64, maxPixelEdge: 64)
         let secondRGB = try XCTUnwrap(secondImg.flatMap(centerRGB))
         XCTAssertGreaterThan(secondRGB.b, 200, "Replacing artwork under the same assetKey MUST return the updated blue image, not stale cached red")
         XCTAssertLessThan(secondRGB.r, 50)
+
+        // Verify uninstall/invalidation clears cached plugin entry
+        MediaAssetCache.shared.invalidatePlugin(id: "same.version.plugin")
+        XCTAssertNil(MediaAssetCache.shared.cachedImage(forKey: "\(sharedKey)|p64"))
     }
 
     func testComposerFormulaConfirmationClearsInputRendersHorizontallyAndSendsWithQuestion() async throws {

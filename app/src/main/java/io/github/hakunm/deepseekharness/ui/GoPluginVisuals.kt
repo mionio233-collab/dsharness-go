@@ -88,9 +88,9 @@ internal object PluginBitmapCache {
 
     private fun contentTag(encoded: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        val bytes = encoded.toByteArray(Charsets.UTF_8)
-        digest.update(bytes, 0, minOf(bytes.size, 64 * 1024))
-        digest.update(bytes.size.toString().toByteArray(Charsets.UTF_8))
+        val prefix = if (encoded.length > 65536) encoded.substring(0, 65536) else encoded
+        digest.update(prefix.toByteArray(Charsets.UTF_8))
+        digest.update(encoded.length.toString().toByteArray(Charsets.UTF_8))
         return digest.digest().take(12).joinToString("") { "%02x".format(it) }
     }
 
@@ -219,15 +219,19 @@ internal fun PluginBackground(background: GoBackground?, modifier: Modifier = Mo
     val opacity = settings?.opacity ?: background?.opacity ?: 0.15f
     val motion = if (DswTheme.glass.reduceMotion || DswTheme.glass.slimMode || pauseAnimations) null
         else settings?.motion?.let { if (it == "none") null else it } ?: background?.motion
-    val panTime = if (motion != null) {
+    val panTimeState = if (motion != null) {
         val panTransition = rememberInfiniteTransition(label = "theme-background-pan")
-        panTransition.animateFloat(0f, 1f,
+        panTransition.animateFloat(
+            0f,
+            1f,
             infiniteRepeatable(tween(if (motion == "rain") 9000 else 14000, easing = LinearEasing)),
-            label = "theme-background-pan-time").value
-    } else 0.5f
+            label = "theme-background-pan-time",
+        )
+    } else null
     val panDistance = with(LocalDensity.current) { 10.dp.toPx() }
     val backgroundModifier = if (motion != null) {
         Modifier.fillMaxSize().graphicsLayer {
+            val panTime = panTimeState?.value ?: 0.5f
             val wave = kotlin.math.sin(panTime * 6.2831855f)
             when (motion) {
                 "rain" -> { scaleX = 1.025f; scaleY = 1.025f; translationY = (panTime - .5f) * panDistance * .8f }

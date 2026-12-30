@@ -341,7 +341,7 @@ struct DshAuroraBackdrop: View {
             Color.clear.task(id: pluginKey) {
                 loadedWallpaper = nil
                 guard let b64 = (dark ? bg.imageBase64Dark : bg.imageBase64) ?? bg.imageBase64 ?? bg.imageBase64Dark else { return }
-                let image = await Base64ImageCache.shared.loadImageAsync(assetKey: pluginKey, base64: b64, maxPixelEdge: 1440)
+                let image = await MediaAssetCache.shared.loadBase64ImageAsync(assetKey: pluginKey, base64: b64, maxPixelEdge: 1440)
                 if !Task.isCancelled { loadedWallpaper = image }
             }
             if let uiImg = loadedWallpaper {
