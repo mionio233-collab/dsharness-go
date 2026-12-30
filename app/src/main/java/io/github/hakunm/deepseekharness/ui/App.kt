@@ -315,11 +315,17 @@ fun DeepSeekHarnessApp(viewModel: HarnessViewModel) {
         androidx.compose.runtime.CompositionLocalProvider(
             LocalBlurBackdrop provides rootPageBackdrop,
         ) {
+        val recordRootBackdrop = !showingOwnChatScene || io.github.hakunm.deepseekharness.ui.glass.ModalBackdropBlurHost.isBlurred
         Box(
             Modifier
                 .fillMaxSize()
-                .glassBackdropSource(rootPageBackdrop)
-                .trackBackdropPosition(rootPageBackdrop)
+                .then(
+                    if (recordRootBackdrop) {
+                        Modifier
+                            .glassBackdropSource(rootPageBackdrop)
+                            .trackBackdropPosition(rootPageBackdrop)
+                    } else Modifier,
+                )
                 .graphicsLayer {
                     scaleX = rootModalScale
                     scaleY = rootModalScale

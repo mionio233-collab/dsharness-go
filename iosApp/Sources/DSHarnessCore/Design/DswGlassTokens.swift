@@ -142,7 +142,7 @@ public struct DswGlassMaterialSpec: Codable, Sendable, Equatable {
         let base = applying(theme.builtInPresetOverride).applying(pluginOverride)
         return DswGlassMaterialSpec(
             variant: base.variant,
-            blurPt: max(4, base.blurPt * intensity.blurMultiplier),
+            blurPt: max(0, base.blurPt * intensity.blurMultiplier),
             bevelPt: base.bevelPt,
             ior: base.ior,
             dispersion: base.dispersion,
@@ -175,29 +175,29 @@ public struct DswSpringSpec: Sendable, Equatable {
 
 public enum DswGlassTokens {
     public static let chrome = DswGlassMaterialSpec(
-        variant: .clear, blurPt: 12.0, bevelPt: 14.0, ior: 1.48, dispersion: 0.02,
-        rimOpacityLight: 0.88, rimOpacityDark: 0.56, specularLight: 0.78, specularDark: 0.64,
-        tintAlphaLight: 0.24, tintAlphaDark: 0.18, saturation: 1.32, cornerRadiusPt: 28.0
+        variant: .clear, blurPt: 3.2, bevelPt: 16.0, ior: 1.54, dispersion: 0.022,
+        rimOpacityLight: 0.96, rimOpacityDark: 0.64, specularLight: 0.92, specularDark: 0.72,
+        tintAlphaLight: 0.10, tintAlphaDark: 0.14, saturation: 1.38, cornerRadiusPt: 28.0
     )
     public static let floating = DswGlassMaterialSpec(
-        variant: .clear, blurPt: 16.0, bevelPt: 18.0, ior: 1.52, dispersion: 0.024,
-        rimOpacityLight: 0.92, rimOpacityDark: 0.62, specularLight: 0.84, specularDark: 0.68,
-        tintAlphaLight: 0.48, tintAlphaDark: 0.28, saturation: 1.44, cornerRadiusPt: 28.0
+        variant: .clear, blurPt: 10.0, bevelPt: 16.0, ior: 1.52, dispersion: 0.020,
+        rimOpacityLight: 0.95, rimOpacityDark: 0.62, specularLight: 0.88, specularDark: 0.68,
+        tintAlphaLight: 0.32, tintAlphaDark: 0.28, saturation: 1.34, cornerRadiusPt: 28.0
     )
     public static let card = DswGlassMaterialSpec(
-        variant: .tinted, blurPt: 14.0, bevelPt: 11.0, ior: 1.36, dispersion: 0.01,
-        rimOpacityLight: 0.78, rimOpacityDark: 0.44, specularLight: 0.56, specularDark: 0.44,
-        tintAlphaLight: 0.62, tintAlphaDark: 0.34, saturation: 1.24, cornerRadiusPt: 20.0
+        variant: .tinted, blurPt: 12.0, bevelPt: 12.0, ior: 1.40, dispersion: 0.010,
+        rimOpacityLight: 0.86, rimOpacityDark: 0.46, specularLight: 0.68, specularDark: 0.48,
+        tintAlphaLight: 0.40, tintAlphaDark: 0.24, saturation: 1.24, cornerRadiusPt: 20.0
     )
     public static let sheet = DswGlassMaterialSpec(
-        variant: .tinted, blurPt: 28.0, bevelPt: 14.0, ior: 1.34, dispersion: 0.008,
-        rimOpacityLight: 0.74, rimOpacityDark: 0.42, specularLight: 0.50, specularDark: 0.38,
-        tintAlphaLight: 0.88, tintAlphaDark: 0.82, saturation: 1.22, cornerRadiusPt: 28.0
+        variant: .tinted, blurPt: 26.0, bevelPt: 16.0, ior: 1.38, dispersion: 0.008,
+        rimOpacityLight: 0.88, rimOpacityDark: 0.48, specularLight: 0.62, specularDark: 0.44,
+        tintAlphaLight: 0.74, tintAlphaDark: 0.72, saturation: 1.20, cornerRadiusPt: 28.0
     )
     public static let pill = DswGlassMaterialSpec(
-        variant: .clear, blurPt: 10.0, bevelPt: 14.0, ior: 1.50, dispersion: 0.022,
-        rimOpacityLight: 0.90, rimOpacityDark: 0.58, specularLight: 0.80, specularDark: 0.66,
-        tintAlphaLight: 0.46, tintAlphaDark: 0.26, saturation: 1.40, cornerRadiusPt: 100.0
+        variant: .clear, blurPt: 2.8, bevelPt: 15.0, ior: 1.54, dispersion: 0.022,
+        rimOpacityLight: 0.96, rimOpacityDark: 0.64, specularLight: 0.90, specularDark: 0.70,
+        tintAlphaLight: 0.11, tintAlphaDark: 0.15, saturation: 1.38, cornerRadiusPt: 100.0
     )
 
     public static let pressSpring = DswSpringSpec(stiffness: 520.0, dampingRatio: 0.64)

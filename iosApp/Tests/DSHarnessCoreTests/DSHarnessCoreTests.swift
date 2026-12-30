@@ -2704,4 +2704,21 @@ extension DSHarnessCoreTests {
         try await Task.sleep(for: .milliseconds(80))
         #expect(flushCount == 5)
     }
+
+    @Test("DswGlassTokens 5 material tiers stay synced with design-tokens/glass-tokens.json")
+    func glassTokensParityWithDesignSpec() {
+        #expect(DswGlassTokens.chrome.blurPt == 3.2)
+        #expect(DswGlassTokens.chrome.ior == 1.54)
+        #expect(DswGlassTokens.floating.blurPt == 10.0)
+        #expect(DswGlassTokens.floating.tintAlphaLight == 0.32)
+        #expect(DswGlassTokens.card.blurPt == 12.0)
+        #expect(DswGlassTokens.card.ior == 1.40)
+        #expect(DswGlassTokens.sheet.blurPt == 26.0)
+        #expect(DswGlassTokens.sheet.tintAlphaLight == 0.74)
+        #expect(DswGlassTokens.pill.blurPt == 2.8)
+        #expect(DswGlassTokens.pill.ior == 1.54)
+        // Low-blur tiers (chrome/pill) are not distorted by a 4pt floor
+        let resolvedPill = DswGlassTokens.pill.resolved(theme: .liquidClear, intensity: .balanced)
+        #expect(abs(resolvedPill.blurPt - 2.8) < 0.001)
+    }
 }

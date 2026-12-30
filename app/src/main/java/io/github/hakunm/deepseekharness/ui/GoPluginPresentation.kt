@@ -98,10 +98,22 @@ internal fun GoPluginPreview(plugin: GoPlugin, modifier: Modifier = Modifier, wo
             val accent = plugin.theme?.let { pluginColor(if (dark) it.darkAccent else it.lightAccent) } ?: MaterialTheme.colorScheme.secondary
             val rim = (if (dark) preset.rimDark else preset.rimLight)?.let(::pluginColor) ?: Color.White
             val tint = (if (dark) preset.tintDark else preset.tintLight)?.let(::pluginColor) ?: accent
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                LiquidGlassAmbientBackdrop(Modifier.matchParentSize(), accent = accent)
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        androidx.compose.ui.graphics.Brush.linearGradient(
+                            colors = if (dark) {
+                                listOf(accent.copy(alpha = 0.28f), tint.copy(alpha = 0.16f), Color(0xFF0F172A))
+                            } else {
+                                listOf(accent.copy(alpha = 0.22f), tint.copy(alpha = 0.12f), Color(0xFFF1F5F9))
+                            },
+                        ),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
                 DswGlassSurface(
-                    tier = GlassTier.FLOATING,
+                    tier = GlassTier.CARD,
                     cornerRadius = 20.dp,
                     tintOverride = tint,
                     modifier = Modifier.padding(16.dp),

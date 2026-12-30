@@ -78,11 +78,6 @@ struct FloatingModelPopover: View {
         }
         .padding(.vertical, 8)
         .frame(width: 284)
-        .background(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(.regularMaterial)
-                .opacity(dark ? 0.62 : 0.72)
-        )
         .dshGlassCard(cornerRadius: 24, spec: DswGlassTokens.floating, theme: store.visualTheme, intensity: .frosted)
         .task {
             if store.isDesktopMode && (store.effectiveRemoteModels?.groups.isEmpty ?? true) {
@@ -819,11 +814,6 @@ struct DshConversationTurnRail: View {
             }
         }
         .frame(width: 264)
-        .background(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(.regularMaterial)
-                .opacity(dark ? 0.62 : 0.72)
-        )
         .dshGlassCard(cornerRadius: 24, spec: DswGlassTokens.floating, theme: theme, intensity: .frosted)
     }
 }
@@ -897,23 +887,9 @@ struct DshChatTopEdgeBlurModifier<Header: View>: ViewModifier {
                     LinearGradient(
                         stops: [
                             .init(color: .black, location: 0.00),
-                            .init(color: .black, location: 0.56),
-                            .init(color: .black.opacity(0.46), location: 0.78),
-                            .init(color: .clear, location: 0.94),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .black.opacity(0.95), location: 0.00),
-                            .init(color: .black.opacity(0.72), location: 0.68),
-                            .init(color: .black.opacity(0.28), location: 0.88),
-                            .init(color: .clear, location: 1.00),
+                            .init(color: .black, location: 0.54),
+                            .init(color: .black.opacity(0.45), location: 0.78),
+                            .init(color: .clear, location: 0.98),
                         ],
                         startPoint: .top,
                         endPoint: .bottom

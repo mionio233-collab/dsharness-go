@@ -137,7 +137,6 @@ import io.github.hakunm.deepseekharness.ui.ModelBrandBadge
 import io.github.hakunm.deepseekharness.ui.glass.DswGlassButton
 import io.github.hakunm.deepseekharness.ui.glass.DswGlassSurface
 import io.github.hakunm.deepseekharness.ui.glass.GlassBackdropScope
-import io.github.hakunm.deepseekharness.ui.glass.drawProgressiveTopBlurMask
 import io.github.hakunm.deepseekharness.ui.glass.resolveGlasmioBackdrop
 import io.github.hakunm.deepseekharness.ui.theme.ApplySheetWindowBlur
 import io.github.hakunm.deepseekharness.ui.theme.DswTheme
@@ -329,12 +328,13 @@ internal fun DshFloatingChatHeader(
                                 maxRadius = 18.dp,
                             )
                         } else {
-                            Modifier.drawProgressiveTopBlurMask(
-                                scrimColor = mistBase,
-                                intensity = veilIntensity,
-                                blurRadiusDp = 28.dp,
-                                scrimAlpha = if (isLight) 0.24f else 0.30f,
-                                enableBlur = !DswTheme.glass.reduceTransparency,
+                            Modifier.background(
+                                Brush.verticalGradient(
+                                    0.00f to mistBase.copy(alpha = 0.88f * veilIntensity),
+                                    0.52f to mistBase.copy(alpha = 0.63f * veilIntensity),
+                                    0.82f to mistBase.copy(alpha = 0.16f * veilIntensity),
+                                    1.00f to Color.Transparent,
+                                ),
                             )
                         },
                     )
@@ -747,7 +747,7 @@ internal fun DshScrollToBottomButton(
             animationSpec = spring(dampingRatio = 0.65f, stiffness = 550f),
             label = "scroll-bottom-press-scale",
         )
-        val chevronBobDp = if (reduceMotion) 0f else {
+        val chevronBobState = if (reduceMotion) null else {
             val infinite = rememberInfiniteTransition(label = "scroll-bottom-bob")
             infinite.animateFloat(
                 initialValue = -0.8f,
@@ -757,7 +757,7 @@ internal fun DshScrollToBottomButton(
                     repeatMode = RepeatMode.Reverse,
                 ),
                 label = "scroll-bottom-bob-y",
-            ).value
+            )
         }
 
         DswGlassButton(
@@ -779,7 +779,9 @@ internal fun DshScrollToBottomButton(
                 contentDescription = stringResource(R.string.scroll_to_bottom),
                 size = 16.dp,
                 tint = if (streaming) DswTheme.colors.accent else DswTheme.colors.labelPrimary,
-                modifier = Modifier.offset(y = chevronBobDp.dp),
+                modifier = Modifier.graphicsLayer {
+                    translationY = (chevronBobState?.value ?: 0f).dp.toPx()
+                },
             )
         }
     }

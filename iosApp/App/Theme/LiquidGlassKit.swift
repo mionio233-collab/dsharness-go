@@ -455,7 +455,7 @@ private struct DshTaskDotMatrixWaveOverlay: View {
 
                 // 2. Pulsing Halftone Dot-Matrix Lattice sweeping upward across the lower half
                 if dotsLife > 0.005 {
-                    let spacing: CGFloat = 10.5
+                    let spacing: CGFloat = 14.0
                     let topBound = h * 0.40
                     let startY = floor(topBound / spacing) * spacing
                     let cols = Int(ceil(w / spacing)) + 1
@@ -520,8 +520,11 @@ private struct DshTaskDotMatrixWaveOverlay: View {
 
 private struct RainAmbientLayer: View {
     let dark: Bool
+    @Environment(\.dshPauseSpriteAnimations) private var pauseAnimations
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: pauseAnimations || reduceMotion)) { timeline in
             Canvas { ctx, size in
                 let t = timeline.date.timeIntervalSinceReferenceDate
                 for i in 0..<28 {
@@ -557,8 +560,6 @@ struct DshLiquidGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
 
     func body(content: Content) -> some View {
         let dark = colorScheme == .dark
-        let resolved = spec.resolved(theme: theme, intensity: intensity, pluginOverride: pluginOverride)
-        let rimOpacity = dark ? resolved.rimOpacityDark : resolved.rimOpacityLight
         let pluginRimColor: Color? = {
             let hex = dark ? pluginOverride?.rimDark : pluginOverride?.rimLight
             return hex.flatMap { DshRGB(hexString: $0) }.map { Color(dsh: $0) }
@@ -610,6 +611,8 @@ struct DshLiquidGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
                     .allowsHitTesting(false)
                 )
         } else if #available(iOS 26.0, *) {
+            let resolved = spec.resolved(theme: theme, intensity: intensity, pluginOverride: pluginOverride)
+            let rimOpacity = dark ? resolved.rimOpacityDark : resolved.rimOpacityLight
             content
                 .glassEffect(resolvedNativeGlass(spec: resolved, tint: effectiveTint), in: shape)
                 .overlay(
@@ -650,6 +653,8 @@ struct DshLiquidGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
                     }
                 )
         } else {
+            let resolved = spec.resolved(theme: theme, intensity: intensity, pluginOverride: pluginOverride)
+            let rimOpacity = dark ? resolved.rimOpacityDark : resolved.rimOpacityLight
             let material: Material = intensity == .frosted || theme == .glacierFrosted
                 ? .regularMaterial
                 : (intensity == .light ? .ultraThinMaterial : .thinMaterial)
