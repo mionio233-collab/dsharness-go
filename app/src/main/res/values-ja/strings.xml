@@ -537,4 +537,39 @@
         <item>ダウンロードをタップしました・画面変化を確認中</item>
         <item>画面上の操作結果を確認しています</item>
     </string-array>
+    <string name="md_expand_full_content">全文を表示（全 %1$d 文字）</string>
+    <string name="md_copy_code">コードをコピー</string>
+    <string name="md_copy">コピー</string>
+    <string name="md_copied">コピー済み</string>
+    <string name="md_code_copied_toast">コードをコピーしました</string>
+    <string name="md_table_summary_rows_cols">表 · %1$d 行 × %2$d 列</string>
+    <string name="md_table_summary_cols">表 · %1$d 列</string>
+    <string name="md_table_fullscreen_title">表の詳細（%1$d 行 × %2$d 列）</string>
+    <string name="md_table_copy_md_long">MDをコピー</string>
+    <string name="md_table_copy_csv_long">CSVをコピー</string>
+    <string name="md_table_copied_md_toast">Markdownの表をコピーしました</string>
+    <string name="md_table_copied_csv_toast">CSVの表をコピーしました</string>
+    <string name="md_table_copied_cell_toast">セルをコピーしました</string>
+    <string name="md_table_fullscreen_desc">表を全画面表示</string>
+    <string name="md_close">閉じる</string>
+    <string name="math_copied_toast">数式 LaTeX をコピーしました</string>
+    <string name="office_loading">Office ドキュメントを解析中…</string>
+    <string name="office_open_external">外部アプリで開く</string>
+    <string name="office_parse_error">Office ドキュメントを解析できません</string>
+    <string name="viewer_file_too_large_md">2 MB を超えるため、ソース表示または外部アプリで開いてください</string>
+    <string name="viewer_read_failed">読み込みに失敗しました</string>
+    <string name="chat_mode_chat">チャット</string>
+    <string name="chat_mode_task">タスク</string>
+    <string name="chat_setup_missing_key">API Key 未設定 · タップして設定</string>
+    <string name="chat_setup_missing_model">モデル未追加 · タップして取得</string>
+    <string name="message_refine_prefix">返信を調整 · %1$s</string>
+    <string name="plugins_title">プラグイン</string>
+    <string name="plugins_tab_discover">見つける</string>
+    <string name="plugins_tab_installed">導入済み</string>
+    <string name="plugins_tab_create">作成</string>
+    <string name="plugins_safe_mode_banner">すべてのプラグインは一時停止中です。導入済みタブで再開できます</string>
+    <string name="plugins_empty_installed">まだプラグインが導入されていません。ペットを試してみましょう</string>
+    <string name="plugins_no_matching_installed">一致する導入済みプラグインがありません</string>
+    <string name="plugins_go_discover">プラグインを探す</string>
+    <string name="plugins_load_failed">読み込みに失敗しました。再試行するか見つけるタブの内蔵プラグインをお試しください</string>
 </resources>

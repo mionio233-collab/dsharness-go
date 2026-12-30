@@ -537,4 +537,39 @@
         <item>Descarga pulsada; comprobando cambios en la página</item>
         <item>Comprobando el resultado en pantalla</item>
     </string-array>
+    <string name="md_expand_full_content">Mostrar contenido completo (%1$d caracteres)</string>
+    <string name="md_copy_code">Copiar código</string>
+    <string name="md_copy">Copiar</string>
+    <string name="md_copied">Copiado</string>
+    <string name="md_code_copied_toast">Código copiado</string>
+    <string name="md_table_summary_rows_cols">Tabla · %1$d filas × %2$d cols</string>
+    <string name="md_table_summary_cols">Tabla · %1$d cols</string>
+    <string name="md_table_fullscreen_title">Tabla (%1$d filas × %2$d cols)</string>
+    <string name="md_table_copy_md_long">Copiar MD</string>
+    <string name="md_table_copy_csv_long">Copiar CSV</string>
+    <string name="md_table_copied_md_toast">Tabla Markdown copiada</string>
+    <string name="md_table_copied_csv_toast">Tabla CSV copiada</string>
+    <string name="md_table_copied_cell_toast">Celda copiada</string>
+    <string name="md_table_fullscreen_desc">Ver tabla a pantalla completa</string>
+    <string name="md_close">Cerrar</string>
+    <string name="math_copied_toast">Fórmula LaTeX copiada</string>
+    <string name="office_loading">Analizando documento Office…</string>
+    <string name="office_open_external">Abrir en app externa</string>
+    <string name="office_parse_error">No se puede analizar el documento Office</string>
+    <string name="viewer_file_too_large_md">El documento supera los 2 MB. Ábrelo como código o en una app externa.</string>
+    <string name="viewer_read_failed">Error al leer el archivo</string>
+    <string name="chat_mode_chat">Chat</string>
+    <string name="chat_mode_task">Tarea</string>
+    <string name="chat_setup_missing_key">Falta API Key · Toca para configurar</string>
+    <string name="chat_setup_missing_model">Sin modelos · Toca para obtener modelos</string>
+    <string name="message_refine_prefix">Ajustar respuesta · %1$s</string>
+    <string name="plugins_title">Plugins</string>
+    <string name="plugins_tab_discover">Explorar</string>
+    <string name="plugins_tab_installed">Instalados</string>
+    <string name="plugins_tab_create">Crear</string>
+    <string name="plugins_safe_mode_banner">Todos los plugins están en pausa. Reanúdalos en Instalados.</string>
+    <string name="plugins_empty_installed">Aún no hay plugins instalados. ¡Prueba una mascota!</string>
+    <string name="plugins_no_matching_installed">No hay plugins instalados que coincidan</string>
+    <string name="plugins_go_discover">Explorar plugins</string>
+    <string name="plugins_load_failed">Error al cargar. Reintenta o usa los plugins integrados en Explorar.</string>
 </resources>

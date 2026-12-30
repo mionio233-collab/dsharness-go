@@ -537,4 +537,39 @@
         <item>已點擊下載，正在檢查頁面變化</item>
         <item>正在核對頁面中的操作結果</item>
     </string-array>
+    <string name="md_expand_full_content">展開完整內容（共 %1$d 字）</string>
+    <string name="md_copy_code">複製程式碼</string>
+    <string name="md_copy">複製</string>
+    <string name="md_copied">已複製</string>
+    <string name="md_code_copied_toast">已複製程式碼</string>
+    <string name="md_table_summary_rows_cols">表格 · %1$d 列 × %2$d 欄</string>
+    <string name="md_table_summary_cols">表格 · %1$d 欄</string>
+    <string name="md_table_fullscreen_title">表格詳情（%1$d 列 × %2$d 欄）</string>
+    <string name="md_table_copy_md_long">複製 MD</string>
+    <string name="md_table_copy_csv_long">複製 CSV</string>
+    <string name="md_table_copied_md_toast">已複製 Markdown 表格</string>
+    <string name="md_table_copied_csv_toast">已複製 CSV 表格</string>
+    <string name="md_table_copied_cell_toast">已複製儲存格</string>
+    <string name="md_table_fullscreen_desc">全螢幕檢視表格</string>
+    <string name="md_close">關閉</string>
+    <string name="math_copied_toast">已複製公式 LaTeX</string>
+    <string name="office_loading">正在解析辦公文件…</string>
+    <string name="office_open_external">使用外部應用程式開啟</string>
+    <string name="office_parse_error">無法解析辦公文件</string>
+    <string name="viewer_file_too_large_md">文件超過 2 MB，請改用原始碼或外部應用程式檢視</string>
+    <string name="viewer_read_failed">讀取失敗</string>
+    <string name="chat_mode_chat">聊天</string>
+    <string name="chat_mode_task">任務</string>
+    <string name="chat_setup_missing_key">尚未設定 API Key · 點此 1 步填寫</string>
+    <string name="chat_setup_missing_model">尚未新增可用模型 · 點此拉取模型</string>
+    <string name="message_refine_prefix">微調回覆 · %1$s</string>
+    <string name="plugins_title">外掛</string>
+    <string name="plugins_tab_discover">探索</string>
+    <string name="plugins_tab_installed">已安裝</string>
+    <string name="plugins_tab_create">創作</string>
+    <string name="plugins_safe_mode_banner">所有外掛已暫停，可在已安裝分頁恢復</string>
+    <string name="plugins_empty_installed">尚未安裝外掛，先選一隻寵物試試吧</string>
+    <string name="plugins_no_matching_installed">沒有符合的已安裝外掛</string>
+    <string name="plugins_go_discover">前往探索外掛</string>
+    <string name="plugins_load_failed">載入失敗，請重試；也可返回探索頁使用內建外掛</string>
 </resources>

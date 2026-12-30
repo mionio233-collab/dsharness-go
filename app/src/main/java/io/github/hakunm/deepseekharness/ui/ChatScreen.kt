@@ -2368,7 +2368,9 @@ private fun HeroScreen(
                                 tint = if (!colors.isLight) Color(0xFF93C5FD) else colors.accent,
                             )
                             Text(
-                                text = if (missingKey) "尚未配置 API Key · 点此 1 步填写" else "尚未添加可用模型 · 点此拉取模型",
+                                text = stringResource(
+                                    if (missingKey) R.string.chat_setup_missing_key else R.string.chat_setup_missing_model,
+                                ),
                                 color = colors.labelPrimary.copy(alpha = 0.88f),
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Medium,
@@ -2392,7 +2394,7 @@ private fun HeroScreen(
                         else -> 0
                     }
                     io.github.hakunm.deepseekharness.ui.chat.DshFloatingModePill(
-                        options = listOf("聊天", "任务"),
+                        options = listOf(stringResource(R.string.chat_mode_chat), stringResource(R.string.chat_mode_task)),
                         selectedIndex = modeIdx,
                         onSelect = { idx ->
                             if (idx == 0) {

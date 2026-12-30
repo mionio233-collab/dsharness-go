@@ -537,4 +537,39 @@
         <item>Téléchargement lancé ; vérification de la page</item>
         <item>Vérification du résultat à l’écran</item>
     </string-array>
+    <string name="md_expand_full_content">Afficher tout le contenu (%1$d caractères)</string>
+    <string name="md_copy_code">Copier le code</string>
+    <string name="md_copy">Copier</string>
+    <string name="md_copied">Copié</string>
+    <string name="md_code_copied_toast">Code copié</string>
+    <string name="md_table_summary_rows_cols">Tableau · %1$d lignes × %2$d col.</string>
+    <string name="md_table_summary_cols">Tableau · %1$d col.</string>
+    <string name="md_table_fullscreen_title">Tableau (%1$d lignes × %2$d col.)</string>
+    <string name="md_table_copy_md_long">Copier MD</string>
+    <string name="md_table_copy_csv_long">Copier CSV</string>
+    <string name="md_table_copied_md_toast">Tableau Markdown copié</string>
+    <string name="md_table_copied_csv_toast">Tableau CSV copié</string>
+    <string name="md_table_copied_cell_toast">Cellule copiée</string>
+    <string name="md_table_fullscreen_desc">Afficher le tableau en plein écran</string>
+    <string name="md_close">Fermer</string>
+    <string name="math_copied_toast">Formule LaTeX copiée</string>
+    <string name="office_loading">Analyse du document Office…</string>
+    <string name="office_open_external">Ouvrir dans une app externe</string>
+    <string name="office_parse_error">Impossible d\'analyser le document Office</string>
+    <string name="viewer_file_too_large_md">Le document dépasse 2 Mo. Ouvrez le code source ou une app externe.</string>
+    <string name="viewer_read_failed">Échec de la lecture</string>
+    <string name="chat_mode_chat">Chat</string>
+    <string name="chat_mode_task">Tâche</string>
+    <string name="chat_setup_missing_key">Clé API manquante · Appuyez pour configurer</string>
+    <string name="chat_setup_missing_model">Aucun modèle · Appuyez pour charger</string>
+    <string name="message_refine_prefix">Affiner la réponse · %1$s</string>
+    <string name="plugins_title">Plugins</string>
+    <string name="plugins_tab_discover">Découvrir</string>
+    <string name="plugins_tab_installed">Installés</string>
+    <string name="plugins_tab_create">Créer</string>
+    <string name="plugins_safe_mode_banner">Tous les plugins sont en pause. Réactivez-les dans Installés.</string>
+    <string name="plugins_empty_installed">Aucun plugin installé. Essayez un compagnon !</string>
+    <string name="plugins_no_matching_installed">Aucun plugin installé correspondant</string>
+    <string name="plugins_go_discover">Découvrir des plugins</string>
+    <string name="plugins_load_failed">Échec du chargement. Réessayez ou utilisez les plugins intégrés dans Découvrir.</string>
 </resources>

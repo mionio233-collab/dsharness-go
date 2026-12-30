@@ -94,10 +94,11 @@ import io.github.hakunm.deepseekharness.ui.theme.DswTheme
 internal fun copyMathLatex(context: Context, latex: String, onCopied: ((String) -> Unit)? = null) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
     cm?.setPrimaryClip(ClipData.newPlainText("LaTeX Formula", latex))
+    val msg = context.getString(io.github.hakunm.deepseekharness.R.string.math_copied_toast)
     if (onCopied != null) {
-        onCopied("已复制公式 LaTeX")
+        onCopied(msg)
     } else {
-        Toast.makeText(context, "已复制公式 LaTeX", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }
 }
 

@@ -339,7 +339,7 @@ internal fun MessageActions(
                                     val isZh = io.github.hakunm.deepseekharness.AppLocale.isChinese(context)
                                     io.github.hakunm.deepseekharness.ui.chat.ResponseModifyStyle.entries.forEach { style ->
                                         DropdownMenuItem(
-                                            text = { Text("精调回复 · ${style.label(isZh)}") },
+                                            text = { Text(stringResource(R.string.message_refine_prefix, style.label(isZh))) },
                                             leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(16.dp)) },
                                             onClick = { moreOpen = false; onModifyStyle(style) },
                                         )

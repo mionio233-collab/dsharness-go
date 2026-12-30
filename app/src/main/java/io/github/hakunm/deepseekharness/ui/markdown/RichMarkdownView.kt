@@ -75,6 +75,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -84,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import io.github.hakunm.deepseekharness.R
 import io.github.hakunm.deepseekharness.markdown.MarkdownBlock
 import io.github.hakunm.deepseekharness.markdown.MarkdownBlockParser
 import io.github.hakunm.deepseekharness.markdown.MarkdownTableColumnAlignment
@@ -227,7 +229,7 @@ fun RichMarkdownView(
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = "展开完整内容（共 ${markdown.length} 字）",
+                        text = stringResource(R.string.md_expand_full_content, markdown.length),
                         color = accentColor,
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     )
@@ -466,7 +468,7 @@ private fun CodeBlockCard(
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                         cm?.setPrimaryClip(ClipData.newPlainText("Code", code))
                         copied = true
-                        onShowToast?.invoke("已复制代码")
+                        onShowToast?.invoke(context.getString(R.string.md_code_copied_toast))
                     }
                     .padding(horizontal = 6.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -474,12 +476,12 @@ private fun CodeBlockCard(
             ) {
                 Icon(
                     imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                    contentDescription = "复制代码",
+                    contentDescription = stringResource(R.string.md_copy_code),
                     tint = if (copied) Color(0xFF4ADE80) else Color(0xFFCBD5E1),
                     modifier = Modifier.size(13.dp),
                 )
                 Text(
-                    text = if (copied) "已复制" else "复制",
+                    text = if (copied) stringResource(R.string.md_copied) else stringResource(R.string.md_copy),
                     color = if (copied) Color(0xFF4ADE80) else Color(0xFFCBD5E1),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -576,7 +578,8 @@ private fun MarkdownTableCard(
                 modifier = Modifier.size(14.dp),
             )
             Text(
-                text = if (dataRowCount > 0) "表格 · $dataRowCount 行 × $colCount 列" else "表格 · $colCount 列",
+                text = if (dataRowCount > 0) stringResource(R.string.md_table_summary_rows_cols, dataRowCount, colCount)
+                else stringResource(R.string.md_table_summary_cols, colCount),
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = FontWeight.SemiBold,
                     fontFeatureSettings = "tnum",
@@ -584,23 +587,25 @@ private fun MarkdownTableCard(
                 color = DswTheme.colors.labelSecondary,
                 modifier = Modifier.weight(1f),
             )
+            val mdToast = stringResource(R.string.md_table_copied_md_toast)
+            val csvToast = stringResource(R.string.md_table_copied_csv_toast)
             Row(
                 modifier = Modifier
                     .clip(CircleShape)
                     .background(chipBg)
-                    .clickable { copyPayload("Markdown Table", markdownClipboard, "md", "已复制 Markdown 表格") }
+                    .clickable { copyPayload("Markdown Table", markdownClipboard, "md", mdToast) }
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Icon(
                     imageVector = if (copiedKind == "md") Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                    contentDescription = "复制 Markdown 表格",
+                    contentDescription = stringResource(R.string.md_table_copy_md_long),
                     tint = if (copiedKind == "md") Color(0xFF22C55E) else DswTheme.colors.labelSecondary,
                     modifier = Modifier.size(12.dp),
                 )
                 Text(
-                    text = if (copiedKind == "md") "已复制" else "MD",
+                    text = if (copiedKind == "md") stringResource(R.string.md_copied) else "MD",
                     color = if (copiedKind == "md") Color(0xFF22C55E) else DswTheme.colors.labelSecondary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -610,19 +615,19 @@ private fun MarkdownTableCard(
                 modifier = Modifier
                     .clip(CircleShape)
                     .background(chipBg)
-                    .clickable { copyPayload("CSV Table", csvClipboard, "csv", "已复制 CSV 表格") }
+                    .clickable { copyPayload("CSV Table", csvClipboard, "csv", csvToast) }
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Icon(
                     imageVector = if (copiedKind == "csv") Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                    contentDescription = "复制 CSV 表格",
+                    contentDescription = stringResource(R.string.md_table_copy_csv_long),
                     tint = if (copiedKind == "csv") Color(0xFF22C55E) else DswTheme.colors.labelSecondary,
                     modifier = Modifier.size(12.dp),
                 )
                 Text(
-                    text = if (copiedKind == "csv") "已复制" else "CSV",
+                    text = if (copiedKind == "csv") stringResource(R.string.md_copied) else "CSV",
                     color = if (copiedKind == "csv") Color(0xFF22C55E) else DswTheme.colors.labelSecondary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -639,7 +644,7 @@ private fun MarkdownTableCard(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.OpenInFull,
-                        contentDescription = "全屏查看表格",
+                        contentDescription = stringResource(R.string.md_table_fullscreen_desc),
                         tint = DswTheme.colors.labelSecondary,
                         modifier = Modifier.size(12.dp),
                     )
@@ -671,22 +676,24 @@ private fun MarkdownTableCard(
             Scaffold(
                 topBar = {
                     TopAppBar(
-                        title = { Text("表格详情（$dataRowCount 行 × $colCount 列）", fontSize = 16.sp) },
+                        title = { Text(stringResource(R.string.md_table_fullscreen_title, dataRowCount, colCount), fontSize = 16.sp) },
                         navigationIcon = {
                             IconButton(onClick = { showFullscreen = false }) {
-                                Icon(Icons.Outlined.Close, contentDescription = "关闭")
+                                Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.md_close))
                             }
                         },
                         actions = {
+                            val mdCopiedToast = stringResource(R.string.md_table_copied_md_toast)
+                            val csvCopiedToast = stringResource(R.string.md_table_copied_csv_toast)
                             TextButton(onClick = {
-                                copyPayload("Markdown Table", markdownClipboard, "md", "已复制 Markdown 表格")
+                                copyPayload("Markdown Table", markdownClipboard, "md", mdCopiedToast)
                             }) {
-                                Text("复制 MD")
+                                Text(stringResource(R.string.md_table_copy_md_long))
                             }
                             TextButton(onClick = {
-                                copyPayload("CSV Table", csvClipboard, "csv", "已复制 CSV 表格")
+                                copyPayload("CSV Table", csvClipboard, "csv", csvCopiedToast)
                             }) {
-                                Text("复制 CSV")
+                                Text(stringResource(R.string.md_table_copy_csv_long))
                             }
                         },
                     )
@@ -774,8 +781,9 @@ private fun StickyFreezeTableGrid(
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.setPrimaryClip(ClipData.newPlainText("Table Cell", plain))
-        if (onShowToast != null) onShowToast("已复制单元格")
-        else Toast.makeText(context, "已复制单元格", Toast.LENGTH_SHORT).show()
+        val cellCopied = context.getString(R.string.md_table_copied_cell_toast)
+        if (onShowToast != null) onShowToast(cellCopied)
+        else Toast.makeText(context, cellCopied, Toast.LENGTH_SHORT).show()
     }
 
     BoxWithConstraints(modifier = modifier) {

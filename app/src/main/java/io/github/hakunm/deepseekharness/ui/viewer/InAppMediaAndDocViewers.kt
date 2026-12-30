@@ -1658,10 +1658,11 @@ internal fun InAppMarkdownViewerView(
     onTextLoaded: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val tooLargeMsg = androidx.compose.ui.res.stringResource(io.github.hakunm.deepseekharness.R.string.viewer_file_too_large_md)
     val content by produceState<Result<String>?>(initialValue = null, file) {
         value = withContext(Dispatchers.IO) {
             runCatching {
-                require(file.length() <= 2 * 1024 * 1024L) { "文档超过 2 MB，请使用源码或外部应用查看" }
+                require(file.length() <= 2 * 1024 * 1024L) { tooLargeMsg }
                 file.readText()
             }
         }
@@ -1673,7 +1674,11 @@ internal fun InAppMarkdownViewerView(
             CircularProgressIndicator(strokeWidth = 2.5.dp)
         }
         loaded.isFailure -> Box(modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-            Text(loaded.exceptionOrNull()?.message ?: "读取失败", color = DswTheme.colors.danger)
+            Text(
+                loaded.exceptionOrNull()?.message
+                    ?: androidx.compose.ui.res.stringResource(io.github.hakunm.deepseekharness.R.string.viewer_read_failed),
+                color = DswTheme.colors.danger,
+            )
         }
         else -> {
             val md = loaded.getOrThrow()

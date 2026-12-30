@@ -537,4 +537,39 @@
         <item>다운로드를 탭했습니다. 화면 변화를 확인하는 중</item>
         <item>화면에서 작업 결과를 확인하는 중</item>
     </string-array>
+    <string name="md_expand_full_content">전체 내용 펼치기(총 %1$d자)</string>
+    <string name="md_copy_code">코드 복사</string>
+    <string name="md_copy">복사</string>
+    <string name="md_copied">복사됨</string>
+    <string name="md_code_copied_toast">코드를 복사했습니다</string>
+    <string name="md_table_summary_rows_cols">표 · %1$d행 × %2$d열</string>
+    <string name="md_table_summary_cols">표 · %1$d열</string>
+    <string name="md_table_fullscreen_title">표 상세(%1$d행 × %2$d열)</string>
+    <string name="md_table_copy_md_long">MD 복사</string>
+    <string name="md_table_copy_csv_long">CSV 복사</string>
+    <string name="md_table_copied_md_toast">Markdown 표를 복사했습니다</string>
+    <string name="md_table_copied_csv_toast">CSV 표를 복사했습니다</string>
+    <string name="md_table_copied_cell_toast">셀을 복사했습니다</string>
+    <string name="md_table_fullscreen_desc">표 전체 화면 보기</string>
+    <string name="md_close">닫기</string>
+    <string name="math_copied_toast">수식 LaTeX를 복사했습니다</string>
+    <string name="office_loading">Office 문서를 분석하는 중…</string>
+    <string name="office_open_external">외부 앱으로 열기</string>
+    <string name="office_parse_error">Office 문서를 분석할 수 없습니다</string>
+    <string name="viewer_file_too_large_md">문서가 2 MB를 초과합니다. 소스 보기나 외부 앱을 이용해 주세요.</string>
+    <string name="viewer_read_failed">파일을 읽지 못했습니다</string>
+    <string name="chat_mode_chat">채팅</string>
+    <string name="chat_mode_task">작업</string>
+    <string name="chat_setup_missing_key">API Key 미설정 · 탭하여 설정</string>
+    <string name="chat_setup_missing_model">모델 없음 · 탭하여 가져오기</string>
+    <string name="message_refine_prefix">답변 다듬기 · %1$s</string>
+    <string name="plugins_title">플러그인</string>
+    <string name="plugins_tab_discover">탐색</string>
+    <string name="plugins_tab_installed">설치됨</string>
+    <string name="plugins_tab_create">만들기</string>
+    <string name="plugins_safe_mode_banner">모든 플러그인이 일시 중지되었습니다. 설치됨 탭에서 재개할 수 있습니다</string>
+    <string name="plugins_empty_installed">설치된 플러그인이 없습니다. 컴패니언 펫을 사용해 보세요</string>
+    <string name="plugins_no_matching_installed">일치하는 설치된 플러그인이 없습니다</string>
+    <string name="plugins_go_discover">플러그인 탐색</string>
+    <string name="plugins_load_failed">불러오기에 실패했습니다. 다시 시도하거나 탐색 탭의 기본 플러그인을 사용하세요</string>
 </resources>

@@ -211,7 +211,7 @@ fun GoPluginHubScreen(onBack: (() -> Unit)? = null, onOpenDesktop: (() -> Unit)?
                 repositories = market.discover(page)
             }
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { loadNotice = "加载失败，请重试；也可以返回发现页使用内置插件" }
+        catch (_: Exception) { loadNotice = context.getString(io.github.hakunm.deepseekharness.R.string.plugins_load_failed) }
         finally { loading = false }
     }
     val topTabMapping = listOf(0, 2, 3)
@@ -247,7 +247,7 @@ fun GoPluginHubScreen(onBack: (() -> Unit)? = null, onOpenDesktop: (() -> Unit)?
                 text = when (tab) {
                     1 -> "社区插件"
                     4 -> "本机技能"
-                    else -> "插件"
+                    else -> androidx.compose.ui.res.stringResource(io.github.hakunm.deepseekharness.R.string.plugins_title)
                 },
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold,
@@ -268,7 +268,11 @@ fun GoPluginHubScreen(onBack: (() -> Unit)? = null, onOpenDesktop: (() -> Unit)?
         if (tab != 1 && tab != 4) {
             val selectedTabIdx = topTabMapping.indexOf(tab).coerceAtLeast(0)
             DswGlassTabs(
-                options = listOf("发现", "已安装", "创作"),
+                options = listOf(
+                    androidx.compose.ui.res.stringResource(io.github.hakunm.deepseekharness.R.string.plugins_tab_discover),
+                    androidx.compose.ui.res.stringResource(io.github.hakunm.deepseekharness.R.string.plugins_tab_installed),
+                    androidx.compose.ui.res.stringResource(io.github.hakunm.deepseekharness.R.string.plugins_tab_create),
+                ),
                 selectedIndex = selectedTabIdx,
                 onSelect = { idx ->
                     if (!busy) {
@@ -292,7 +296,11 @@ fun GoPluginHubScreen(onBack: (() -> Unit)? = null, onOpenDesktop: (() -> Unit)?
         }
         if (loadError != null) Text(loadError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall, color = colors.accent)
-        if (state.safeMode) Text("所有插件已暂停，可在已安装页恢复", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        if (state.safeMode) Text(
+            androidx.compose.ui.res.stringResource(io.github.hakunm.deepseekharness.R.string.plugins_safe_mode_banner),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
 
         // Frosted Pill Search Capsule
         if (tab <= 2) {
@@ -627,14 +635,23 @@ fun GoPluginHubScreen(onBack: (() -> Unit)? = null, onOpenDesktop: (() -> Unit)?
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Text(
-                                    if (state.installed.isEmpty()) "还没有安装插件，先选一只宠物试试吧" else "没有匹配的已安装插件",
+                                    androidx.compose.ui.res.stringResource(
+                                        if (state.installed.isEmpty()) io.github.hakunm.deepseekharness.R.string.plugins_empty_installed
+                                        else io.github.hakunm.deepseekharness.R.string.plugins_no_matching_installed,
+                                    ),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = colors.labelSecondary,
                                 )
                                 DswGlassButton(
                                     variant = GlassVariant.TINTED,
                                     onClick = { tab = 0; query = "" },
-                                ) { Text("去发现插件", fontSize = 13.sp, fontWeight = FontWeight.Medium) }
+                                ) {
+                                    Text(
+                                        androidx.compose.ui.res.stringResource(io.github.hakunm.deepseekharness.R.string.plugins_go_discover),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
                             }
                         }
                     }

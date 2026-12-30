@@ -88,7 +88,7 @@ internal fun InAppOfficeDocumentViewerView(
             val subtitle = if (size.isNotBlank()) "$detail · $size" else detail
             onMetaLoaded(subtitle, parsed.plainText)
         }.onFailure { err ->
-            loadError = err.message ?: "无法解析办公文档"
+            loadError = err.message ?: ""
         }
     }
 
@@ -96,7 +96,12 @@ internal fun InAppOfficeDocumentViewerView(
         loadError != null -> {
             Box(modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(loadError!!, color = DswTheme.colors.labelSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
+                    Text(
+                        loadError!!.ifBlank { androidx.compose.ui.res.stringResource(io.github.hakunm.deepseekharness.R.string.office_parse_error) },
+                        color = DswTheme.colors.labelSecondary,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                    )
                     Surface(
                         onClick = onOpenExternal,
                         shape = CircleShape,
@@ -108,7 +113,12 @@ internal fun InAppOfficeDocumentViewerView(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(15.dp), tint = DswTheme.colors.accent)
-                            Text("用外部应用打开", color = DswTheme.colors.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                androidx.compose.ui.res.stringResource(io.github.hakunm.deepseekharness.R.string.office_open_external),
+                                color = DswTheme.colors.accent,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         }
                     }
                 }
@@ -118,7 +128,11 @@ internal fun InAppOfficeDocumentViewerView(
             Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp, color = DswTheme.colors.accent)
-                    Text("正在解析办公文档…", color = DswTheme.colors.labelSecondary, fontSize = 13.sp)
+                    Text(
+                        androidx.compose.ui.res.stringResource(io.github.hakunm.deepseekharness.R.string.office_loading),
+                        color = DswTheme.colors.labelSecondary,
+                        fontSize = 13.sp,
+                    )
                 }
             }
         }
