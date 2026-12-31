@@ -1,6 +1,5 @@
 package io.github.hakunm.deepseekharness.local
 
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -9,21 +8,12 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import okhttp3.Call
-import okhttp3.Callback
-import okhttp3.Connection
-import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.Response
-import java.io.EOFException
-import java.io.IOException
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
+import okhttp3.ResponseBody
 
 internal suspend fun anthropicStreamingCompletion(
     http: OkHttpClient,
@@ -31,96 +21,9 @@ internal suspend fun anthropicStreamingCompletion(
     guard: (() -> Boolean)?,
     progress: (LocalMessage) -> Unit,
     requestBodySent: () -> Unit = {},
-): LocalCompletion = suspendCancellableCoroutine { continuation ->
-    var connectionAcquired = false
-    val call = http.newBuilder().eventListener(object : EventListener() {
-        override fun connectionAcquired(call: Call, connection: Connection) { connectionAcquired = true }
-        override fun requestBodyEnd(call: Call, byteCount: Long) { if (byteCount > 0) requestBodySent() }
-    }).addNetworkInterceptor { chain ->
-        if (guard != null && !guard()) throw IOException("visual_authorization_or_window_changed")
-        chain.proceed(chain.request())
-    }.build().newCall(request)
-    continuation.invokeOnCancellation { call.cancel() }
-    if (guard != null && !guard()) {
-        continuation.resumeWithException(IllegalStateException("visual_authorization_or_window_changed"))
-        return@suspendCancellableCoroutine
-    }
-    var headersReceived = false
-    var partialReceived = false
-    fun fail(e: Exception) {
-        val failure = if (e is IOException) providerNetworkFailure(e, connectionAcquired, headersReceived, partialReceived) else e
-        if (continuation.isActive) continuation.resumeWithException(failure)
-    }
-    call.enqueue(object : Callback {
-        override fun onFailure(call: Call, e: IOException) = fail(e)
-        override fun onResponse(call: Call, response: Response) {
-            headersReceived = true
-            try {
-                val completion = response.use {
-                    val body = it.body ?: error("No response body")
-                    if (!it.isSuccessful) {
-                        val errBody = runCatching { body.string() }.getOrDefault("")
-                        val detail = runCatching {
-                            val err = Json.parseToJsonElement(errBody).jsonObject["error"]
-                            when (err) {
-                                is JsonObject -> (err["message"] as? JsonPrimitive)?.contentOrNull
-                                is JsonPrimitive -> err.contentOrNull
-                                else -> null
-                            }
-                        }.getOrNull()
-                        error("HTTP ${it.code}${detail?.let { d -> ": $d" } ?: ""}")
-                    }
-                    val source = body.source()
-                    val peek = source.peek()
-                    var first: Byte? = null
-                    while (!peek.exhausted()) {
-                        val byte = peek.readByte()
-                        if (byte.toInt().toChar() !in " \r\n\t") { first = byte; break }
-                    }
-                    val isJson = first?.toInt()?.toChar() == '{'
-                    val assembler = AnthropicAssembler { partial ->
-                        partialReceived = partialReceived || partial.content.isNotEmpty() || !partial.reasoningContent.isNullOrEmpty()
-                        progress(partial)
-                    }
-                    if (isJson) {
-                        assembler.acceptJson(Json.parseToJsonElement(body.string()).jsonObject)
-                    } else {
-                        var currentEvent = ""
-                        val dataBuf = StringBuilder()
-                        fun dispatch() {
-                            val payload = dataBuf.toString().trim()
-                            val eventName = currentEvent.trim()
-                            dataBuf.setLength(0)
-                            currentEvent = ""
-                            if (payload.isEmpty() || payload == "[DONE]") return
-                            val obj = Json.parseToJsonElement(payload).jsonObject
-                            assembler.acceptEvent(eventName.ifEmpty { (obj["type"] as? JsonPrimitive)?.contentOrNull.orEmpty() }, obj)
-                        }
-                        while (!assembler.finished && continuation.isActive) {
-                            val line = source.readUtf8Line() ?: break
-                            when {
-                                line.isEmpty() -> dispatch()
-                                line.startsWith("event:") -> currentEvent = line.removePrefix("event:").trim()
-                                line.startsWith("data:") -> {
-                                    if (dataBuf.isNotEmpty()) dataBuf.append('\n')
-                                    dataBuf.append(line.removePrefix("data:").trimStart())
-                                }
-                            }
-                        }
-                        if (!assembler.finished && dataBuf.isNotEmpty()) dispatch()
-                        if (!assembler.finished) throw EOFException("Incomplete provider stream")
-                    }
-                    assembler.result()
-                }
-                if (continuation.isActive) continuation.resume(completion)
-            } catch (e: Exception) {
-                fail(e)
-            }
-        }
-    })
-}
+): LocalCompletion = executeProviderStream(http, request, guard, progress, requestBodySent) { AnthropicAssembler(it) }
 
-internal class AnthropicAssembler(private val progress: (LocalMessage) -> Unit) {
+internal class AnthropicAssembler(private val progress: (LocalMessage) -> Unit) : StreamProtocolAdapter {
     private val content = StringBuilder()
     private val reasoning = StringBuilder()
 
@@ -133,8 +36,22 @@ internal class AnthropicAssembler(private val progress: (LocalMessage) -> Unit) 
 
     private val toolBlocks = sortedMapOf<Int, ToolUsePart>()
     private var usageMap = linkedMapOf<String, JsonElement>()
-    var finished = false
+    override var finished = false
         private set
+    override val stopWhenFinished: Boolean get() = true
+    override val acceptDoneSentinel: Boolean get() = false
+    override fun httpError(code: Int, body: ResponseBody): Nothing {
+        val errBody = runCatching { body.string() }.getOrDefault("")
+        val detail = runCatching {
+            val err = Json.parseToJsonElement(errBody).jsonObject["error"]
+            when (err) {
+                is JsonObject -> (err["message"] as? JsonPrimitive)?.contentOrNull
+                is JsonPrimitive -> err.contentOrNull
+                else -> null
+            }
+        }.getOrNull()
+        error("HTTP $code${detail?.let { d -> ": $d" } ?: ""}")
+    }
     private var bufferedResponse = false
 
     private fun JsonObject.str(key: String): String = (get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
@@ -160,7 +77,7 @@ internal class AnthropicAssembler(private val progress: (LocalMessage) -> Unit) 
         )
     }
 
-    fun acceptEvent(eventType: String, root: JsonObject) {
+    override fun acceptEvent(eventType: String, root: JsonObject) {
         val type = eventType.ifEmpty { root.str("type") }
         when (type) {
             "error" -> {
@@ -236,7 +153,7 @@ internal class AnthropicAssembler(private val progress: (LocalMessage) -> Unit) 
         }
     }
 
-    fun acceptJson(root: JsonObject) {
+    override fun acceptJson(root: JsonObject) {
         bufferedResponse = true
         mergeUsage(root["usage"] as? JsonObject)
         val blocks = root["content"] as? JsonArray ?: error("Empty completion")
@@ -265,7 +182,7 @@ internal class AnthropicAssembler(private val progress: (LocalMessage) -> Unit) 
         finished = true
     }
 
-    fun result(): LocalCompletion {
+    override fun result(): LocalCompletion {
         val tools = toolBlocks.values.map { part ->
             require(part.id.isNotEmpty() && part.name.isNotEmpty()) { "Incomplete tool call; tools were not executed" }
             val rawArgs = part.inputJson.toString().trim().ifEmpty {
