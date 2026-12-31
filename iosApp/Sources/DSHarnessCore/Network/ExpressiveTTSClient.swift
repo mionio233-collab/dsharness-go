@@ -33,6 +33,8 @@ public struct ExpressiveTTSRequest: Sendable {
     public let referenceAudioData: Data?
     /// Real-time Live Voice turn: prefer the engine's lowest-latency mode (e.g. Fish Audio `latency: low`).
     public let lowLatency: Bool
+    /// Context-driven sustained emotion cue for this specific sentence chunk (e.g. `"empathetic"`, `"excited"`, `"apologetic"`).
+    public let dynamicEmotionCue: String?
 
     public init(
         text: String,
@@ -40,7 +42,8 @@ public struct ExpressiveTTSRequest: Sendable {
         settings: LiveVoiceSettings,
         apiKey: String,
         referenceAudioData: Data? = nil,
-        lowLatency: Bool = false
+        lowLatency: Bool = false,
+        dynamicEmotionCue: String? = nil
     ) {
         self.text = text
         self.voice = voice
@@ -48,6 +51,7 @@ public struct ExpressiveTTSRequest: Sendable {
         self.apiKey = apiKey
         self.referenceAudioData = referenceAudioData
         self.lowLatency = lowLatency
+        self.dynamicEmotionCue = dynamicEmotionCue
     }
 }
 
@@ -102,9 +106,10 @@ public actor ExpressiveTTSClient {
             let root = OpenAIStreamParser.normalizeApiRoot(baseURL)
             guard let url = URL(string: root + "/audio/speech") else { throw ExpressiveTTSError.invalidEndpoint }
             let voiceId = req.voice.resolvedVoiceId(for: .siliconFlow, modelId: model)
+            let cleanInput = LiveEmotionCue.stripCues(trimmedText)
             let body: [String: Any] = [
                 "model": model,
-                "input": trimmedText,
+                "input": cleanInput.isEmpty ? trimmedText : cleanInput,
                 "voice": voiceId,
                 "response_format": "mp3",
                 "speed": speed,
@@ -191,12 +196,15 @@ public actor ExpressiveTTSClient {
                 "vol": 1.0,
                 "pitch": 0,
             ]
-            if !req.settings.personaStyle.minimaxEmotion.isEmpty {
-                voiceSetting["emotion"] = req.settings.personaStyle.minimaxEmotion
+            let resolvedMinimaxEmotion = LiveEmotionCue.minimaxEmotion(forToneCue: req.dynamicEmotionCue)
+                ?? req.settings.personaStyle.minimaxEmotion
+            if !resolvedMinimaxEmotion.isEmpty {
+                voiceSetting["emotion"] = resolvedMinimaxEmotion
             }
+            let cleanMinimaxText = LiveEmotionCue.stripCues(trimmedText)
             let body: [String: Any] = [
                 "model": model,
-                "text": trimmedText,
+                "text": cleanMinimaxText.isEmpty ? trimmedText : cleanMinimaxText,
                 "stream": false,
                 "voice_setting": voiceSetting,
                 "audio_setting": [
@@ -251,9 +259,10 @@ public actor ExpressiveTTSClient {
             guard let url = URL(string: root + "/audio/speech") else { throw ExpressiveTTSError.invalidEndpoint }
             let voiceId = req.voice.resolvedVoiceId(for: .openAICompatible, modelId: model)
 
+            let cleanOpenAIText = LiveEmotionCue.stripCues(trimmedText)
             var body: [String: Any] = [
                 "model": model,
-                "input": trimmedText,
+                "input": cleanOpenAIText.isEmpty ? trimmedText : cleanOpenAIText,
                 "voice": voiceId.isEmpty ? "coral" : voiceId,
                 "response_format": "mp3",
                 "speed": speed,
@@ -261,7 +270,10 @@ public actor ExpressiveTTSClient {
             let lowerModel = model.lowercased()
             let supportsInstructions = lowerModel.contains("gpt-4o-mini-tts") || lowerModel.contains("instruct") || lowerModel.contains("qwen")
             if supportsInstructions {
-                body["instructions"] = req.settings.personaStyle.ttsStyleInstruction
+                body["instructions"] = LiveEmotionCue.openAIInstruction(
+                    base: req.settings.personaStyle.ttsStyleInstruction,
+                    toneCue: req.dynamicEmotionCue
+                )
             }
             do {
                 return try await postAudioRequest(url: url, token: token, body: body)

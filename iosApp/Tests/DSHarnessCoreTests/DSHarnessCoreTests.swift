@@ -2869,4 +2869,144 @@ extension DSHarnessCoreTests {
         }
         #expect(cursor.update(with: md, isStreaming: false) == oneShot)
     }
+
+    @Test("Live Voice reply-language directives catch natural spoken Chinese/English requests and drop punctuation-only ASR noise")
+    func liveVoiceLanguageDirectiveAndNoiseFilterTests() {
+        // 1. Exact real-world spoken directives (zero punctuation from ASR) MUST lock target reply language immediately
+        #expect(LiveReplyLanguageDirective.detect(in: "回答我用日语回答我") == .lockReplyLanguage(.ja))
+        #expect(LiveReplyLanguageDirective.detect(in: "不是要用日语说吗？") == .lockReplyLanguage(.ja))
+        #expect(LiveReplyLanguageDirective.detect(in: "怎么不用日语说") == .lockReplyLanguage(.ja))
+        #expect(LiveReplyLanguageDirective.detect(in: "重新用日语说一遍") == .lockReplyLanguage(.ja))
+        #expect(LiveReplyLanguageDirective.detect(in: "用日语回答我") == .lockReplyLanguage(.ja))
+        #expect(LiveReplyLanguageDirective.detect(in: "日语回答我") == .lockReplyLanguage(.ja))
+        #expect(LiveReplyLanguageDirective.detect(in: "怎么不用英语说") == .lockReplyLanguage(.en))
+        #expect(LiveReplyLanguageDirective.detect(in: "直接用韩语播报") == .lockReplyLanguage(.ko))
+        #expect(LiveReplyLanguageDirective.detect(in: "Answer me in Japanese") == .lockReplyLanguage(.ja))
+        #expect(LiveReplyLanguageDirective.detect(in: "Weren't you supposed to speak Japanese?") == .lockReplyLanguage(.ja))
+
+        // Session resolution keeps the Japanese lock across follow-up Chinese turns
+        let r1 = LiveReplyLanguageDirective.resolve(utterance: "回答我用日语回答我", spokenLanguage: .zh, currentSessionOverride: nil)
+        #expect(r1.effectiveReplyLanguage == .ja)
+        #expect(r1.nextSessionOverride == .ja)
+        #expect(r1.isUserLocked == true)
+
+        let r2 = LiveReplyLanguageDirective.resolve(utterance: "明天呢", spokenLanguage: .zh, currentSessionOverride: r1.nextSessionOverride)
+        #expect(r2.effectiveReplyLanguage == .ja)
+        #expect(r2.isUserLocked == true)
+
+        // Guards: self-description, one-off translation, and reset MUST NOT false-lock
+        #expect(LiveReplyLanguageDirective.detect(in: "我只会说中文") == .none)
+        #expect(LiveReplyLanguageDirective.detect(in: "我不会说日语") == .none)
+        #expect(LiveReplyLanguageDirective.detect(in: "苹果用日语怎么说") == .oneTurnFlexible)
+        #expect(LiveReplyLanguageDirective.detect(in: "不用说日语了") == .resetToAutoMatch)
+        #expect(LiveReplyLanguageDirective.detect(in: "恢复自动语言") == .resetToAutoMatch)
+
+        // 2. Punctuation-only ASR artifacts (e.g. ".", "。", "...") MUST be dropped completely
+        for noise in [".", "...", "。", "，", "?", "!", "   ", "<|zh|><|NEUTRAL|>.", "—"] {
+            #expect(LiveVoiceASRFusion.hasMeaningfulSpeechContent(noise) == false)
+            #expect(LiveVoiceASRFusion.selectBestTranscript(
+                senseVoiceText: noise,
+                senseVoiceLanguage: .en,
+                appleText: nil,
+                appleLocaleIdentifier: "zh-CN"
+            ) == nil)
+        }
+        #expect(LiveVoiceASRFusion.hasMeaningfulSpeechContent("嗯") == true)
+        #expect(LiveVoiceASRFusion.hasMeaningfulSpeechContent("24度") == true)
+    }
+
+    @Test("LiveEmotionCue carries sustained emotional tone across streaming chunks without repeating one-shot vocal sounds")
+    func liveEmotionContinuityAndDynamicEngineMappingTests() {
+        // 1. Opening tone carries smoothly across sentences 2 & 3 instead of dropping back to neutral!
+        let c1 = LiveEmotionCue.applyContinuity(to: "[sad] 听到你这么难过，我心里也不好受。", activeTone: nil)
+        #expect(c1.fishText == "[sad] 听到你这么难过，我心里也不好受。")
+        #expect(c1.chunkTone == "sad")
+        #expect(c1.activeTone == "sad")
+
+        let c2 = LiveEmotionCue.applyContinuity(to: "你最近是不是压力太大了？", activeTone: c1.activeTone)
+        #expect(c2.fishText == "[sad] 你最近是不是压力太大了？")
+        #expect(c2.chunkTone == "sad")
+        #expect(c2.activeTone == "sad")
+
+        // Mid-reply emotional shift updates active tone for sentence 3 and beyond
+        let c3 = LiveEmotionCue.applyContinuity(to: "[gentle] 没关系，慢慢跟我说。", activeTone: c2.activeTone)
+        #expect(c3.fishText == "[gentle] 没关系，慢慢跟我说。")
+        #expect(c3.chunkTone == "gentle")
+        #expect(c3.activeTone == "gentle")
+
+        let c4 = LiveEmotionCue.applyContinuity(to: "我一直都在陪着你呢。", activeTone: c3.activeTone)
+        #expect(c4.fishText == "[gentle] 我一直都在陪着你呢。")
+        #expect(c4.chunkTone == "gentle")
+
+        // 2. One-shot vocal sounds ([laughing], [sighing]) are NEVER repeated on following chunks,
+        //    yet infer or preserve the surrounding sustained mood!
+        let l1 = LiveEmotionCue.applyContinuity(to: "[laughing] 哈哈哈，这也太离谱了吧！", activeTone: nil)
+        #expect(l1.fishText == "[laughing] 哈哈哈，这也太离谱了吧！")
+        #expect(l1.activeTone == "cheerful")
+
+        let l2 = LiveEmotionCue.applyContinuity(to: "你当时什么反应呀？", activeTone: l1.activeTone)
+        #expect(l2.fishText == "[cheerful] 你当时什么反应呀？")
+        #expect(!l2.fishText.contains("[laughing]"))
+
+        let s1 = LiveEmotionCue.applyContinuity(to: "[empathetic] 辛苦你了。", activeTone: nil)
+        let s2 = LiveEmotionCue.applyContinuity(to: "[sighing] 确实挺不容易的。", activeTone: s1.activeTone)
+        #expect(s2.fishText == "[sighing] 确实挺不容易的。")
+        #expect(s2.activeTone == "empathetic")
+        let s3 = LiveEmotionCue.applyContinuity(to: "今晚早点休息吧。", activeTone: s2.activeTone)
+        #expect(s3.fishText == "[empathetic] 今晚早点休息吧。")
+        #expect(!s3.fishText.contains("[sighing]"))
+
+        // 2b. Intra-chunk multi-sentence reinforcement keeps Fish Audio S2/S3 from decaying after `。`/`!`/`?`,
+        //     and contradictory leading sound effects switch mood cleanly without `[sad] [laughing]` clashes!
+        let multi = LiveEmotionCue.applyContinuity(to: "[sad] 第一句。第二句！第三句？", activeTone: nil)
+        #expect(multi.fishText == "[sad] 第一句。[sad] 第二句！[sad] 第三句？")
+        let midShift = LiveEmotionCue.applyContinuity(to: "刚才是我不对。[warm] 别生气啦。保证认真听！", activeTone: "apologetic")
+        #expect(midShift.fishText == "[apologetic] 刚才是我不对。[warm] 别生气啦。[warm] 保证认真听！")
+        #expect(midShift.chunkTone == "apologetic")
+        #expect(midShift.activeTone == "warm")
+        let contrastSound = LiveEmotionCue.applyContinuity(to: "[laughing] 哈哈哈其实逗你的！别当真啦！", activeTone: "sad")
+        #expect(contrastSound.fishText == "[laughing] 哈哈哈其实逗你的！[cheerful] 别当真啦！")
+        #expect(!contrastSound.fishText.contains("[sad]"))
+        #expect(contrastSound.chunkTone == "cheerful")
+        #expect(contrastSound.activeTone == "cheerful")
+        let midFromNeutral = LiveEmotionCue.applyContinuity(to: "真的吗？[excited] 这也太棒了！快告诉我！", activeTone: nil)
+        #expect(midFromNeutral.fishText == "真的吗？[excited] 这也太棒了！[excited] 快告诉我！")
+        #expect(midFromNeutral.chunkTone == "excited")
+        #expect(midFromNeutral.activeTone == "excited")
+        let decimalSafe = LiveEmotionCue.applyContinuity(to: "[surprised] It is 3.5 degrees. Really cold!", activeTone: nil)
+        #expect(decimalSafe.fishText == "[surprised] It is 3.5 degrees. [surprised] Really cold!")
+        let pauseCarry = LiveEmotionCue.applyContinuity(to: "[break] 我真的不是故意的。", activeTone: "apologetic")
+        #expect(pauseCarry.fishText == "[break] [apologetic] 我真的不是故意的。")
+        #expect(pauseCarry.activeTone == "apologetic")
+
+        // 3. Explicit [neutral] resets back to normal factual delivery cleanly
+        let n1 = LiveEmotionCue.applyContinuity(to: "[playful] 哈哈开个玩笑！", activeTone: nil)
+        let n2 = LiveEmotionCue.applyContinuity(to: "[neutral] 下面说正事，今天气温24度。", activeTone: n1.activeTone)
+        #expect(n2.fishText == "下面说正事，今天气温24度。")
+        #expect(n2.chunkTone == nil)
+        #expect(n2.activeTone == nil)
+        let n3 = LiveEmotionCue.applyContinuity(to: "最低14度。", activeTone: n2.activeTone)
+        #expect(n3.fishText == "最低14度。")
+
+        // 4. [soft tone], [voice breaking], [neutral] are stripped from visible text
+        #expect(LiveEmotionCue.stripCues("[soft tone] 别怕，[voice breaking] 我在呢。[neutral] 好了。") == "别怕，我在呢。好了。")
+
+        // 5. Dynamic MiniMax & OpenAI instruct mapping adapts per-chunk tone
+        #expect(LiveEmotionCue.minimaxEmotion(forToneCue: "aggrieved, holding back tears") == "sad")
+        #expect(LiveEmotionCue.minimaxEmotion(forToneCue: "very excited") == "happy")
+        #expect(LiveEmotionCue.minimaxEmotion(forToneCue: "gentle") == "calm")
+        #expect(LiveEmotionCue.minimaxEmotion(forToneCue: "surprised") == "surprised")
+        #expect(LiveEmotionCue.minimaxEmotion(forToneCue: "neutral") == "neutral")
+        #expect(LiveEmotionCue.openAIInstruction(base: "Base.", toneCue: "empathetic").contains("empathetic"))
+
+        // 6. MiniMax & OpenAI gpt-4o-mini-tts enable context-adaptive emotion cues
+        var settings = LiveVoiceSettings(engine: .minimax)
+        #expect(settings.supportsInlineEmotionCues == true)
+        settings.engine = .openAICompatible
+        settings.modelId = "gpt-4o-mini-tts"
+        #expect(settings.supportsInlineEmotionCues == true)
+        settings.engine = .fishAudio
+        settings.modelId = "s1"
+        #expect(settings.supportsInlineEmotionCues == false)
+    }
 }

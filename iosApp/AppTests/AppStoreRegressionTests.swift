@@ -886,6 +886,110 @@ final class AppStoreRegressionTests: XCTestCase {
         XCTAssertFalse(ranDup)
     }
 
+    func testLiveVoiceTapOnlyUsesPlaybackAndReleasesRecording() {
+        let recorder = NativeVoiceRecorder()
+        let speaker = NativeSpeechSpeaker()
+        speaker.duplexAudioHost = recorder
+        let session = AVAudioSession.sharedInstance()
+        defer {
+            speaker.stop()
+            recorder.stopRecording()
+        }
+        recorder.bargeInSensitivity = .tapOnly
+        recorder.isRecording = true
+        recorder.startBargeInMonitoring()
+        speaker.beginLiveStream(messageId: "tap", locale: Locale(identifier: "zh-CN"))
+        XCTAssertFalse(recorder.isRecording)
+        XCTAssertFalse(recorder.isBargeInMonitoring)
+        XCTAssertEqual(session.category, .playback)
+        XCTAssertEqual(session.mode, .spokenAudio)
+
+        for mode in [VoiceBargeInSensitivity.standard, .sensitive] {
+            recorder.bargeInSensitivity = mode
+            speaker.beginLiveStream(messageId: mode.rawValue, locale: Locale(identifier: "zh-CN"))
+            XCTAssertEqual(session.category, .playAndRecord)
+            XCTAssertEqual(session.mode, .videoChat)
+        }
+    }
+
+    func testLiveVoiceStreamingWAVIsPlayableAndSilentClipsFail() throws {
+        typealias Clip = NativeSpeechSpeaker.PreparedSpeech
+        let samples = (0..<6_000).map { Float(sin(Double($0) * 0.1)) * 0.1 }
+        var wav = AudioReferenceProcessor.encodeWAV(samples: samples, sampleRate: 24_000)
+        // Both sizes may be unknown when a server sends a WAV before finishing synthesis.
+        for offset in [4, 40] {
+            wav.replaceSubrange(offset..<(offset + 4), with: [0xff, 0xff, 0xff, 0xff])
+        }
+        let standalone = try Clip(data: wav, interactive: true, playbackOnly: true)
+        XCTAssertNil(standalone.duplexSamples)
+        let player = try AVAudioPlayer(data: standalone.data)
+        XCTAssertEqual(player.duration, 0.25, accuracy: 0.01)
+        let duplex = try Clip(data: wav, interactive: true, playbackOnly: false)
+        XCTAssertEqual(duplex.duplexSamples?.count, samples.count)
+
+        let silent = AudioReferenceProcessor.encodeWAV(samples: Array(repeating: 0, count: 6_000), sampleRate: 24_000)
+        for standalone in [true, false] {
+            XCTAssertThrowsError(try Clip(data: silent, interactive: true, playbackOnly: standalone)) { error in
+                guard case ExpressiveTTSError.invalidAudioResponse = error else {
+                    return XCTFail("Unexpected error: \(error)")
+                }
+            }
+        }
+    }
+
+    func testLiveVoiceTapOnlyPlaysFishSentencesInOrder() async throws {
+        final class MockFish: URLProtocol, @unchecked Sendable {
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+            override func stopLoading() {}
+            override func startLoading() {
+                let samples = (0..<6_000).map { Float(sin(Double($0) * 0.1)) * 0.001 }
+                var wav = AudioReferenceProcessor.encodeWAV(samples: samples, sampleRate: 24_000)
+                wav.replaceSubrange(40..<44, with: [0xff, 0xff, 0xff, 0xff])
+                let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
+                                               headerFields: ["Content-Type": "audio/wav"])!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: wav)
+                client?.urlProtocolDidFinishLoading(self)
+            }
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockFish.self]
+        let session = URLSession(configuration: config)
+        let recorder = NativeVoiceRecorder()
+        recorder.bargeInSensitivity = .tapOnly
+        let speaker = NativeSpeechSpeaker()
+        speaker.duplexAudioHost = recorder
+        defer {
+            speaker.stop()
+            recorder.stopRecording()
+            session.invalidateAndCancel()
+        }
+        // Disable fallback so a failed clip cannot be masked by the simulator's system voice.
+        let settings = LiveVoiceSettings(engine: .fishAudio, customBaseURL: "https://voice.invalid",
+                                         autoFallbackToSystemVoice: false, bargeInSensitivity: .tapOnly)
+        let stream = NativeSpeechSpeaker.ExpressiveStreamConfig(
+            client: ExpressiveTTSClient(session: session), engine: settings.engine, voice: settings.activeVoice,
+            settings: settings, apiKey: "", referenceAudioData: nil, referenceAudioURL: nil, onDeviceModelDir: nil
+        )
+        var finishes = 0
+        speaker.onFinishSpeaking = { finishes += 1 }
+        speaker.beginLiveStream(messageId: "fish", locale: Locale(identifier: "zh-CN"), expressive: stream)
+        speaker.enqueueLiveSentence("第一句。")
+        speaker.enqueueLiveSentence("第二句。")
+        speaker.finishLiveStream()
+        var started = false
+        for _ in 0..<300 where finishes == 0 {
+            started = started || speaker.isActivelyPlayingAudio
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(started)
+        XCTAssertEqual(finishes, 1)
+        XCTAssertNil(speaker.lastTTSErrorHint)
+        XCTAssertNil(speaker.speakingMessageId)
+        XCTAssertEqual(speaker.revealedSpokenText, "第一句。第二句。")
+    }
+
     // MARK: - P1 #9: Live Voice Barge-In Stream Token Isolation
 
     func testLiveVoiceBargeInPreservesNewStreamingState() async throws {

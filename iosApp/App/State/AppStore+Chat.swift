@@ -1119,7 +1119,7 @@ extension AppStore {
     ) {
         guard !isDesktopMode else { return }
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty, LiveVoiceASRFusion.hasMeaningfulSpeechContent(text) else { return }
         let convId = activeConversation.id
         if isConversationStreaming(convId) {
             stopStreaming(for: convId)
@@ -1229,6 +1229,12 @@ extension AppStore {
                 wireMsg.content = "\(wireMsg.content)\n\n\(turnLang.wireLanguageHint(isUserLocked: liveLanguageUserLocked))"
                 history[lastIdx] = wireMsg
             }
+        }
+        if liveVoiceMode, liveVoiceSettings.supportsInlineEmotionCues,
+           let lastIdx = history.indices.last, history[lastIdx].role == .user {
+            var wireMsg = history[lastIdx]
+            wireMsg.content += "\n\(LiveEmotionCue.wireContextHint)"
+            history[lastIdx] = wireMsg
         }
 
         let assistantId = UUID().uuidString

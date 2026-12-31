@@ -755,14 +755,19 @@ struct DSHLiveVoiceView: View {
 
     private func commitLiveUtterance(_ rawText: String, detectedLanguage: LiveDetectedLanguage? = nil) {
         var text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard LiveVoiceASRFusion.hasMeaningfulSpeechContent(text) else {
+            // Drop bare punctuation / ambient clicks (e.g. ".", "。") silently and stay listening
+            _ = recorder.finishTurnKeepingWarmEngine()
+            if !isMuted { startContinuousListening() }
+            return
+        }
         if Date() < echoGuardUntil, !echoGuardText.isEmpty {
             let cleaned = LiveVoiceBargeInFilter.stripLeadingEcho(userText: text, assistantSpoken: echoGuardText)
             echoGuardUntil = .distantPast
-            if cleaned.isEmpty {
-                // The whole "utterance" was the assistant's own voice captured during barge-in: drop it, keep listening.
+            if !LiveVoiceASRFusion.hasMeaningfulSpeechContent(cleaned) {
+                // The whole "utterance" was the assistant's own voice (or leftover punctuation): drop it, keep listening.
                 _ = recorder.finishTurnKeepingWarmEngine()
-                startContinuousListening()
+                if !isMuted { startContinuousListening() }
                 return
             }
             text = cleaned
@@ -979,7 +984,17 @@ struct DSHLiveVoiceView: View {
         }
         if !activeStreamHasEnqueuedAudio {
             let replyLang = LiveSpeechLanguageDetector.detect(text: plainSoFar)
-            let effectiveLang = (plainSoFar.count >= 4) ? replyLang : (sessionReplyLanguageOverride ?? activeTurnLanguage ?? replyLang)
+            // If the user explicitly locked a non-Chinese reply language (e.g. Japanese), keep it even if
+            // the opening clause starts with Kanji (e.g. "今日、厦門...") before Hiragana/Katakana appears!
+            let effectiveLang: LiveDetectedLanguage = {
+                if let locked = sessionReplyLanguageOverride {
+                    if locked == .ja && replyLang == .zh && plainSoFar.count < 16 {
+                        return locked
+                    }
+                    return locked
+                }
+                return (plainSoFar.count >= 4) ? replyLang : (activeTurnLanguage ?? replyLang)
+            }()
             if !isMuted && !recorder.isBargeInMonitoring {
                 recorder.startBargeInMonitoring(
                     locale: store.resolvedSpeechLocale,

@@ -853,11 +853,22 @@ public struct LiveVoiceSettings: Codable, Sendable, Equatable {
         return trimmed.isEmpty ? engine.defaultModel : trimmed
     }
 
-    /// True when the selected engine performs inline `[bracket]` emotion / paralanguage cues
-    /// (Fish Audio S2 / S3 family), so the Live Voice LLM should act emotions through cues.
+    /// True when the selected engine supports context-adaptive emotional control driven by LLM inline `[bracket]` cues:
+    /// - Fish Audio S2/S3: performs verbatim inline cues + sustained per-chunk carryover
+    /// - MiniMax Speech: maps active chunk cue dynamically to `voice_setting.emotion` (cues stripped from text)
+    /// - OpenAI/Qwen instruct TTS (`gpt-4o-mini-tts` / `instruct` / `qwen`): injects active chunk cue into `instructions` (cues stripped from text)
     public var supportsInlineEmotionCues: Bool {
-        guard engine == .fishAudio else { return false }
-        return effectiveModel.lowercased() != "s1"
+        switch engine {
+        case .fishAudio:
+            return effectiveModel.lowercased() != "s1"
+        case .minimax:
+            return true
+        case .openAICompatible:
+            let lower = effectiveModel.lowercased()
+            return lower.contains("gpt-4o-mini-tts") || lower.contains("instruct") || lower.contains("qwen")
+        default:
+            return false
+        }
     }
 
     public static func latencyKey(providerId: String, modelId: String) -> String {
@@ -895,7 +906,7 @@ public struct LiveVoiceSettings: Codable, Sendable, Equatable {
         \(languageRule)
         Current local date & time: \(currentLocalTimeStr).
         You are DSHarness Go in live real-time voice conversation mode (voice persona: \(activeVoice.name)).
-        \(personaStyle.llmStyleInstruction)
+        Baseline personality (always adapt your actual tone & emotion dynamically to the conversation context — never stay cheerful when the user is upset, serious, or correcting you): \(personaStyle.llmStyleInstruction)
         CRITICAL REAL-TIME VOICE RULES:
         - \(languageRule)
         - This is a live spoken phone-like conversation. Respond immediately without long internal deliberation or chain-of-thought.
@@ -905,6 +916,7 @@ public struct LiveVoiceSettings: Codable, Sendable, Equatable {
         - Speak numbers naturally in words when comfortable for TTS.
         - Output pure spoken prose only: NEVER use Markdown headings, bold/italic asterisks, bullet lists, numbered lists, tables, or code blocks.
         \(supportsInlineEmotionCues ? LiveEmotionCue.llmActingDirective : "- Never write stage directions, emotion tags or bracketed cues; express feelings only through natural wording and punctuation (such as \"……\").")
+        \(isUserLocked ? "FINAL REMINDER: \(languageRule)" : "")
         """
     }
 }

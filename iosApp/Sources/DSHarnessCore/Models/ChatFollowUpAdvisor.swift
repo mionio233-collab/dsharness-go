@@ -992,14 +992,28 @@ public enum LiveVoiceASRFusion {
         }
     }
 
+    /// True only when the transcript contains at least one real letter or digit (ignoring SenseVoice
+    /// `<|...|>` control tokens, whitespace, and bare punctuation like `"."`, `"。"`, `"..."`, `"?"`).
+    public static func hasMeaningfulSpeechContent(_ raw: String) -> Bool {
+        let stripped = raw.replacingOccurrences(of: #"<\|[^|]*\|>"#, with: "", options: .regularExpression)
+        for scalar in stripped.unicodeScalars {
+            if CharacterSet.letters.contains(scalar) || CharacterSet.decimalDigits.contains(scalar) {
+                return true
+            }
+        }
+        return false
+    }
+
     public static func selectBestTranscript(
         senseVoiceText: String?,
         senseVoiceLanguage: LiveDetectedLanguage?,
         appleText: String?,
         appleLocaleIdentifier: String
     ) -> FusedTranscript? {
-        let sv = (senseVoiceText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let ap = (appleText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawSV = (senseVoiceText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawAP = (appleText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let sv = hasMeaningfulSpeechContent(rawSV) ? rawSV : ""
+        let ap = hasMeaningfulSpeechContent(rawAP) ? rawAP : ""
 
         if sv.isEmpty && ap.isEmpty {
             return nil
@@ -1102,9 +1116,9 @@ public enum LiveDetectedLanguage: String, Codable, Sendable, CaseIterable, Equat
             case .en:
                 return "USER-REQUESTED REPLY LANGUAGE (ACTIVE IMMEDIATELY ON THIS VERY TURN): The user explicitly asked YOU to reply in English while they may continue speaking Chinese or another language. Reply ONLY in natural spoken English starting RIGHT NOW (even your confirmation like 'Got it' MUST be in English, NOT Chinese). Do NOT ask the user to speak English."
             case .ja:
-                return "USER-REQUESTED REPLY LANGUAGE (ACTIVE IMMEDIATELY ON THIS VERY TURN): ユーザーは返答言語として日本語を指定しました。この返答の最初から（「わかりました」などの確認も含め）必ず自然な話し言葉の日本語のみで返答してください（中国語で返答しないこと）。ユーザーは中国語のまま話して構いません。"
+                return "USER-REQUESTED REPLY LANGUAGE (MANDATORY — ACTIVE IMMEDIATELY ON THIS VERY TURN): ユーザーは返答言語として日本語を指定しました。中国語の文字・単語・前置き（「好的」「抱歉」など）を一切使わず、この返答の最初の一文字から最後まで必ず自然な話し言葉の日本語（ひらがな・カタカナを含む）のみで返答してください。ユーザーは中国語のまま話して構いません。"
             case .ko:
-                return "USER-REQUESTED REPLY LANGUAGE (ACTIVE IMMEDIATELY ON THIS VERY TURN): 사용자가 한국어로 답변하도록 지정했습니다. 지금 이 답변부터 확인 멘트까지 모두 자연스러운 구어체 한국어로만 답변하세요 (중국어로 답변하지 마세요)."
+                return "USER-REQUESTED REPLY LANGUAGE (MANDATORY — ACTIVE IMMEDIATELY ON THIS VERY TURN): 사용자가 한국어로 답변하도록 지정했습니다. 중국어를 단 한 글자도 쓰지 말고, 지금 이 답변의 첫 글자부터 끝까지 자연스러운 구어체 한국어(한글)로만 답변하세요."
             case .es:
                 return "USER-REQUESTED REPLY LANGUAGE (ACTIVE IMMEDIATELY ON THIS VERY TURN): Reply ONLY in natural spoken Spanish starting RIGHT NOW, even if the user keeps speaking Chinese or another language."
             case .fr:
@@ -1138,8 +1152,8 @@ public enum LiveDetectedLanguage: String, Codable, Sendable, CaseIterable, Equat
             switch self {
             case .zh: return "[用户已指定你从本轮起立刻用中文回复：请严格仅用自然中文口语回答]"
             case .en: return "[ACTIVE IMMEDIATELY ON THIS REPLY: Reply strictly in natural spoken English right now (do NOT confirm in Chinese, and do NOT tell the user to speak English — they may speak Chinese)]"
-            case .ja: return "[この返答から今すぐ日本語のみで返答してください：確認の一言も含め中国語を使わず、自然な日本語のみで答えてください]"
-            case .ko: return "[지금 이 답변부터 즉시 자연스러운 한국어로만 답변하세요 (중국어 사용 금지)]"
+            case .ja: return "[重要・今すぐ日本語のみで返答：『好的』『抱歉』など中国語は一切禁止。最初から最後までひらがな・カタカナを含む自然な日本語のみで答えてください]"
+            case .ko: return "[중요・지금 즉시 한국어로만 답변: 중국어 금지, 처음부터 끝까지 자연스러운 한글 구어체로만 답하세요]"
             case .es: return "[Responde ahora mismo únicamente en español natural]"
             case .fr: return "[Réponds dès maintenant uniquement en français naturel]"
             }
@@ -1241,20 +1255,22 @@ public enum LiveReplyLanguageDirective: Sendable, Equatable {
             #"(how\s+do\s+you\s+say|how\s+to\s+say|translate\s+.*\s+(?:to|into)|what\s+is\s+.*\s+in\s+(?:english|chinese|japanese|korean|spanish|french))"#,
         ].map { try! NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
     private static let zhDirectPatterns = [
-            #"(?:请|以后|接下来|从现在(?:起|开始)?|一直|全程|现在|麻烦|可以|能不能|帮我|给我|咱们|我们).{0,10}(?:用|说|讲|改用|改为|改成|换成|换用|切换成|切换为|切回)\s*(英文|英语|美式英语|英式英语|中文|汉语|普通话|国语|日语|日文|韩语|韩文|朝鲜语|法语|法文|西班牙语|西语)"#,
-            #"(?:^|[，,。；;！？!?\s])(?:只|全|改|换|切)?(?:用|说|讲|改用|换成|切换成|切换为|切回)(英文|英语|美式英语|英式英语|中文|汉语|普通话|国语|日语|日文|韩语|韩文|朝鲜语|法语|法文|西班牙语|西语)(?:回复|回答|说|讲|聊天|对话|跟我聊|交流|吧|好吗|可以吗|行吗|哦|啊|$)"#,
+            #"(?:请|以后|接下来|从现在(?:起|开始)?|一直|全程|现在|麻烦|可以|能不能|帮我|给我|咱们|我们|不是要|怎么不|为什么不|为啥不|说好|让你|叫你|要你|我要你|回答我|回复我|直接|重新|再|赶快|快|得|要).{0,10}(?:用|说|讲|改用|改为|改成|换成|换用|切换成|切换为|切回|切到)\s*(英文|英语|美式英语|英式英语|中文|汉语|普通话|国语|日语|日文|韩语|韩文|朝鲜语|法语|法文|西班牙语|西语)"#,
+            #"(?:只|全|改|换|切)?(?:用|改用|换成|切换成|切换为|切回|切到)(英文|英语|美式英语|英式英语|中文|汉语|普通话|国语|日语|日文|韩语|韩文|朝鲜语|法语|法文|西班牙语|西语)\s*(?:来|再|重新|给我|帮我|跟我)?\s*(?:回复|回答|说|讲|念|读|播报|聊|聊天|对话|交流|一遍|一下|吧|好吗|可以吗|行吗|吗|嘛|哦|啊|$)"#,
+            #"(?:^|[，,。；;！？!?\s])(?:只|全|改|换|切)?(?:说|讲)(英文|英语|美式英语|英式英语|中文|汉语|普通话|国语|日语|日文|韩语|韩文|朝鲜语|法语|法文|西班牙语|西语)(?:回复|回答|聊天|对话|跟我聊|交流|吧|好吗|可以吗|行吗|吗|嘛|哦|啊|$)"#,
+            #"(?:^|[，,。；;！？!?\s])(?:请|直接|全部|全都|都|只)?(英文|英语|美式英语|英式英语|中文|汉语|普通话|国语|日语|日文|韩语|韩文|朝鲜语|法语|法文|西班牙语|西语)(?:回复|回答)(?:我|吧|一下|好吗|可以吗|$)"#,
             #"(?:练|练习)(英文|英语|日语|日文|韩语|韩文|法语|法文|西班牙语|西语)(?:口语|对话|听力)"#,
         ].map { try! NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
     private static let enDirectPatterns = [
             #"(?:switch|change)(?:\s+(?:your\s+)?(?:language|replies|responses))?\s+to\s+(english|chinese|mandarin|japanese|korean|spanish|french)\b"#,
-            #"(?:please\s+)?(?:speak|talk)\s+(?:to\s+me\s+)?(?:only\s+)?(?:in\s+)?(english|chinese|mandarin|japanese|korean|spanish|french)(?:\s+only|\s+please|\s+from\s+now\s+on|\s+to\s+me|[.!?\s]*$)"#,
+            #"(?:please\s+|supposed\s+to\s+)?(?:speak|talk|say\s+(?:it|that)|repeat(?:\s+(?:it|that))?|answer(?:\s+me)?|reply(?:\s+to\s+me)?)\s+(?:to\s+me\s+)?(?:only\s+)?(?:in\s+)?(english|chinese|mandarin|japanese|korean|spanish|french)(?:\s+only|\s+please|\s+from\s+now\s+on|\s+to\s+me|\s+again|[.!?\s]*$)"#,
             #"use\s+(?:only\s+)?(english|chinese|mandarin|japanese|korean|spanish|french)\s+(?:from\s+now\s+on|for\s+(?:your\s+)?replies|to\s+reply|to\s+answer)"#,
         ].map { try! NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
     private static let jaPattern = try! NSRegularExpression(pattern: #"(英語|えいご|中国語|ちゅうごくご|日本語|にほんご|韓国語|かんこくご|フランス語|スペイン語)で(?:話して|はなして|答えて|こたえて|返して|かえして|返信|会話)"#, options: [.caseInsensitive])
     private static let koPattern = try! NSRegularExpression(pattern: #"(영어|중국어|일본어|한국어|프랑스어|스페인어)로\s*(?:말해|대답해|답해|대화)"#, options: [.caseInsensitive])
     private static let persistentCue = try! NSRegularExpression(pattern: #"(以后|接下来|从现在|一直|全程|一直用|跟我聊|跟我对话|练口语|陪我练|from\s+now\s+on|always\s+reply)"#, options: [.caseInsensitive])
-    private static let selfDescription = try! NSRegularExpression(pattern: #"我(?:只|只会|会|能|习惯)?(?:说|讲|用)(?:英文|英语|中文|汉语|普通话|日语|日文|韩语|韩文|法语|西班牙语)"#, options: [.caseInsensitive])
-    private static let replyCue = try! NSRegularExpression(pattern: #"(你|回复|回答|切换|改用|换成|练|对话|以后|接下来)"#, options: [.caseInsensitive])
+    private static let selfDescription = try! NSRegularExpression(pattern: #"我(?:只|只会|会|不会|不懂|听不懂|说不好|能|习惯|正在学|学过)(?:说|讲|用)?(?:英文|英语|中文|汉语|普通话|日语|日文|韩语|韩文|法语|西班牙语)"#, options: [.caseInsensitive])
+    private static let replyCue = try! NSRegularExpression(pattern: #"(你|回复|回答|切换|改用|换成|练|对话|以后|接下来|不是要|重新|再说|播报)"#, options: [.caseInsensitive])
 
     public static func detect(in rawText: String) -> LiveReplyLanguageDirective {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)

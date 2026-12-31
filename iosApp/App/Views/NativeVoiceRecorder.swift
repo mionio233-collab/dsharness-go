@@ -737,10 +737,22 @@ final class NativeVoiceRecorder {
                 Task { @MainActor [weak self] in
                     guard let self, let engine = self.audioEngine, !engine.isRunning,
                           self.isRecording || self.isBargeInMonitoring || self.isAudioMonitoringOnly else { return }
+                    #if canImport(UIKit)
+                    if UIApplication.shared.applicationState != .active {
+                        self.interruptedLiveMode = self.continuousLiveMode ? self.isBargeInMonitoring : nil
+                        return
+                    }
+                    #endif
                     do { try engine.start() }
                     catch {
                         _ = self.stopRecording(deactivateSession: false)
-                        self.errorMessage = error.localizedDescription
+                        let nsErr = error as NSError
+                        if nsErr.code == AVAudioSession.ErrorCode.cannotInterruptOthers.rawValue
+                            || nsErr.code == AVAudioSession.ErrorCode.isBusy.rawValue {
+                            self.errorMessage = L10n.t("音频已中断，请重新开启麦克风", lang: self.activeLanguage)
+                        } else {
+                            self.errorMessage = error.localizedDescription
+                        }
                     }
                 }
             })
@@ -1472,6 +1484,17 @@ final class NativeVoiceRecorder {
         }
     }
 
+    /// True when the duplex VPIO engine is already running with an active `.playAndRecord` session,
+    /// so `NativeSpeechSpeaker.beginLiveStream` can skip redundant `setCategory`/`setActive(true)` calls
+    /// that can trigger transient iOS `OSStatus 560557684` (`!int` / cannotInterruptOthers) errors.
+    var isDuplexAudioSessionActive: Bool {
+        #if os(iOS)
+        return audioEngine?.isRunning == true && AVAudioSession.sharedInstance().category == .playAndRecord
+        #else
+        return audioEngine?.isRunning == true
+        #endif
+    }
+
     private func configureAudioSession() throws {
         let audioSession = AVAudioSession.sharedInstance()
         // CRITICAL: `.videoChat` activates Apple's FAR-FIELD wideband speakerphone microphone beamformer
@@ -1483,10 +1506,15 @@ final class NativeVoiceRecorder {
             : [.defaultToSpeaker, .allowBluetoothHFP, .allowBluetoothA2DP, .duckOthers]
         do {
             try audioSession.setCategory(.playAndRecord, mode: desiredMode, options: desiredOptions)
-            try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+            try audioSession.setActive(true)
         } catch {
-            try audioSession.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
-            try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+            let nsErr = error as NSError
+            let fallbackOptions: AVAudioSession.CategoryOptions =
+                nsErr.code == AVAudioSession.ErrorCode.cannotInterruptOthers.rawValue
+                ? [.defaultToSpeaker, .allowBluetoothHFP, .mixWithOthers]
+                : [.defaultToSpeaker]
+            try audioSession.setCategory(.playAndRecord, mode: .default, options: fallbackOptions)
+            try audioSession.setActive(true)
         }
         // Maximize hardware mic input sensitivity when supported by the active route
         if audioSession.isInputGainSettable {
@@ -2478,9 +2506,9 @@ final class NativeVoiceRecorder {
                         if isFinal {
                             self.silenceCommitTask?.cancel()
                             self.silenceCommitTask = nil
-                            if !trimmed.isEmpty {
+                            if LiveVoiceASRFusion.hasMeaningfulSpeechContent(trimmed) {
                                 let spoken = self.finishTurnKeepingWarmEngine()
-                                if !spoken.isEmpty {
+                                if LiveVoiceASRFusion.hasMeaningfulSpeechContent(spoken) {
                                     let detected = LiveSpeechLanguageDetector.detect(text: spoken)
                                     self.detectedLiveLanguage = detected
                                     if let multiCb = self.onAutoCommitMultilingualUtterance {
@@ -2490,7 +2518,8 @@ final class NativeVoiceRecorder {
                                     }
                                 }
                             } else if self.audioEngine?.isRunning == true, let rec = self.activeRecognizer {
-                                // Empty final result in continuous Live mode: immediately re-arm a fresh request!
+                                // Empty or punctuation-only final result (e.g. "."): discard and re-arm!
+                                self.liveTranscript = ""
                                 self.hotSwapRecognitionRequest(
                                     recognizer: rec,
                                     language: language,
@@ -2498,7 +2527,7 @@ final class NativeVoiceRecorder {
                                     bargeInOnly: false
                                 )
                             }
-                        } else if !trimmed.isEmpty {
+                        } else if LiveVoiceASRFusion.hasMeaningfulSpeechContent(trimmed) {
                             self.scheduleSilenceAutoCommit(currentTranscript: trimmed)
                         }
                     }
@@ -2513,11 +2542,11 @@ final class NativeVoiceRecorder {
                           let rec = self.activeRecognizer else { return }
                     let wasBargeIn = self.isBargeInMonitoring
                     // Apple Speech ended the task after brief silence (1110) or transient reset (203):
-                    // commit any captured text first, otherwise seamlessly re-arm so hands-free listening NEVER dies!
+                    // commit any meaningful captured text first, otherwise seamlessly re-arm so hands-free listening NEVER dies!
                     let captured = self.liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !wasBargeIn && !captured.isEmpty {
+                    if !wasBargeIn && LiveVoiceASRFusion.hasMeaningfulSpeechContent(captured) {
                         let spoken = self.finishTurnKeepingWarmEngine()
-                        if !spoken.isEmpty {
+                        if LiveVoiceASRFusion.hasMeaningfulSpeechContent(spoken) {
                             let detected = LiveSpeechLanguageDetector.detect(text: spoken)
                             self.detectedLiveLanguage = detected
                             if let multiCb = self.onAutoCommitMultilingualUtterance {
@@ -2527,6 +2556,8 @@ final class NativeVoiceRecorder {
                             }
                             return
                         }
+                    } else if !wasBargeIn {
+                        self.liveTranscript = ""
                     }
                     print("[DSH-LIVE] ASR ended silently (code=\(code)), re-arming continuous listening (bargeIn=\(wasBargeIn))")
                     try? await Task.sleep(for: .milliseconds(80))
@@ -2589,7 +2620,7 @@ final class NativeVoiceRecorder {
             let spoken = self.continuousLiveMode
                 ? self.finishTurnKeepingWarmEngine()
                 : self.stopRecording(deactivateSession: false)
-            if !spoken.isEmpty {
+            if LiveVoiceASRFusion.hasMeaningfulSpeechContent(spoken) {
                 let detected = LiveSpeechLanguageDetector.detect(text: spoken)
                 self.detectedLiveLanguage = detected
                 if let multiCb = self.onAutoCommitMultilingualUtterance {
@@ -2597,6 +2628,14 @@ final class NativeVoiceRecorder {
                 } else {
                     self.onAutoCommitUtterance?(spoken)
                 }
+            } else if self.continuousLiveMode, self.audioEngine?.isRunning == true, let rec = self.activeRecognizer {
+                self.liveTranscript = ""
+                self.hotSwapRecognitionRequest(
+                    recognizer: rec,
+                    language: self.activeLanguage,
+                    preferOnDevice: self.currentPreferOnDevice,
+                    bargeInOnly: false
+                )
             }
         }
     }
@@ -2706,8 +2745,34 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
     private var nextSentenceSeq: Int = 0
     private var nextPlaySeq: Int = 0
     private var pendingSentenceText: [Int: String] = [:]
-    private var preparedSamples: [Int: [Float]] = [:]
-    private var bufferedAudio: [Int: Result<Data, Error>] = [:]
+    struct PreparedSpeech: Sendable {
+        let data: Data
+        let duplexSamples: [Float]?
+
+        nonisolated init(data: Data, interactive: Bool, playbackOnly: Bool) throws {
+            guard interactive, let decoded = NativeVoiceRecorder.decodePlaybackPCM24k(data) else {
+                // AVAudioPlayer may still support a format that the PCM converter rejected.
+                self.data = data
+                duplexSamples = nil
+                return
+            }
+            let samples = NativeVoiceRecorder.trimSilenceAndFade(decoded.samples)
+            guard samples.contains(where: { $0.isFinite && abs($0) > 0.0001 }) else {
+                throw ExpressiveTTSError.invalidAudioResponse
+            }
+            // Streaming WAVs may declare an unknown data length. Give the standalone player a finite file.
+            if playbackOnly {
+                self.data = AudioReferenceProcessor.encodeWAV(samples: samples, sampleRate: 24_000)
+                duplexSamples = nil
+            } else {
+                self.data = data
+                duplexSamples = samples
+            }
+        }
+    }
+
+    private var bufferedAudio: [Int: Result<PreparedSpeech, Error>] = [:]
+    private var playbackOnly = false
     private var synthTasks: [Int: Task<Void, Never>] = [:]
     private var activeAudioPlayer: AVAudioPlayer?
     private var isPlayingOnDuplexVPIO = false
@@ -2716,6 +2781,7 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
     private var isInteractiveLiveStream = false
     private var completedSpokenPrefix = ""
     private var activePlayingChunkText = ""
+    private var activeStreamToneCue: String? = nil
     private var meteringTask: Task<Void, Never>?
     private var isPlayingFallbackSentence = false
 
@@ -2735,22 +2801,56 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
         streamGeneration &+= 1
         lastTTSErrorHint = nil
 
+        // Tap-only replies need no input or acoustic echo cancellation. Release the capture graph
+        // before changing category. The normal finish / manual interrupt paths reopen it for listening.
+        playbackOnly = keepLiveAudioSession && duplexAudioHost?.bargeInSensitivity == .tapOnly
+        if playbackOnly {
+            duplexAudioHost?.stopRecording(deactivateSession: false)
+        }
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
-        if keepLiveAudioSession {
-            // Stay locked on the exact `.playAndRecord` + `.videoChat` full-duplex far-field AEC configuration
-            // (without `.allowBluetoothA2DP`) so `AVAudioEngine` hardware VPIO AEC stays at full strength!
-            if session.category != .playAndRecord || session.mode != .videoChat {
-                try? session.setCategory(
-                    .playAndRecord,
-                    mode: .videoChat,
-                    options: [.defaultToSpeaker, .allowBluetoothHFP]
-                )
+        let duplexAlreadyReady = keepLiveAudioSession && !playbackOnly && (duplexAudioHost?.isDuplexAudioSessionActive == true)
+        if !duplexAlreadyReady {
+            do {
+                if keepLiveAudioSession && !playbackOnly {
+                    if session.category != .playAndRecord || session.mode != .videoChat {
+                        try session.setCategory(.playAndRecord, mode: .videoChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
+                    }
+                } else {
+                    try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+                }
+                try session.setActive(true)
+            } catch {
+                let nsErr = error as NSError
+                let isCannotInterrupt = nsErr.code == AVAudioSession.ErrorCode.cannotInterruptOthers.rawValue
+                    || nsErr.code == AVAudioSession.ErrorCode.cannotStartPlaying.rawValue
+                    || nsErr.code == AVAudioSession.ErrorCode.isBusy.rawValue
+                if isCannotInterrupt {
+                    // Retry with `.mixWithOthers` so transient Focus/banner/other-app audio never breaks Live Voice
+                    let recovered: Bool = {
+                        do {
+                            if keepLiveAudioSession && !playbackOnly {
+                                try session.setCategory(.playAndRecord, mode: .videoChat, options: [.defaultToSpeaker, .allowBluetoothHFP, .mixWithOthers])
+                            } else {
+                                try session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers, .duckOthers])
+                            }
+                            try session.setActive(true)
+                            return true
+                        } catch {
+                            return false
+                        }
+                    }()
+                    if !recovered {
+                        #if canImport(UIKit)
+                        if UIApplication.shared.applicationState == .active && !(duplexAudioHost?.isDuplexAudioSessionActive == true) {
+                            lastTTSErrorHint = L10n.t("音频已中断，请重新开启麦克风", lang: AppStore.savedLanguage)
+                        }
+                        #endif
+                    }
+                } else {
+                    lastTTSErrorHint = error.localizedDescription
+                }
             }
-            try? session.setActive(true)
-        } else {
-            try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-            try? session.setActive(true)
         }
         #endif
 
@@ -2760,6 +2860,7 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
         isActivelyPlayingAudio = false
         completedSpokenPrefix = ""
         activePlayingChunkText = ""
+        activeStreamToneCue = nil
         revealedSpokenText = ""
         liveStreamLocale = locale
         liveSpeechRate = expressive?.settings.speechRate ?? 1.04
@@ -2790,7 +2891,10 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
         guard liveStreamActive else { return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        // `[sad]` / `[laughing]` emotion cues are performed only by Fish Audio; every other path gets clean text.
+        // Carry sustained emotional tone across stateless per-sentence streaming TTS calls so
+        // emotions never drop back to flat neutral after sentence 1, while stripping cues everywhere except Fish S2/S3.
+        let continuity = LiveEmotionCue.applyContinuity(to: trimmed, activeTone: activeStreamToneCue)
+        activeStreamToneCue = continuity.activeTone
         let displayText = LiveEmotionCue.stripCues(trimmed)
         guard !displayText.isEmpty else { return }
 
@@ -2799,8 +2903,10 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
             nextSentenceSeq += 1
             let gen = streamGeneration
             let fastMode = isInteractiveLiveStream
+            let standalone = playbackOnly
             pendingSentenceText[seq] = displayText
-            let cloudText = (cfg.engine == .fishAudio) ? trimmed : displayText
+            let cloudText = (cfg.engine == .fishAudio) ? continuity.fishText : displayText
+            let chunkEmotionCue = continuity.chunkTone
             let blockKey = cfg.engine.rawValue
             // After a non-transient cloud failure (e.g. insufficient balance), skip the doomed request entirely
             // and go straight to the on-device voice, instead of paying a failed round-trip on every sentence.
@@ -2809,7 +2915,12 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
                 && (Self.cloudTTSBlockedUntil[blockKey].map { $0 > Date() } ?? false)
 
             synthTasks[seq] = Task { [weak self] in
-                let result: Result<Data, Error>
+                @Sendable func prepare(_ data: Data) async throws -> PreparedSpeech {
+                    try await Task.detached(priority: .userInitiated) {
+                        try PreparedSpeech(data: data, interactive: fastMode, playbackOnly: standalone)
+                    }.value
+                }
+                let result: Result<PreparedSpeech, Error>
                 var cloudFallbackBanner: String?
                 do {
                     if cfg.engine.isOnDevice, let modelDir = cfg.onDeviceModelDir {
@@ -2823,7 +2934,7 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
                             persona: cfg.settings.personaStyle,
                             interactiveFastMode: fastMode
                         )
-                        result = .success(wavData)
+                        result = .success(try await prepare(wavData))
                     } else {
                         do {
                             if skipCloud { throw CloudTTSSkipped() }
@@ -2833,10 +2944,11 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
                                 settings: cfg.settings,
                                 apiKey: cfg.apiKey,
                                 referenceAudioData: cfg.referenceAudioData,
-                                lowLatency: fastMode
+                                lowLatency: fastMode,
+                                dynamicEmotionCue: chunkEmotionCue
                             )
                             let data = try await cfg.client.synthesizeSpeech(req)
-                            result = .success(data)
+                            result = .success(try await prepare(data))
                         } catch let cloudErr {
                             var reason = L10n.t("暂时不可用", lang: AppStore.savedLanguage)
                             if !(cloudErr is CloudTTSSkipped) {
@@ -2862,7 +2974,7 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
                                 if !(cloudErr is CloudTTSSkipped) {
                                     cloudFallbackBanner = String(format: L10n.t("%@ %@，已自动切回本机 %@ 播报", lang: AppStore.savedLanguage), "\(L10n.t(cfg.engine.shortLabelZh, lang: AppStore.savedLanguage))", "\(reason)", "\(L10n.t(fbEngine.shortLabelZh, lang: AppStore.savedLanguage))")
                                 }
-                                result = .success(wavData)
+                                result = .success(try await prepare(wavData))
                             } else {
                                 throw cloudErr
                             }
@@ -2871,15 +2983,8 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
                 } catch {
                     result = .failure(error)
                 }
-                var prepared: [Float]?
-                if fastMode, case let .success(data) = result {
-                    prepared = await Task.detached(priority: .userInitiated) {
-                        NativeVoiceRecorder.decodePlaybackPCM24k(data).map { NativeVoiceRecorder.trimSilenceAndFade($0.samples) }
-                    }.value
-                }
                 await MainActor.run { [weak self] in
                     guard let self, self.streamGeneration == gen, self.liveStreamActive else { return }
-                    self.preparedSamples[seq] = prepared
                     if let banner = cloudFallbackBanner, self.lastTTSErrorHint == nil {
                         self.lastTTSErrorHint = banner
                     }
@@ -2999,7 +3104,6 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
         for (_, task) in synthTasks { task.cancel() }
         synthTasks.removeAll()
         bufferedAudio.removeAll()
-        preparedSamples.removeAll()
         pendingSentenceText.removeAll()
         nextSentenceSeq = 0
         nextPlaySeq = 0
@@ -3008,6 +3112,7 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
         isInteractiveLiveStream = false
         isActivelyPlayingAudio = false
         activePlayingChunkText = ""
+        activeStreamToneCue = nil
         vpioInFlightCount = 0
 
         if isPlayingOnDuplexVPIO {
@@ -3047,7 +3152,7 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
 
             // Primary Live Voice path: queue every ready clip back-to-back on the unified VPIO hardware-AEC graph
             // (sample-accurate, zero gap between sentences) while Apple's DSP cancels loudspeaker echo in hardware.
-            if let samples = preparedSamples.removeValue(forKey: nextPlaySeq), isInteractiveLiveStream, let host = duplexAudioHost {
+            if case let .success(clip) = nextResult, let samples = clip.duplexSamples, let host = duplexAudioHost {
                 let chunkText = fallbackText
                 let started = host.enqueueLiveAudioThroughVPIO(
                     samples,
@@ -3086,13 +3191,12 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
             pendingSentenceText.removeValue(forKey: nextPlaySeq)
 
             switch nextResult {
-            case let .success(audioData):
+            case let .success(clip):
                 do {
-                    let player = try AVAudioPlayer(data: audioData)
+                    let player = try AVAudioPlayer(data: clip.data)
                     player.delegate = self
                     player.isMeteringEnabled = true
-                    player.prepareToPlay()
-                    if player.play() {
+                    if player.prepareToPlay() && player.play() {
                         activeAudioPlayer = player
                         isActivelyPlayingAudio = true
                         activePlayingChunkText = fallbackText
@@ -3103,32 +3207,25 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
                         startOutputMetering()
                         return
                     }
+                    lastTTSErrorHint = ExpressiveTTSError.invalidAudioResponse.localizedDescription
                 } catch {
+                    let nsErr = error as NSError
+                    if nsErr.domain == NSOSStatusErrorDomain && (nsErr.code == 560557684 || nsErr.code == 561017449 || nsErr.code == 560030580) {
+                        lastTTSErrorHint = L10n.t("音频已中断，请重新开启麦克风", lang: AppStore.savedLanguage)
+                    } else {
+                        lastTTSErrorHint = error.localizedDescription
+                    }
+                }
+            case let .failure(error):
+                let nsErr = error as NSError
+                if nsErr.domain == NSOSStatusErrorDomain && (nsErr.code == 560557684 || nsErr.code == 561017449 || nsErr.code == 560030580) {
+                    lastTTSErrorHint = L10n.t("音频已中断，请重新开启麦克风", lang: AppStore.savedLanguage)
+                } else {
                     lastTTSErrorHint = error.localizedDescription
                 }
-                // Decode fallback
-                if expressiveConfig?.settings.autoFallbackToSystemVoice == true, !fallbackText.isEmpty {
-                    isPlayingFallbackSentence = true
-                    isActivelyPlayingAudio = true
-                    activePlayingChunkText = fallbackText
-                    commitFinishedChunkText(fallbackText)
-                    enqueueSystemUtterance(fallbackText, locale: liveStreamLocale, rateMultiplier: Float(liveSpeechRate))
-                    return
-                }
-                nextPlaySeq += 1
-
-            case let .failure(error):
-                lastTTSErrorHint = error.localizedDescription
-                if expressiveConfig?.settings.autoFallbackToSystemVoice == true, !fallbackText.isEmpty {
-                    isPlayingFallbackSentence = true
-                    isActivelyPlayingAudio = true
-                    activePlayingChunkText = fallbackText
-                    commitFinishedChunkText(fallbackText)
-                    enqueueSystemUtterance(fallbackText, locale: liveStreamLocale, rateMultiplier: Float(liveSpeechRate))
-                    return
-                }
-                nextPlaySeq += 1
             }
+            if startSystemFallbackIfEnabled(fallbackText) { return }
+            nextPlaySeq += 1
         }
 
         if liveStreamFinishedFeeding && nextPlaySeq >= nextSentenceSeq && vpioInFlightCount == 0 {
@@ -3209,11 +3306,14 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
         }
     }
 
+    private func startSystemFallbackIfEnabled(_ text: String) -> Bool {
+        guard expressiveConfig?.settings.autoFallbackToSystemVoice == true, !text.isEmpty else { return false }
+        isPlayingFallbackSentence = true
+        enqueueSystemUtterance(text, locale: liveStreamLocale, rateMultiplier: Float(liveSpeechRate))
+        return true
+    }
+
     private func enqueueSystemUtterance(_ text: String, locale: Locale, rateMultiplier: Float) {
-        if liveStreamActive && !isPlayingFallbackSentence {
-            isActivelyPlayingAudio = true
-            commitFinishedChunkText(text)
-        }
         if isInteractiveLiveStream {
             duplexAudioHost?.isExternalSpeakerPlaying = true
             duplexAudioHost?.isExternalSpeakerDuckable = false
@@ -3270,55 +3370,56 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
             self.meteringTask?.cancel()
             self.meteringTask = nil
             self.outputAudioLevel = 0.0
-            if flag && !self.activePlayingChunkText.isEmpty {
+            if flag {
                 self.commitFinishedChunkText(self.activePlayingChunkText)
+            } else {
+                self.lastTTSErrorHint = ExpressiveTTSError.invalidAudioResponse.localizedDescription
+                self.isActivelyPlayingAudio = false
+                if self.startSystemFallbackIfEnabled(self.activePlayingChunkText) { return }
             }
             self.nextPlaySeq += 1
             self.drainExpressiveQueue()
         }
     }
 
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
         let uid = ObjectIdentifier(utterance)
+        let text = utterance.speechString
         Task { @MainActor [weak self] in
-            guard let self, self.activeUtteranceIds.remove(uid) != nil else { return }
-            if self.isPlayingFallbackSentence {
-                self.isPlayingFallbackSentence = false
-                self.duplexAudioHost?.isExternalSpeakerPlaying = false
-                self.duplexAudioHost?.isExternalSpeakerDuckable = false
-                self.nextPlaySeq += 1
-                self.drainExpressiveQueue()
-                return
-            }
-            if self.liveStreamActive {
-                if self.liveStreamFinishedFeeding && self.activeUtteranceIds.isEmpty {
-                    self.liveStreamActive = false
-                    self.liveStreamFinishedFeeding = false
-                    self.speakingMessageId = nil
-                    self.previewingVoiceId = nil
-                    self.isActivelyPlayingAudio = false
-                    self.duplexAudioHost?.isExternalSpeakerPlaying = false
-                    self.duplexAudioHost?.isExternalSpeakerDuckable = false
-                    self.onFinishSpeaking?()
-                }
-            } else if self.activeUtteranceIds.isEmpty {
-                self.speakingMessageId = nil
-                self.previewingVoiceId = nil
-                self.isActivelyPlayingAudio = false
-                self.duplexAudioHost?.isExternalSpeakerPlaying = false
-                self.duplexAudioHost?.isExternalSpeakerDuckable = false
-                self.onFinishSpeaking?()
-            }
+            guard let self, self.liveStreamActive, self.activeUtteranceIds.contains(uid) else { return }
+            self.isActivelyPlayingAudio = true
+            self.commitFinishedChunkText(text)
         }
     }
 
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        endSystemUtterance(ObjectIdentifier(utterance), cancelled: false)
+    }
+
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        let uid = ObjectIdentifier(utterance)
+        endSystemUtterance(ObjectIdentifier(utterance), cancelled: true)
+    }
+
+    private nonisolated func endSystemUtterance(_ uid: ObjectIdentifier, cancelled: Bool) {
         Task { @MainActor [weak self] in
+            // stop() removes the IDs first, so manual interruptions cannot advance a newer reply.
             guard let self, self.activeUtteranceIds.remove(uid) != nil else { return }
-            if self.activeUtteranceIds.isEmpty && !self.liveStreamActive {
+            if cancelled { self.lastTTSErrorHint = L10n.t("音频已中断，请重新开启麦克风", lang: AppStore.savedLanguage) }
+            if self.activeUtteranceIds.isEmpty {
+                self.isActivelyPlayingAudio = false
+                self.duplexAudioHost?.isExternalSpeakerPlaying = false
+                self.duplexAudioHost?.isExternalSpeakerDuckable = false
+            }
+            if self.isPlayingFallbackSentence {
+                self.isPlayingFallbackSentence = false
+                self.nextPlaySeq += 1
+                self.drainExpressiveQueue()
+            } else if self.liveStreamActive {
+                if self.liveStreamFinishedFeeding { self.finishLiveStream() }
+            } else if self.activeUtteranceIds.isEmpty {
                 self.speakingMessageId = nil
                 self.previewingVoiceId = nil
+                self.onFinishSpeaking?()
             }
         }
     }
