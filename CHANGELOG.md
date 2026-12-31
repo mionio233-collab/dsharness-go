@@ -1,7 +1,16 @@
 # 更新日志
 
-## v1.3.2 — 2026-12-30（iOS · Build 10304 · 紧急热修补丁）
+## v1.3.2 — 2026-12-31（Android + iOS 双端全量对齐 · Build 10305）
 
+> 本次同步发布 **Android 正式签名 APK（`DSHarness-Go-v1.3.2-arm64-v8a.apk`，Build `10305`，与历史版本同签名可直接覆盖升级）** 与 **iOS 未签名 IPA（`DSHarness-Go-v1.3.2-iOS-unsigned.ipa`，Build `10305`）**。
+
+- **Android 端同步对齐 iOS v1.3.2 全部核心特性**：
+  - 移植 `web_search` 通用联网搜索、`search_places` 严格门控与默认折叠单行地点条（`ChatCompactPlacesBar`）、后台流式断线重连恢复、新一代 Markdown 表格布局引擎与 `dsharnessgo://` 深链路由；同步完成终端沙箱/SSRF/证书固定安全加固、LaTeX/Office 解析修复、Anthropic 思考与工具链、实时语音音频焦点与 7 语本地化补齐。
+- **双端 120Hz 架构深化与性能调优**：
+  - 合流流式增量分发（`StreamSession` / `StreamingDeltaCoalescer`）并隔离输入框草稿状态，消除输入/流式期间的无效整页重组与掉帧。
+  - 收口分散媒体缓存至统一 `MediaAssetCache` 消除主线程图片解码；移除重复液态玻璃模糊与死代码实现；将 LaTeX 数学公式栅格化迁离主线程并缓存流式草稿、优化表格测量布局；统一 OpenAI/Anthropic SSE 传输层（`ProviderStreamTransport`）与 `PluginCatalog` 互斥管理。
+- **Markdown 引擎升级与分享图完整渲染修复**：
+  - 升级 iOS 端 Markdown 渲染引擎，修复双端导出分享卡片（ShareCard）中 Markdown 排版、表格与 LaTeX 数学公式未正常渲染的问题。
 - **紧急修复主聊反复误调地图工具与弹出大面积地图卡片**：
   - 新增 `web_search` 通用联网搜索工具（Bing RSS + DuckDuckGo 回退），公司调研、新闻资讯等查询默认走联网搜索；严格门控 `search_places` 触发条件并识别用户明确禁用地图指令（如「不要调用地图工具 / 只联网搜索」），禁止场景下不下发该工具并在执行层兜底拦截。
   - 移除文本聊天发送前静默抢跑定位与耗时嵌套 LLM enrich（消除单次调用卡顿 169s 问题），限制单轮最多调用 1 次快速 MapKit 检索；文本聊天的地点结果改为默认折叠的单行地点条（`ChatCompactPlacesBar`），点击展开后可一键跳转高德/百度/Apple 地图，不再向聊天流灌入实时语音式大图卡片墙。

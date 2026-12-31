@@ -226,7 +226,7 @@ App Store 与 TestFlight 通过各自渠道更新。GitHub 构建保留应用内
 ## 安装与源码
 
 - **直接使用**　从 [App Store](https://apps.apple.com/app/id6852107321) 买断，或加入 [TestFlight 公测](https://testflight.apple.com/join/v1gJrgH4)。商店版在非中国大陆地区提供，价格以当地商店为准。Android 正式签名 APK 可在 [GitHub Releases](https://github.com/mionio233-collab/dsharness-go/releases/latest) 直接下载。
-- **自行构建**　查看 [iOS v1.3.2 源码](iosApp) 与 [Xcode 构建指南](iosApp/README.md)，或查看 [Android v1.3.1 源码](app) 与 [Android 构建指南](docs/BUILDING.md)。[GitHub Releases](https://github.com/mionio233-collab/dsharness-go/releases) 的未签名 IPA 需要自行签名。
+- **自行构建**　查看 [iOS v1.3.2 源码](iosApp) 与 [Xcode 构建指南](iosApp/README.md)，或查看 [Android v1.3.2 源码](app) 与 [Android 构建指南](docs/BUILDING.md)。[GitHub Releases](https://github.com/mionio233-collab/dsharness-go/releases) 的未签名 IPA 需要自行签名。
 
 <sub>页面里的应用截图均来自 iPhone 真机对应语言实拍，部分仅展示相关区域并已做域名脱敏。各渠道更新节奏不同，功能以实际安装的版本为准。</sub>
 

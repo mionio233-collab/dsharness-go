@@ -916,11 +916,11 @@ final class AppStore {
     }
 
     var currentAppVersionString: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.1"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.2"
     }
 
     var currentBuildNumber: String {
-        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "10304"
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "10305"
     }
 
     var deviceMemoryGB: Int {

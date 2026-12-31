@@ -226,7 +226,7 @@ Update through the App Store or TestFlight for those channels. GitHub builds ret
 ## Installation and source
 
 - **Install** from the [App Store](https://apps.apple.com/app/id6852107321) or [join TestFlight](https://testflight.apple.com/join/v1gJrgH4). The one-time purchase is available outside mainland China at local store pricing. Signed Android APKs are available on [GitHub Releases](https://github.com/mionio233-collab/dsharness-go/releases/latest).
-- **Build** from [iOS v1.3.2 source](iosApp) using the [Xcode guide](iosApp/README.md), or from [Android v1.3.1 source](app) using the [Android build guide](docs/BUILDING.md). Unsigned IPAs from [GitHub Releases](https://github.com/mionio233-collab/dsharness-go/releases) require signing.
+- **Build** from [iOS v1.3.2 source](iosApp) using the [Xcode guide](iosApp/README.md), or from [Android v1.3.2 source](app) using the [Android build guide](docs/BUILDING.md). Unsigned IPAs from [GitHub Releases](https://github.com/mionio233-collab/dsharness-go/releases) require signing.
 
 <sub>All app screenshots were captured on a physical iPhone in the matching interface language. Some show selected areas, with private hostnames redacted. Features vary by installed build and distribution channel.</sub>
 
