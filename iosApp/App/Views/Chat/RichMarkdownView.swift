@@ -78,6 +78,11 @@ private final class MarkdownBlockCache {
     }
 }
 
+enum MarkdownRenderMode: Equatable {
+    case interactive
+    case staticExport(contentWidth: CGFloat, inkColor: Color, isDark: Bool, scale: CGFloat)
+}
+
 struct RichMarkdownView: View {
     let markdown: String
     let theme: AppVisualTheme
@@ -85,6 +90,7 @@ struct RichMarkdownView: View {
     var isStreaming: Bool = false
     var streamKey: String? = nil
     var boundWorkspaceName: String? = nil
+    var renderMode: MarkdownRenderMode = .interactive
     let onOpenLink: (URL) -> Void
     var onOpenFile: ((DeliveredFile) -> Void)? = nil
     var onSaveImageToWorkspace: ((Data, String) -> String?)? = nil
@@ -92,19 +98,48 @@ struct RichMarkdownView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let bodyInk: Color = colorScheme == .dark ? Color.white.opacity(0.92) : Color(hex: 0x1F2937)
-        let blocks = MarkdownBlockCache.shared.blocks(for: markdown, isStreaming: isStreaming, streamKey: streamKey)
+        let resolved: (isStaticExport: Bool, exportWidth: CGFloat?, exportDark: Bool, bodyInk: Color) = {
+            switch renderMode {
+            case .interactive:
+                let dark = colorScheme == .dark
+                return (false, nil, dark, dark ? Color.white.opacity(0.92) : Color(hex: 0x1F2937))
+            case let .staticExport(contentWidth, inkColor, isDark, _):
+                return (true, contentWidth, isDark, inkColor)
+            }
+        }()
+        let isStaticExport = resolved.isStaticExport
+        let exportWidth = resolved.exportWidth
+        let exportDark = resolved.exportDark
+        let bodyInk = resolved.bodyInk
+        let blocks = MarkdownBlockCache.shared.blocks(for: markdown, isStreaming: isStaticExport ? false : isStreaming, streamKey: isStaticExport ? nil : streamKey)
 
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: isStaticExport ? 9 : 11) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { idx, block in
-                blockView(block, bodyInk: bodyInk)
-                    .id("\(idx)-\(block.kindTag)")
+                blockView(
+                    block,
+                    bodyInk: bodyInk,
+                    isStaticExport: isStaticExport,
+                    exportWidth: exportWidth,
+                    exportDark: exportDark
+                )
+                .id("\(idx)-\(block.kindTag)")
             }
         }
     }
 
     @ViewBuilder
-    private func blockView(_ block: MarkdownBlock, bodyInk: Color) -> some View {
+    private func blockView(
+        _ block: MarkdownBlock,
+        bodyInk: Color,
+        isStaticExport: Bool,
+        exportWidth: CGFloat?,
+        exportDark: Bool
+    ) -> some View {
+        let proseFont: Font = isStaticExport ? .system(size: 14.5) : .body
+        let proseSize: CGFloat = isStaticExport ? 14.5 : 17
+        let proseSpacing: CGFloat = isStaticExport ? 4 : 5.5
+        let allowSelection = !isStaticExport
+
         switch block {
         case let .image(alt, urlString):
             MarkdownGeneratedImageCard(
@@ -112,6 +147,7 @@ struct RichMarkdownView: View {
                 urlString: urlString,
                 accentColor: accentColor,
                 boundWorkspaceName: boundWorkspaceName,
+                staticExport: isStaticExport,
                 onOpenFile: onOpenFile,
                 onSaveToWorkspace: onSaveImageToWorkspace,
                 onShowToast: onShowToast
@@ -119,32 +155,41 @@ struct RichMarkdownView: View {
         case let .mathBlock(latex):
             MathDisplayBlockView(
                 latex: latex,
-                fontSize: 18.5,
+                fontSize: isStaticExport ? 16.5 : 18.5,
                 inkColor: bodyInk,
                 compact: false,
+                synchronousExport: isStaticExport,
+                exportMaxWidth: exportWidth,
                 onCopied: onShowToast
             )
             .padding(.vertical, 2)
         case let .heading(level, text):
             let headingFont: Font = switch level {
-            case 1: .title3.weight(.semibold)
-            case 2: .headline.weight(.semibold)
-            case 3: .subheadline.weight(.semibold)
-            default: .subheadline.weight(.medium)
+            case 1: isStaticExport ? .system(size: 18, weight: .bold) : .title3.weight(.semibold)
+            case 2: isStaticExport ? .system(size: 16.5, weight: .semibold) : .headline.weight(.semibold)
+            case 3: isStaticExport ? .system(size: 15, weight: .semibold) : .subheadline.weight(.semibold)
+            case 4: .subheadline.weight(.medium)
+            case 5: .footnote.weight(.semibold)
+            default: .footnote.weight(.medium)
             }
             let headingSize: CGFloat = switch level {
-            case 1: 20
-            case 2: 18
-            default: 16
+            case 1: isStaticExport ? 18 : 20
+            case 2: isStaticExport ? 16.5 : 18
+            case 3, 4: isStaticExport ? 15 : 16
+            default: 14
             }
             MathRichTextView(
                 text: text,
                 font: headingFont,
                 basePointSize: headingSize,
                 lineSpacing: 4,
-                inkColor: bodyInk,
+                inkColor: level >= 5 ? bodyInk.opacity(0.86) : bodyInk,
+                accentColor: accentColor,
                 interpretMarkdown: true,
-                allowUnclosedTrailing: isStreaming,
+                allowUnclosedTrailing: !isStaticExport && isStreaming,
+                allowSelection: allowSelection,
+                synchronousExport: isStaticExport,
+                exportMaxWidth: exportWidth,
                 onOpenLink: onOpenLink,
                 onShowToast: onShowToast
             )
@@ -156,12 +201,16 @@ struct RichMarkdownView: View {
                     .frame(width: 3)
                 MathRichTextView(
                     text: text,
-                    font: .body,
-                    basePointSize: 16,
-                    lineSpacing: 5,
+                    font: isStaticExport ? .system(size: 14) : .body,
+                    basePointSize: isStaticExport ? 14 : 16,
+                    lineSpacing: isStaticExport ? 4 : 5,
                     inkColor: bodyInk.opacity(0.84),
+                    accentColor: accentColor,
                     interpretMarkdown: true,
-                    allowUnclosedTrailing: isStreaming,
+                    allowUnclosedTrailing: !isStaticExport && isStreaming,
+                    allowSelection: allowSelection,
+                    synchronousExport: isStaticExport,
+                    exportMaxWidth: exportWidth.map { max(60, $0 - 14) },
                     onOpenLink: onOpenLink,
                     onShowToast: onShowToast
                 )
@@ -176,32 +225,64 @@ struct RichMarkdownView: View {
                     .offset(y: -1.5)
                 MathRichTextView(
                     text: text,
-                    font: .body,
-                    basePointSize: 17,
-                    lineSpacing: 5.5,
+                    font: proseFont,
+                    basePointSize: proseSize,
+                    lineSpacing: proseSpacing,
                     inkColor: bodyInk,
+                    accentColor: accentColor,
                     interpretMarkdown: true,
-                    allowUnclosedTrailing: isStreaming,
+                    allowUnclosedTrailing: !isStaticExport && isStreaming,
+                    allowSelection: allowSelection,
+                    synchronousExport: isStaticExport,
+                    exportMaxWidth: exportWidth.map { max(60, $0 - CGFloat(indent * 16 + 24)) },
                     onOpenLink: onOpenLink,
                     onShowToast: onShowToast
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.leading, CGFloat(indent * 16 + 4))
+        case let .taskItem(indent, checked, text):
+            HStack(alignment: .firstTextBaseline, spacing: 9) {
+                Image(systemName: checked ? "checkmark.square.fill" : "square")
+                    .font(.system(size: isStaticExport ? 13.5 : 15, weight: .semibold))
+                    .foregroundStyle(checked ? accentColor : bodyInk.opacity(0.55))
+                MathRichTextView(
+                    text: text,
+                    font: proseFont,
+                    basePointSize: proseSize,
+                    lineSpacing: proseSpacing,
+                    inkColor: checked ? bodyInk.opacity(0.62) : bodyInk,
+                    accentColor: accentColor,
+                    interpretMarkdown: true,
+                    allowUnclosedTrailing: !isStaticExport && isStreaming,
+                    allowSelection: allowSelection,
+                    synchronousExport: isStaticExport,
+                    exportMaxWidth: exportWidth.map { max(60, $0 - CGFloat(indent * 16 + 28)) },
+                    onOpenLink: onOpenLink,
+                    onShowToast: onShowToast
+                )
+                .strikethrough(checked, color: bodyInk.opacity(0.45))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.leading, CGFloat(indent * 16 + 4))
         case let .numberedItem(marker, text):
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(marker)
-                    .font(.body.weight(.medium).monospacedDigit())
+                    .font(proseFont.weight(.medium).monospacedDigit())
                     .foregroundStyle(bodyInk.opacity(0.82))
                     .frame(minWidth: 20, alignment: .leading)
                 MathRichTextView(
                     text: text,
-                    font: .body,
-                    basePointSize: 17,
-                    lineSpacing: 5.5,
+                    font: proseFont,
+                    basePointSize: proseSize,
+                    lineSpacing: proseSpacing,
                     inkColor: bodyInk,
+                    accentColor: accentColor,
                     interpretMarkdown: true,
-                    allowUnclosedTrailing: isStreaming,
+                    allowUnclosedTrailing: !isStaticExport && isStreaming,
+                    allowSelection: allowSelection,
+                    synchronousExport: isStaticExport,
+                    exportMaxWidth: exportWidth.map { max(60, $0 - 32) },
                     onOpenLink: onOpenLink,
                     onShowToast: onShowToast
                 )
@@ -209,29 +290,44 @@ struct RichMarkdownView: View {
             }
             .padding(.leading, 2)
         case let .code(lang, code):
-            CodeBlockCard(language: lang, code: code, accentColor: accentColor)
+            CodeBlockCard(language: lang, code: code, accentColor: accentColor, staticExport: isStaticExport)
         case let .table(rows, alignments):
-            MarkdownTableCard(
-                rows: rows,
-                explicitAlignments: alignments,
-                accentColor: accentColor,
-                bodyInk: bodyInk,
-                isStreaming: isStreaming,
-                onOpenLink: onOpenLink,
-                onShowToast: onShowToast
-            )
+            if let exportWidth, isStaticExport {
+                ExportMarkdownTableView(
+                    rows: rows,
+                    explicitAlignments: alignments,
+                    contentWidth: exportWidth,
+                    accentColor: accentColor,
+                    bodyInk: bodyInk,
+                    isDark: exportDark
+                )
+            } else {
+                MarkdownTableCard(
+                    rows: rows,
+                    explicitAlignments: alignments,
+                    accentColor: accentColor,
+                    bodyInk: bodyInk,
+                    isStreaming: isStreaming,
+                    onOpenLink: onOpenLink,
+                    onShowToast: onShowToast
+                )
+            }
         case .divider:
             Divider()
                 .padding(.vertical, 4)
         case let .prose(text):
             MathRichTextView(
                 text: text,
-                font: .body,
-                basePointSize: 17,
-                lineSpacing: 5.5,
+                font: proseFont,
+                basePointSize: proseSize,
+                lineSpacing: proseSpacing,
                 inkColor: bodyInk,
+                accentColor: accentColor,
                 interpretMarkdown: true,
-                allowUnclosedTrailing: isStreaming,
+                allowUnclosedTrailing: !isStaticExport && isStreaming,
+                allowSelection: allowSelection,
+                synchronousExport: isStaticExport,
+                exportMaxWidth: exportWidth,
                 onOpenLink: onOpenLink,
                 onShowToast: onShowToast
             )
@@ -385,6 +481,123 @@ private enum MarkdownTableLayoutCache {
     }
 }
 
+/// Static, non-scrolling, fit-to-width table renderer for `ImageRenderer` share-card snapshots:
+/// avoids frame-0 geometry probes, `ScrollView` clipping, `LazyVStack`, and interactive toolbar buttons.
+private struct ExportMarkdownTableView: View {
+    let rows: [[String]]
+    let explicitAlignments: [MarkdownTableColumnAlignment]
+    let contentWidth: CGFloat
+    let accentColor: Color
+    let bodyInk: Color
+    let isDark: Bool
+
+    private static func measureSingleLineWidth(_ text: String, isHeader: Bool) -> CGFloat {
+        #if canImport(UIKit)
+        let font = UIFont.systemFont(ofSize: isHeader ? 12.5 : 13, weight: isHeader ? .semibold : .regular)
+        return ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        #else
+        return CGFloat(text.count) * (isHeader ? 7.8 : 8.1)
+        #endif
+    }
+
+    var body: some View {
+        let norm = MarkdownTableFormatting.normalizeRows(rows)
+        let alignments = MarkdownTableFormatting.resolvedColumnAlignments(rows: norm, explicit: explicitAlignments)
+        let safeW = max(120, contentWidth)
+        let rawMetrics = MarkdownTableColumnSizing.computeColumnWidths(
+            rows: norm,
+            containerWidth: safeW,
+            isExpanded: false,
+            freezeFirstColumn: false,
+            measureLineWidth: Self.measureSingleLineWidth
+        )
+        let shrink = rawMetrics.totalWidth > safeW + 0.5 ? (safeW / max(1, rawMetrics.totalWidth)) : 1.0
+        let fittedWidths: [CGFloat] = {
+            guard shrink < 1.0 else { return rawMetrics.widths }
+            let count = max(1, rawMetrics.widths.count)
+            let floorW = min(24.0, (safeW / CGFloat(count)).rounded(.down))
+            let surplus = max(0.0, safeW - floorW * CGFloat(count))
+            let excessWeights = rawMetrics.widths.map { max(0.0, $0 - floorW) }
+            let excessSum = excessWeights.reduce(0, +)
+            var assigned: CGFloat = 0
+            return rawMetrics.widths.enumerated().map { idx, _ in
+                if idx == count - 1 {
+                    return max(floorW, safeW - assigned)
+                }
+                let share = excessSum > 0 ? (surplus * (excessWeights[idx] / excessSum)).rounded(.down) : 0
+                let w = floorW + share
+                assigned += w
+                return w
+            }
+        }()
+        let fontScale = max(0.76, shrink)
+        let headerSize = max(10.5, 12.5 * fontScale)
+        let cellSize = max(10.5, 13.0 * fontScale)
+        let cellPadH: CGFloat = shrink < 0.85 ? 6 : 9
+        let cardFill = isDark ? Color.white.opacity(0.06) : Color.white.opacity(0.84)
+        let borderColor = isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.10)
+        let headerTint = isDark ? accentColor.opacity(0.20) : accentColor.opacity(0.10)
+        let zebraTint = isDark ? Color.white.opacity(0.04) : Color.black.opacity(0.025)
+        let rowDivider = isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)
+        let headerDivider = accentColor.opacity(isDark ? 0.32 : 0.22)
+        let colDivider = isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.06)
+
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(norm.enumerated()), id: \.offset) { rIdx, cols in
+                let isHeader = (rIdx == 0)
+                let rowBg: Color = isHeader ? headerTint : (rIdx % 2 == 0 ? zebraTint : .clear)
+                TableRowLayout(columnWidths: fittedWidths) {
+                    ForEach(Array(cols.enumerated()), id: \.offset) { cIdx, rawCell in
+                        let align = cIdx < alignments.count ? alignments[cIdx] : .leading
+                        let textAlign: TextAlignment = align == .trailing ? .trailing : (align == .center ? .center : .leading)
+                        let hAlign: HorizontalAlignment = align == .trailing ? .trailing : (align == .center ? .center : .leading)
+                        let displayText = MarkdownTableFormatting.displayCellText(rawCell)
+                        let isEmptyCell = displayText == "—" && rawCell.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+                        MathRichTextView(
+                            text: displayText,
+                            font: .system(size: isHeader ? headerSize : cellSize, weight: isHeader ? .semibold : .regular),
+                            basePointSize: isHeader ? headerSize : cellSize,
+                            lineSpacing: 2.5,
+                            inkColor: isHeader ? bodyInk : (isEmptyCell ? bodyInk.opacity(0.5) : bodyInk.opacity(0.94)),
+                            accentColor: accentColor,
+                            interpretMarkdown: true,
+                            allowSelection: false,
+                            compactDisplayMath: true,
+                            synchronousExport: true,
+                            exportMaxWidth: max(8, fittedWidths[cIdx] - cellPadH * 2)
+                        )
+                        .multilineTextAlignment(textAlign)
+                        .monospacedDigit()
+                        .padding(.horizontal, cellPadH)
+                        .padding(.vertical, isHeader ? 8 : 7)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: Alignment(horizontal: hAlign, vertical: .top))
+                        .background(rowBg)
+                        .clipped()
+                        .overlay(alignment: .trailing) {
+                            if cIdx < cols.count - 1 {
+                                Rectangle().fill(colDivider).frame(width: 0.5)
+                            }
+                        }
+                    }
+                }
+                if rIdx < norm.count - 1 {
+                    Rectangle()
+                        .fill(isHeader ? headerDivider : rowDivider)
+                        .frame(height: isHeader ? 0.9 : 0.5)
+                }
+            }
+        }
+        .frame(width: fittedWidths.reduce(0, +), alignment: .leading)
+        .background(cardFill)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(borderColor, lineWidth: 0.7)
+        )
+    }
+}
+
 private struct MarkdownTableCard: View {
     @Environment(AppStore.self) private var store
     let rows: [[String]]
@@ -444,8 +657,8 @@ private struct MarkdownTableCard: View {
         #endif
     }
 
-    private func copyMarkdown() {
-        let md = MarkdownTableFormatting.markdownString(rows: normalizedRows, alignments: explicitAlignments)
+    private func copyMarkdown(normalized: [[String]]) {
+        let md = MarkdownTableFormatting.markdownString(rows: normalized, alignments: explicitAlignments)
         #if canImport(UIKit)
         UIPasteboard.general.string = md
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -458,8 +671,8 @@ private struct MarkdownTableCard: View {
         }
     }
 
-    private func copyCSV() {
-        let csv = MarkdownTableFormatting.csvString(rows: normalizedRows)
+    private func copyCSV(normalized: [[String]]) {
+        let csv = MarkdownTableFormatting.csvString(rows: normalized)
         #if canImport(UIKit)
         UIPasteboard.general.string = csv
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -477,8 +690,10 @@ private struct MarkdownTableCard: View {
         let cardFill = dark ? Color.white.opacity(0.055) : Color.white.opacity(0.76)
         let borderColor = dark ? Color.white.opacity(0.12) : Color.black.opacity(0.085)
         let toolbarBg = dark ? Color.white.opacity(0.045) : accentColor.opacity(0.055)
-        let norm = normalizedRows
-        let alignments = resolvedAlignments
+        let norm = MarkdownTableFormatting.normalizeRows(rows)
+        let columnCount = max(1, norm.first?.count ?? 1)
+        let dataRowCount = max(0, norm.count - 1)
+        let alignments = MarkdownTableFormatting.resolvedColumnAlignments(rows: norm, explicit: explicitAlignments)
         let effectiveFreeze = freezeFirstColumn && columnCount >= 4
         let cachedLayout = MarkdownTableLayoutCache.layout(
             rows: norm,
@@ -548,7 +763,7 @@ private struct MarkdownTableCard: View {
                 }
 
                 Button {
-                    copyMarkdown()
+                    copyMarkdown(normalized: norm)
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: copied ? "checkmark" : "doc.on.doc")
@@ -563,12 +778,12 @@ private struct MarkdownTableCard: View {
                 .buttonStyle(.plain)
                 .contextMenu {
                     Button {
-                        copyMarkdown()
+                        copyMarkdown(normalized: norm)
                     } label: {
                         Label(store.t("复制 Markdown"), systemImage: "doc.on.doc")
                     }
                     Button {
-                        copyCSV()
+                        copyCSV(normalized: norm)
                     } label: {
                         Label(store.t("复制 CSV"), systemImage: "tablecells")
                     }
@@ -637,8 +852,8 @@ private struct MarkdownTableCard: View {
                 bodyInk: bodyInk,
                 isStreaming: isStreaming,
                 freezeFirstColumn: $fullscreenFreezeFirstColumn,
-                onCopyMarkdown: copyMarkdown,
-                onCopyCSV: copyCSV,
+                onCopyMarkdown: { copyMarkdown(normalized: norm) },
+                onCopyCSV: { copyCSV(normalized: norm) },
                 onDismiss: { showFullscreen = false },
                 onOpenLink: onOpenLink,
                 onShowToast: onShowToast
@@ -1096,6 +1311,7 @@ private struct CodeBlockCard: View {
     let language: String
     let code: String
     let accentColor: Color
+    var staticExport: Bool = false
     @State private var copied = false
 
     var body: some View {
@@ -1105,32 +1321,42 @@ private struct CodeBlockCard: View {
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .foregroundStyle(Color(hex: 0x94A3B8))
                 Spacer()
-                Button {
-                    #if canImport(UIKit)
-                    UIPasteboard.general.string = code
-                    #endif
-                    copied = true
-                    Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        Text(copied ? store.t("已复制") : store.t("复制"))
+                if !staticExport {
+                    Button {
+                        #if canImport(UIKit)
+                        UIPasteboard.general.string = code
+                        #endif
+                        copied = true
+                        Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                            Text(copied ? store.t("已复制") : store.t("复制"))
+                        }
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(copied ? .green : Color(hex: 0xCBD5E1))
                     }
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(copied ? .green : Color(hex: 0xCBD5E1))
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(Color.white.opacity(0.06))
 
-            ScrollView(.horizontal, showsIndicators: false) {
+            if staticExport {
                 Text(code)
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(.system(size: 11.5, design: .monospaced))
                     .foregroundStyle(Color(hex: 0xE2E8F0))
-                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(12)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    Text(code)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(Color(hex: 0xE2E8F0))
+                        .textSelection(.enabled)
+                        .padding(12)
+                }
             }
         }
         .background(Color(hex: 0x0B101C))
@@ -1148,6 +1374,7 @@ struct MarkdownGeneratedImageCard: View {
     let urlString: String
     let accentColor: Color
     var boundWorkspaceName: String? = nil
+    var staticExport: Bool = false
     var onOpenFile: ((DeliveredFile) -> Void)? = nil
     var onSaveToWorkspace: ((Data, String) -> String?)? = nil
     var onShowToast: ((String) -> Void)? = nil
@@ -1164,8 +1391,26 @@ struct MarkdownGeneratedImageCard: View {
 
     var body: some View {
         let dark = colorScheme == .dark
+        let resolvedImage = loadedImage ?? (staticExport ? MediaAssetCache.shared.cachedRemoteImage(for: urlString) : nil)
+        if staticExport {
+            if let img = resolvedImage {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: 340)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(dark ? 0.14 : 0.08), lineWidth: 0.7)
+                    )
+            } else if !alt.isEmpty {
+                Text("[\(alt)]")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } else {
         VStack(alignment: .leading, spacing: 6) {
-            if let img = loadedImage {
+            if let img = resolvedImage {
                 ZStack(alignment: .bottomTrailing) {
                     Button {
                         if let fileURL = localFileURL {
@@ -1299,6 +1544,7 @@ struct MarkdownGeneratedImageCard: View {
             } catch {
                 loadError = error.localizedDescription
             }
+        }
         }
     }
 }

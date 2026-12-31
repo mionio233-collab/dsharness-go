@@ -23,6 +23,7 @@ public enum MarkdownBlock: Equatable, Sendable {
     case heading(Int, String)
     case blockquote(String)
     case bulletItem(Int, String)
+    case taskItem(Int, Bool, String)
     case numberedItem(String, String)
     case mathBlock(String)
     case image(String, String)
@@ -36,6 +37,7 @@ public enum MarkdownBlock: Equatable, Sendable {
         case let .heading(lvl, _): return "h\(lvl)"
         case .blockquote: return "bq"
         case let .bulletItem(indent, _): return "ul\(indent)"
+        case let .taskItem(indent, _, _): return "chk\(indent)"
         case .numberedItem: return "ol"
         case .mathBlock: return "math"
         case .image: return "img"
@@ -895,7 +897,7 @@ public enum MarkdownBlockParser {
     public struct StreamingCursor: Sendable {
         private enum Mode: Sendable {
             case normal
-            case codeFence(lang: String, body: String, hasLines: Bool)
+            case codeFence(lang: String, fenceChar: Character, fenceCount: Int, body: String, hasLines: Bool)
             case multilineMath(closingToken: String, rawLines: [String], collectedBody: String, hasCollected: Bool)
         }
 
@@ -1047,8 +1049,8 @@ public enum MarkdownBlockParser {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
 
             switch mode {
-            case .codeFence(let lang, var body, let hasLines):
-                if trimmed.hasPrefix("```") {
+            case .codeFence(let lang, let fenceChar, let fenceCount, var body, let hasLines):
+                if MarkdownBlockParser.isFenceClosing(trimmed, char: fenceChar, minCount: fenceCount) {
                     if lang.lowercased() == "math" {
                         let mathTrimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !mathTrimmed.isEmpty {
@@ -1061,7 +1063,7 @@ public enum MarkdownBlockParser {
                 } else {
                     if hasLines { body.append("\n") }
                     body.append(line)
-                    mode = .codeFence(lang: lang, body: body, hasLines: true)
+                    mode = .codeFence(lang: lang, fenceChar: fenceChar, fenceCount: fenceCount, body: body, hasLines: true)
                 }
                 return
 
@@ -1141,11 +1143,10 @@ public enum MarkdownBlockParser {
                 return
             }
 
-            // 1. Fenced code block open
-            if trimmed.hasPrefix("```") {
+            // 1. Fenced code block open (``` or ~~~, 3+ fence chars)
+            if let fence = MarkdownBlockParser.fenceOpening(of: trimmed) {
                 flushProseIntoCommitted()
-                let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-                mode = .codeFence(lang: lang, body: "", hasLines: false)
+                mode = .codeFence(lang: fence.lang, fenceChar: fence.char, fenceCount: fence.count, body: "", hasLines: false)
                 return
             }
 
@@ -1228,22 +1229,10 @@ public enum MarkdownBlockParser {
                 }
             }
 
-            // 6. Headings
-            if trimmed.hasPrefix("#### ") {
+            // 6. Headings (`#` through `######`)
+            if let (lvl, text) = MarkdownBlockParser.parseHeading(trimmed) {
                 flushProseIntoCommitted()
-                committedBlocks.append(.heading(4, String(trimmed.dropFirst(5))))
-                return
-            } else if trimmed.hasPrefix("### ") {
-                flushProseIntoCommitted()
-                committedBlocks.append(.heading(3, String(trimmed.dropFirst(4))))
-                return
-            } else if trimmed.hasPrefix("## ") {
-                flushProseIntoCommitted()
-                committedBlocks.append(.heading(2, String(trimmed.dropFirst(3))))
-                return
-            } else if trimmed.hasPrefix("# ") {
-                flushProseIntoCommitted()
-                committedBlocks.append(.heading(1, String(trimmed.dropFirst(2))))
+                committedBlocks.append(.heading(lvl, text))
                 return
             }
 
@@ -1254,15 +1243,10 @@ public enum MarkdownBlockParser {
                 return
             }
 
-            // 8. Bullet list
-            if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("• ") || trimmed.hasPrefix("◦ ") {
+            // 8. Task list & bullet list (`- [ ]`, `- [x]`, `- `, `* `, `+ `, `• `, `◦ `)
+            if let listBlock = MarkdownBlockParser.parseListLine(line, trimmed: trimmed) {
                 flushProseIntoCommitted()
-                let leadingSpaces = line.prefix(while: { $0 == " " || $0 == "\t" }).count
-                let indent = min(2, leadingSpaces / 2)
-                let content = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
-                if !content.isEmpty {
-                    committedBlocks.append(.bulletItem(indent, content))
-                }
+                committedBlocks.append(listBlock)
                 return
             }
 
@@ -1300,7 +1284,7 @@ public enum MarkdownBlockParser {
 
             // Finalize any still-open block on the scratch copy
             switch copy.mode {
-            case let .codeFence(lang, body, _):
+            case let .codeFence(lang, _, _, body, _):
                 if lang.lowercased() == "math" {
                     let mathTrimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !mathTrimmed.isEmpty {
@@ -1349,7 +1333,8 @@ public enum MarkdownBlockParser {
     /// This enables O(1) prefix cache hits and O(tail) incremental re-parsing during long streaming replies!
     public static func splitStablePrefixAndTail(_ raw: String) -> (stablePrefix: String, activeTail: String) {
         guard !raw.isEmpty else { return ("", "") }
-        var inCodeFence = false
+        var openFenceChar: Character? = nil
+        var openFenceCount: Int = 0
         var inDoubleDollarMath = false
         var inBracketMath = false
         var lastSafeSplitIndex: String.Index?
@@ -1361,9 +1346,15 @@ public enum MarkdownBlockParser {
             let line = raw[lineStart..<lineEnd]
             let trimmed = line.trimmingCharacters(in: .whitespaces)
 
-            if trimmed.hasPrefix("```") {
-                inCodeFence.toggle()
-            } else if !inCodeFence {
+            if let fChar = openFenceChar {
+                if isFenceClosing(trimmed, char: fChar, minCount: openFenceCount) {
+                    openFenceChar = nil
+                    openFenceCount = 0
+                }
+            } else if let fence = fenceOpening(of: trimmed) {
+                openFenceChar = fence.char
+                openFenceCount = fence.count
+            } else {
                 if !inBracketMath && trimmed.hasPrefix("$$") {
                     let rest = trimmed.dropFirst(2)
                     if !rest.contains("$$") {
@@ -1419,14 +1410,13 @@ public enum MarkdownBlockParser {
                 continue
             }
 
-            // 1. Fenced code block (```lang ... ```), with ```math rendered as display math block
-            if trimmed.hasPrefix("```") {
+            // 1. Fenced code block (``` or ~~~, 3+ fence chars), with ```math rendered as display math block
+            if let fence = fenceOpening(of: trimmed) {
                 flushProse()
-                let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
                 var codeLines: [String] = []
                 i += 1
                 while i < lines.count {
-                    if lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+                    if isFenceClosing(lines[i].trimmingCharacters(in: .whitespaces), char: fence.char, minCount: fence.count) {
                         i += 1
                         break
                     }
@@ -1434,13 +1424,13 @@ public enum MarkdownBlockParser {
                     i += 1
                 }
                 let body = codeLines.joined(separator: "\n")
-                if lang.lowercased() == "math" {
+                if fence.lang.lowercased() == "math" {
                     let mathTrimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !mathTrimmed.isEmpty {
                         blocks.append(.mathBlock(mathTrimmed))
                     }
                 } else {
-                    blocks.append(.code(lang.isEmpty ? "code" : lang, body))
+                    blocks.append(.code(fence.lang.isEmpty ? "code" : fence.lang, body))
                 }
                 continue
             }
@@ -1540,25 +1530,10 @@ public enum MarkdownBlockParser {
                 }
             }
 
-            // 6. Headings (`#` through `####`)
-            if trimmed.hasPrefix("#### ") {
+            // 6. Headings (`#` through `######`)
+            if let (lvl, text) = parseHeading(trimmed) {
                 flushProse()
-                blocks.append(.heading(4, String(trimmed.dropFirst(5))))
-                i += 1
-                continue
-            } else if trimmed.hasPrefix("### ") {
-                flushProse()
-                blocks.append(.heading(3, String(trimmed.dropFirst(4))))
-                i += 1
-                continue
-            } else if trimmed.hasPrefix("## ") {
-                flushProse()
-                blocks.append(.heading(2, String(trimmed.dropFirst(3))))
-                i += 1
-                continue
-            } else if trimmed.hasPrefix("# ") {
-                flushProse()
-                blocks.append(.heading(1, String(trimmed.dropFirst(2))))
+                blocks.append(.heading(lvl, text))
                 i += 1
                 continue
             }
@@ -1586,15 +1561,10 @@ public enum MarkdownBlockParser {
                 continue
             }
 
-            // 8. Bullet list items (`- `, `* `, `• `, `◦ `)
-            if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("• ") || trimmed.hasPrefix("◦ ") {
+            // 8. Task list & bullet list items (`- [ ]`, `- [x]`, `- `, `* `, `+ `, `• `, `◦ `)
+            if let listBlock = parseListLine(line, trimmed: trimmed) {
                 flushProse()
-                let leadingSpaces = line.prefix(while: { $0 == " " || $0 == "\t" }).count
-                let indent = min(2, leadingSpaces / 2)
-                let content = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
-                if !content.isEmpty {
-                    blocks.append(.bulletItem(indent, content))
-                }
+                blocks.append(listBlock)
                 i += 1
                 continue
             }
@@ -1645,10 +1615,60 @@ public enum MarkdownBlockParser {
         return blocks
     }
 
+    fileprivate static func fenceOpening(of trimmed: String) -> (char: Character, count: Int, lang: String)? {
+        guard let first = trimmed.first, first == "`" || first == "~" else { return nil }
+        let count = trimmed.prefix(while: { $0 == first }).count
+        guard count >= 3 else { return nil }
+        let rest = String(trimmed.dropFirst(count))
+        if first == "`" && rest.contains("`") { return nil }
+        return (first, count, rest.trimmingCharacters(in: .whitespaces))
+    }
+
+    fileprivate static func isFenceClosing(_ trimmed: String, char: Character, minCount: Int) -> Bool {
+        guard trimmed.first == char else { return false }
+        let count = trimmed.prefix(while: { $0 == char }).count
+        guard count >= minCount else { return false }
+        return trimmed.dropFirst(count).allSatisfy(\.isWhitespace)
+    }
+
+    fileprivate static func parseHeading(_ trimmed: String) -> (Int, String)? {
+        guard trimmed.first == "#" else { return nil }
+        let hashes = trimmed.prefix(while: { $0 == "#" }).count
+        guard hashes >= 1 && hashes <= 6 else { return nil }
+        let rest = trimmed.dropFirst(hashes)
+        guard rest.first == " " else { return nil }
+        let text = String(rest.dropFirst()).trimmingCharacters(in: .whitespaces)
+        return text.isEmpty ? nil : (hashes, text)
+    }
+
+    fileprivate static func parseListLine(_ line: String, trimmed: String) -> MarkdownBlock? {
+        guard trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ")
+            || trimmed.hasPrefix("• ") || trimmed.hasPrefix("◦ ") else {
+            return nil
+        }
+        var leadingUnits = 0
+        for ch in line {
+            if ch == " " { leadingUnits += 1 }
+            else if ch == "\t" { leadingUnits += 2 }
+            else { break }
+        }
+        let indent = min(2, leadingUnits / 2)
+        let afterMarker = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+        guard !afterMarker.isEmpty else { return nil }
+        if afterMarker.hasPrefix("[ ] ") {
+            let content = String(afterMarker.dropFirst(4)).trimmingCharacters(in: .whitespaces)
+            if !content.isEmpty { return .taskItem(indent, false, content) }
+        } else if afterMarker.hasPrefix("[x] ") || afterMarker.hasPrefix("[X] ") {
+            let content = String(afterMarker.dropFirst(4)).trimmingCharacters(in: .whitespaces)
+            if !content.isEmpty { return .taskItem(indent, true, content) }
+        }
+        return .bulletItem(indent, afterMarker)
+    }
+
     fileprivate static func looksLikePipeTableRow(_ trimmed: String) -> Bool {
         guard !trimmed.isEmpty, trimmed.contains("|") else { return false }
         // Exclude standalone display math or headings containing pipes
-        if trimmed.hasPrefix("# ") || trimmed.hasPrefix("## ") || trimmed.hasPrefix("$$") || trimmed.hasPrefix("\\[") {
+        if parseHeading(trimmed) != nil || trimmed.hasPrefix("$$") || trimmed.hasPrefix("\\[") {
             return false
         }
         return splitTableRowCells(trimmed).count >= 2

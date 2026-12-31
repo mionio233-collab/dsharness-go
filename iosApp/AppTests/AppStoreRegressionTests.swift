@@ -4,6 +4,7 @@ import DSHarnessCore
 import Foundation
 import Network
 import Security
+import SwiftUI
 import os
 #if canImport(UIKit)
 import UIKit
@@ -1600,6 +1601,62 @@ extension AppStoreRegressionTests {
         XCTAssertEqual(assistant?.content, "recovered-after-drop")
         XCTAssertNil(assistant?.errorBanner, "Auto-recovered drop must not show an error banner")
         XCTAssertEqual(assistant?.isInterrupted, false)
+    }
+
+    func testShareCardExportRendersMarkdownTablesFormulasAndCodeSynchronously() async throws {
+        let store = makeIsolatedStore()
+        let formula = AttachedFormula(latex: #"\int_{0}^{\infty} e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}"#)
+        let userMsg = ChatMessage(role: .user, content: "推导这个积分并用表格总结常见结果", attachedFormulas: [formula])
+        let assistantMarkdown = """
+        ## 高斯积分推导
+
+        令 $I = \\int_0^\\infty e^{-x^2}\\,dx$，使用极坐标变换：
+
+        $$
+        I^2 = \\int_0^{\\pi/2} \\int_0^\\infty e^{-r^2} r\\,dr\\,d\\theta = \\frac{\\pi}{4}
+        $$
+
+        | 积分形式 | 解析结果 | 适用范围 |
+        | :--- | :---: | ---: |
+        | $\\int_{-\\infty}^{\\infty} e^{-x^2}dx$ | $\\sqrt{\\pi}$ | $a = 1$ |
+        | $\\int_{0}^{\\infty} e^{-ax^2}dx$ | $\\frac{1}{2}\\sqrt{\\frac{\\pi}{a}}$ | $a > 0$ |
+
+        - [x] 已验证数值精度 `1e-9`
+        - [ ] 拓展到复平面解析延拓
+
+        ```swift
+        let gaussian = sqrt(Double.pi) / 2.0
+        ```
+        """
+        let assistantMsg = ChatMessage(role: .assistant, content: assistantMarkdown, modelLabel: "deepseek-reasoner", durationSeconds: 2.4)
+        let conv = ChatConversation(title: "新会话", messages: [userMsg, assistantMsg])
+
+        await ShareCardSheet.prewarmAssets(messages: [userMsg, assistantMsg], style: .glass)
+        let image = ShareCardSheet.renderExportImageSync(
+            conversation: conv,
+            messages: [userMsg, assistantMsg],
+            style: .glass,
+            includeMeta: true,
+            accent: Color.blue,
+            qrImage: ShareCardSheet.generateQRCode(from: "https://github.com/mionio233-collab/dsharness-go"),
+            store: store
+        )
+
+        let exported = try XCTUnwrap(image, "ShareCardSheet must export a non-nil UIImage")
+        let cg = try XCTUnwrap(exported.cgImage)
+        XCTAssertGreaterThanOrEqual(cg.width, 900, "3x retina card width must be >= 900px")
+        XCTAssertGreaterThan(cg.height, 600, "Rich Markdown + table + formula card height must reflect full content")
+        // Verify dark card mode also renders cleanly without crashing
+        let darkImage = ShareCardSheet.renderExportImageSync(
+            conversation: conv,
+            messages: [userMsg, assistantMsg],
+            style: .dark,
+            includeMeta: true,
+            accent: Color.blue,
+            qrImage: nil,
+            store: store
+        )
+        XCTAssertNotNil(darkImage?.cgImage)
     }
 }
 

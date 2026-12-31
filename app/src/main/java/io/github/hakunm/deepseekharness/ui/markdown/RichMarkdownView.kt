@@ -71,6 +71,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -173,6 +174,7 @@ fun RichMarkdownView(
     streamKey: String? = null,
     accentColor: Color = DswTheme.colors.accent,
     bodyInkOverride: Color? = null,
+    staticExport: Boolean = false,
     workspaceDir: File? = null,
     onOpenLink: ((String) -> Unit)? = null,
     onOpenFile: ((File) -> Unit)? = null,
@@ -182,18 +184,18 @@ fun RichMarkdownView(
     val bodyInk = bodyInkOverride ?: if (isDark) Color.White.copy(alpha = 0.92f) else Color(0xFF1F2937)
     var expandedLongContent by remember(streamKey) { mutableStateOf(false) }
 
-    val isOverLimit = !isStreaming && !expandedLongContent && markdown.length > MAX_COLLAPSED_MARKDOWN_CHARS
+    val isOverLimit = !isStreaming && !staticExport && !expandedLongContent && markdown.length > MAX_COLLAPSED_MARKDOWN_CHARS
     val displaySource = remember(markdown, isOverLimit) {
         if (isOverLimit) markdown.take(MAX_COLLAPSED_MARKDOWN_CHARS) + "\n\n…" else markdown
     }
 
-    val blocks = remember(displaySource, isStreaming, streamKey) {
-        MarkdownBlockCache.blocks(displaySource, isStreaming = isStreaming, streamKey = streamKey)
+    val blocks = remember(displaySource, isStreaming, streamKey, staticExport) {
+        MarkdownBlockCache.blocks(displaySource, isStreaming = if (staticExport) false else isStreaming, streamKey = if (staticExport) null else streamKey)
     }
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(if (staticExport) 8.dp else 10.dp),
     ) {
         blocks.forEachIndexed { idx, block ->
             key("$idx-${block.kindTag}") {
@@ -201,7 +203,8 @@ fun RichMarkdownView(
                     block = block,
                     bodyInk = bodyInk,
                     accentColor = accentColor,
-                    isStreaming = isStreaming,
+                    isStreaming = if (staticExport) false else isStreaming,
+                    staticExport = staticExport,
                     workspaceDir = workspaceDir,
                     onOpenLink = onOpenLink,
                     onOpenFile = onOpenFile,
@@ -246,33 +249,38 @@ private fun RichMarkdownBlockItem(
     bodyInk: Color,
     accentColor: Color,
     isStreaming: Boolean,
+    staticExport: Boolean,
     workspaceDir: File?,
     onOpenLink: ((String) -> Unit)?,
     onOpenFile: ((File) -> Unit)?,
     onShowToast: ((String) -> Unit)?,
 ) {
+    val baseProseSp = if (staticExport) 14.5f else 16.5f
+    val baseLineHeight = if (staticExport) 22.sp else 25.sp
     when (block) {
         is MarkdownBlock.Image -> {
             RemoteImagePreviews(
                 content = "![${block.alt}](${block.url})",
                 workspaceDir = workspaceDir,
+                staticExport = staticExport,
             )
         }
         is MarkdownBlock.MathBlock -> {
             MathDisplayBlock(
                 latex = block.latex,
                 inkColor = bodyInk,
-                fontSizeSp = 18.5f,
+                fontSizeSp = if (staticExport) 16.5f else 18.5f,
                 compact = false,
+                synchronousExport = staticExport,
                 onCopied = onShowToast,
                 modifier = Modifier.padding(vertical = 2.dp),
             )
         }
         is MarkdownBlock.Heading -> {
             val sizeSp = when (block.level) {
-                1 -> 20f
-                2 -> 18f
-                else -> 16f
+                1 -> if (staticExport) 18f else 20f
+                2 -> if (staticExport) 16.5f else 18f
+                else -> if (staticExport) 15f else 16f
             }
             val weight = if (block.level <= 3) FontWeight.SemiBold else FontWeight.Medium
             MathRichText(
@@ -283,7 +291,8 @@ private fun RichMarkdownBlockItem(
                 lineHeight = (sizeSp + 6f).sp,
                 interpretMarkdown = true,
                 allowUnclosedTrailing = isStreaming,
-                allowSelection = !isStreaming,
+                allowSelection = !isStreaming && !staticExport,
+                synchronousExport = staticExport,
                 accentColor = accentColor,
                 onOpenLink = onOpenLink,
                 onShowToast = onShowToast,
@@ -310,11 +319,12 @@ private fun RichMarkdownBlockItem(
                 MathRichText(
                     text = block.text,
                     inkColor = bodyInk.copy(alpha = 0.84f),
-                    baseFontSizeSp = 15.5f,
-                    lineHeight = 22.sp,
+                    baseFontSizeSp = if (staticExport) 14f else 15.5f,
+                    lineHeight = if (staticExport) 20.sp else 22.sp,
                     interpretMarkdown = true,
                     allowUnclosedTrailing = isStreaming,
-                    allowSelection = !isStreaming,
+                    allowSelection = !isStreaming && !staticExport,
+                    synchronousExport = staticExport,
                     accentColor = accentColor,
                     onOpenLink = onOpenLink,
                     onShowToast = onShowToast,
@@ -339,11 +349,12 @@ private fun RichMarkdownBlockItem(
                 MathRichText(
                     text = block.text,
                     inkColor = bodyInk,
-                    baseFontSizeSp = 16.5f,
-                    lineHeight = 25.sp,
+                    baseFontSizeSp = baseProseSp,
+                    lineHeight = baseLineHeight,
                     interpretMarkdown = true,
                     allowUnclosedTrailing = isStreaming,
-                    allowSelection = !isStreaming,
+                    allowSelection = !isStreaming && !staticExport,
+                    synchronousExport = staticExport,
                     accentColor = accentColor,
                     onOpenLink = onOpenLink,
                     onShowToast = onShowToast,
@@ -363,7 +374,7 @@ private fun RichMarkdownBlockItem(
                     text = block.marker,
                     color = bodyInk.copy(alpha = 0.82f),
                     style = TextStyle(
-                        fontSize = 16.sp,
+                        fontSize = if (staticExport) 14.sp else 16.sp,
                         fontWeight = FontWeight.Medium,
                         fontFeatureSettings = "tnum",
                     ),
@@ -374,11 +385,12 @@ private fun RichMarkdownBlockItem(
                 MathRichText(
                     text = block.text,
                     inkColor = bodyInk,
-                    baseFontSizeSp = 16.5f,
-                    lineHeight = 25.sp,
+                    baseFontSizeSp = baseProseSp,
+                    lineHeight = baseLineHeight,
                     interpretMarkdown = true,
                     allowUnclosedTrailing = isStreaming,
-                    allowSelection = !isStreaming,
+                    allowSelection = !isStreaming && !staticExport,
+                    synchronousExport = staticExport,
                     accentColor = accentColor,
                     onOpenLink = onOpenLink,
                     onShowToast = onShowToast,
@@ -387,7 +399,7 @@ private fun RichMarkdownBlockItem(
             }
         }
         is MarkdownBlock.Code -> {
-            CodeBlockCard(language = block.language, code = block.code, onShowToast = onShowToast)
+            CodeBlockCard(language = block.language, code = block.code, staticExport = staticExport, onShowToast = onShowToast)
         }
         is MarkdownBlock.Table -> {
             MarkdownTableCard(
@@ -396,6 +408,7 @@ private fun RichMarkdownBlockItem(
                 accentColor = accentColor,
                 bodyInk = bodyInk,
                 isStreaming = isStreaming,
+                staticExport = staticExport,
                 onOpenLink = onOpenLink,
                 onShowToast = onShowToast,
             )
@@ -410,11 +423,12 @@ private fun RichMarkdownBlockItem(
             MathRichText(
                 text = block.text,
                 inkColor = bodyInk,
-                baseFontSizeSp = 16.5f,
-                lineHeight = 25.sp,
+                baseFontSizeSp = baseProseSp,
+                lineHeight = baseLineHeight,
                 interpretMarkdown = true,
                 allowUnclosedTrailing = isStreaming,
-                allowSelection = !isStreaming,
+                allowSelection = !isStreaming && !staticExport,
+                synchronousExport = staticExport,
                 accentColor = accentColor,
                 onOpenLink = onOpenLink,
                 onShowToast = onShowToast,
@@ -428,6 +442,7 @@ private fun RichMarkdownBlockItem(
 private fun CodeBlockCard(
     language: String,
     code: String,
+    staticExport: Boolean = false,
     onShowToast: ((String) -> Unit)?,
 ) {
     val context = LocalContext.current
@@ -462,46 +477,61 @@ private fun CodeBlockCard(
                 fontFamily = FontFamily.Monospace,
                 modifier = Modifier.weight(1f),
             )
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable {
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText("Code", code))
-                        copied = true
-                        onShowToast?.invoke(context.getString(R.string.md_code_copied_toast))
-                    }
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Icon(
-                    imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                    contentDescription = stringResource(R.string.md_copy_code),
-                    tint = if (copied) Color(0xFF4ADE80) else Color(0xFFCBD5E1),
-                    modifier = Modifier.size(13.dp),
-                )
-                Text(
-                    text = if (copied) stringResource(R.string.md_copied) else stringResource(R.string.md_copy),
-                    color = if (copied) Color(0xFF4ADE80) else Color(0xFFCBD5E1),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+            if (!staticExport) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("Code", code))
+                            copied = true
+                            onShowToast?.invoke(context.getString(R.string.md_code_copied_toast))
+                        }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                        contentDescription = stringResource(R.string.md_copy_code),
+                        tint = if (copied) Color(0xFF4ADE80) else Color(0xFFCBD5E1),
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = if (copied) stringResource(R.string.md_copied) else stringResource(R.string.md_copy),
+                        color = if (copied) Color(0xFF4ADE80) else Color(0xFFCBD5E1),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
 
-        SelectionContainer {
+        if (staticExport) {
             Text(
                 text = code,
                 color = Color(0xFFE2E8F0),
-                fontSize = 12.sp,
-                lineHeight = 18.sp,
+                fontSize = 11.5.sp,
+                lineHeight = 17.sp,
                 fontFamily = FontFamily.Monospace,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
                     .padding(12.dp),
             )
+        } else {
+            SelectionContainer {
+                Text(
+                    text = code,
+                    color = Color(0xFFE2E8F0),
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(12.dp),
+                )
+            }
         }
     }
 }
@@ -514,6 +544,7 @@ private fun MarkdownTableCard(
     accentColor: Color,
     bodyInk: Color,
     isStreaming: Boolean,
+    staticExport: Boolean = false,
     onOpenLink: ((String) -> Unit)?,
     onShowToast: ((String) -> Unit)?,
 ) {
@@ -554,6 +585,21 @@ private fun MarkdownTableCard(
     val borderColor = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.085f)
     val toolbarBg = if (isDark) Color.White.copy(alpha = 0.045f) else accentColor.copy(alpha = 0.055f)
     val chipBg = if (isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.045f)
+
+    if (staticExport) {
+        ExportStaticMarkdownTable(
+            rows = normalized,
+            resolvedAlignments = resolvedAlignments,
+            accentColor = accentColor,
+            bodyInk = bodyInk,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (bodyInk.luminance() > 0.5f) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.86f))
+                .border(0.7.dp, if (bodyInk.luminance() > 0.5f) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.10f), RoundedCornerShape(12.dp)),
+        )
+        return
+    }
 
     var inlineScrollable by remember(normalized) { mutableStateOf(false) }
 
@@ -719,6 +765,133 @@ private fun MarkdownTableCard(
                         onOpenLink = onOpenLink,
                         onShowToast = onShowToast,
                         modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExportStaticMarkdownTable(
+    rows: List<List<String>>,
+    resolvedAlignments: List<MarkdownTableColumnAlignment>,
+    accentColor: Color,
+    bodyInk: Color,
+    modifier: Modifier = Modifier,
+) {
+    if (rows.isEmpty()) return
+    val isDarkCard = bodyInk.luminance() > 0.5f
+    val density = LocalDensity.current.density
+    val fontScale = LocalDensity.current.fontScale
+    val headerBg = accentColor.copy(alpha = if (isDarkCard) 0.20f else 0.10f)
+    val zebraBg = if (isDarkCard) Color.White.copy(alpha = 0.04f) else Color.Black.copy(alpha = 0.025f)
+    val rowDivider = if (isDarkCard) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)
+    val colDivider = if (isDarkCard) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.06f)
+    val headerDivider = accentColor.copy(alpha = if (isDarkCard) 0.32f else 0.22f)
+
+    val headerPaint = remember(density, fontScale) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 12.5f * density * fontScale
+            typeface = Typeface.DEFAULT_BOLD
+        }
+    }
+    val bodyPaint = remember(density, fontScale) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 13f * density * fontScale
+            typeface = Typeface.DEFAULT
+        }
+    }
+
+    BoxWithConstraints(modifier = modifier) {
+        val containerWidthDp = maxWidth.value.coerceAtLeast(120f)
+        val colCount = rows.first().size.coerceAtLeast(1)
+        val rawMetrics = remember(rows, containerWidthDp, density, fontScale) {
+            MarkdownTableColumnSizing.computeColumnWidths(
+                rows = rows,
+                containerWidthDp = containerWidthDp,
+                isExpanded = false,
+                freezeFirstColumn = false,
+                measureLineWidth = { text, isHeader ->
+                    (if (isHeader) headerPaint else bodyPaint).measureText(text) / density
+                },
+            )
+        }
+        val totalNatural = rawMetrics.widths.sum().coerceAtLeast(1f)
+        val shrink = if (totalNatural > containerWidthDp + 0.5f) (containerWidthDp / totalNatural) else 1f
+        val fontFactor = shrink.coerceAtLeast(0.76f)
+        val headerSp = (12.5f * fontFactor).coerceAtLeast(10.5f)
+        val cellSp = (13f * fontFactor).coerceAtLeast(10.5f)
+        val padH = if (shrink < 0.85f) 6.dp else 9.dp
+
+        Column(modifier = Modifier.fillMaxWidth()) {
+            rows.forEachIndexed { rIdx, cols ->
+                val isHeader = rIdx == 0
+                val rowBg = when {
+                    isHeader -> headerBg
+                    rIdx % 2 == 0 -> zebraBg
+                    else -> Color.Transparent
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
+                        .background(rowBg),
+                ) {
+                    for (cIdx in 0 until colCount) {
+                        val rawCell = cols.getOrElse(cIdx) { "" }
+                        val weight = rawMetrics.widths.getOrElse(cIdx) { 60f }.coerceAtLeast(24f)
+                        val align = resolvedAlignments.getOrElse(cIdx) { MarkdownTableColumnAlignment.LEADING }
+                        val boxAlign = when (align) {
+                            MarkdownTableColumnAlignment.CENTER -> Alignment.TopCenter
+                            MarkdownTableColumnAlignment.TRAILING -> Alignment.TopEnd
+                            else -> Alignment.TopStart
+                        }
+                        val textAlign = when (align) {
+                            MarkdownTableColumnAlignment.CENTER -> TextAlign.Center
+                            MarkdownTableColumnAlignment.TRAILING -> TextAlign.End
+                            else -> TextAlign.Start
+                        }
+                        val displayText = MarkdownTableFormatting.displayCellText(rawCell)
+                        val isEmpty = displayText == "—" && rawCell.isBlank()
+                        Box(
+                            modifier = Modifier
+                                .weight(weight)
+                                .fillMaxHeight()
+                                .padding(horizontal = padH, vertical = if (isHeader) 8.dp else 7.dp),
+                            contentAlignment = boxAlign,
+                        ) {
+                            MathRichText(
+                                text = displayText,
+                                inkColor = if (isHeader) bodyInk else if (isEmpty) bodyInk.copy(alpha = 0.5f) else bodyInk.copy(alpha = 0.94f),
+                                style = TextStyle(
+                                    fontWeight = if (isHeader) FontWeight.SemiBold else FontWeight.Normal,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                baseFontSizeSp = if (isHeader) headerSp else cellSp,
+                                lineHeight = ((if (isHeader) headerSp else cellSp) + 4.5f).sp,
+                                textAlign = textAlign,
+                                interpretMarkdown = true,
+                                allowSelection = false,
+                                compactDisplayMath = true,
+                                synchronousExport = true,
+                                accentColor = accentColor,
+                            )
+                        }
+                        if (cIdx < colCount - 1) {
+                            Box(
+                                modifier = Modifier
+                                    .width(0.5.dp)
+                                    .fillMaxHeight()
+                                    .background(colDivider),
+                            )
+                        }
+                    }
+                }
+                if (rIdx < rows.lastIndex) {
+                    HorizontalDivider(
+                        thickness = if (isHeader) 0.9.dp else 0.5.dp,
+                        color = if (isHeader) headerDivider else rowDivider,
                     )
                 }
             }

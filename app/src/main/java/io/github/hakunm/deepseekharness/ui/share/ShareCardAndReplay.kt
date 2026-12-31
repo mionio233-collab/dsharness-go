@@ -776,37 +776,47 @@ internal fun DshSharePosterCard(
             payload.turns.take(4).forEachIndexed { idx, turn ->
                 if (idx > 0) Spacer(Modifier.height(6.dp))
                 if (showQuestion && turn.question.isNotBlank()) {
+                    val trimmedQ = turn.question.trim().take(600)
+                    val qHasTable = io.github.hakunm.deepseekharness.markdown.MarkdownTableFormatting.containsMarkdownTable(trimmedQ)
                     Box(
                         modifier = Modifier.fillMaxWidth(),
                         contentAlignment = Alignment.CenterEnd,
                     ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth(0.84f)
+                                .fillMaxWidth(if (qHasTable) 0.96f else 0.84f)
                                 .clip(RoundedCornerShape(16.dp, 16.dp, 5.dp, 16.dp))
                                 .background(userBubbleBg)
                                 .padding(horizontal = 13.dp, vertical = 9.dp),
                         ) {
-                            io.github.hakunm.deepseekharness.ui.markdown.MathRichText(
-                                text = turn.question.trim().take(240),
-                                inkColor = textPrimary,
-                                baseFontSizeSp = 13.5f,
-                                lineHeight = 20.sp,
-                                interpretMarkdown = false,
-                                detectBareLaTeX = true,
-                                compactDisplayMath = true,
-                            )
+                            if (qHasTable) {
+                                io.github.hakunm.deepseekharness.ui.markdown.RichMarkdownView(
+                                    markdown = trimmedQ,
+                                    accentColor = accent.seed,
+                                    bodyInkOverride = textPrimary,
+                                    staticExport = true,
+                                )
+                            } else {
+                                io.github.hakunm.deepseekharness.ui.markdown.MathRichText(
+                                    text = trimmedQ,
+                                    inkColor = textPrimary,
+                                    baseFontSizeSp = 13.5f,
+                                    lineHeight = 20.sp,
+                                    interpretMarkdown = false,
+                                    detectBareLaTeX = true,
+                                    compactDisplayMath = true,
+                                    synchronousExport = true,
+                                )
+                            }
                         }
                     }
                 }
                 if (turn.answer.isNotBlank()) {
-                    io.github.hakunm.deepseekharness.ui.markdown.MathRichText(
-                        text = turn.answer.trim().take(1200),
-                        inkColor = textPrimary,
-                        baseFontSizeSp = 14f,
-                        lineHeight = if (isPaper) 24.sp else 22.sp,
-                        interpretMarkdown = true,
-                        compactDisplayMath = true,
+                    io.github.hakunm.deepseekharness.ui.markdown.RichMarkdownView(
+                        markdown = turn.answer.trim().take(4000),
+                        accentColor = accent.seed,
+                        bodyInkOverride = textPrimary,
+                        staticExport = true,
                     )
                 }
             }
@@ -1251,14 +1261,11 @@ internal fun DshConversationReplayDialog(
                         if (budget > 0 && turn.answer.isNotBlank()) {
                             val visibleAnswer = turn.answer.take(budget)
                             val showCaret = playing && budget < turn.answer.length
-                            io.github.hakunm.deepseekharness.ui.markdown.MathRichText(
-                                text = if (showCaret) "$visibleAnswer ▍" else visibleAnswer,
-                                inkColor = DswTheme.colors.labelPrimary,
-                                baseFontSizeSp = 15f,
-                                lineHeight = 24.sp,
-                                interpretMarkdown = true,
-                                allowUnclosedTrailing = showCaret,
-                                compactDisplayMath = true,
+                            io.github.hakunm.deepseekharness.ui.markdown.RichMarkdownView(
+                                markdown = if (showCaret) "$visibleAnswer ▍" else visibleAnswer,
+                                isStreaming = showCaret,
+                                streamKey = "replay-${payload.createdAtMillis}-${turn.question.hashCode()}",
+                                bodyInkOverride = DswTheme.colors.labelPrimary,
                             )
                             budget -= turn.answer.length
                         }

@@ -30,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -234,6 +235,7 @@ internal fun RemoteImagePreviews(
     content: String,
     workspaceDir: File? = null,
     allowRemoteFetch: Boolean = true,
+    staticExport: Boolean = false,
 ) {
     val sources = remember(content) { imageUrlsInReply(content) }
     if (sources.isEmpty()) return
@@ -246,18 +248,21 @@ internal fun RemoteImagePreviews(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         sources.forEachIndexed { idx, source ->
-            val bitmap by produceState<Bitmap?>(initialValue = null, key1 = source, key2 = allowRemoteFetch) {
-                value = loadCachedOrRemoteImage(context, source, allowRemoteFetch = allowRemoteFetch)
-            }
-            val loaded = bitmap ?: return@forEachIndexed
-            var savedAlbum by remember(source) { mutableStateOf(false) }
+            key(source) {
+                val memCached = remember(source) { remoteImageMemCache.get(imageCacheKey(source)) }
+                val bitmap by produceState<Bitmap?>(initialValue = memCached, key1 = source, key2 = allowRemoteFetch) {
+                    value = memCached ?: loadCachedOrRemoteImage(context, source, allowRemoteFetch = allowRemoteFetch)
+                }
+                val loaded = bitmap
+                if (loaded != null) {
+                var savedAlbum by remember(source) { mutableStateOf(false) }
             var savedWorkspace by remember(source) { mutableStateOf(false) }
             val fileTitle = if (source.startsWith("data:image/", ignoreCase = true)) {
                 "generated-${idx + 1}.png"
             } else {
                 source.substringBefore('?').substringAfterLast('/').ifBlank { "generated-${idx + 1}.png" }
             }
-            val shape = RoundedCornerShape(18.dp)
+            val shape = RoundedCornerShape(if (staticExport) 14.dp else 18.dp)
             Box(
                 modifier = Modifier
                     .widthIn(max = 360.dp)
@@ -274,47 +279,51 @@ internal fun RemoteImagePreviews(
                     contentDescription = "生成图片",
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 420.dp)
-                        .clickable { viewer.openBitmap(loaded, fileTitle) },
+                        .heightIn(max = if (staticExport) 340.dp else 420.dp)
+                        .then(if (staticExport) Modifier else Modifier.clickable { viewer.openBitmap(loaded, fileTitle) }),
                     contentScale = ContentScale.FillWidth,
                 )
-                // Floating pill actions: 存相册 + 存工作区
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    FloatingImageActionPill(
-                        icon = if (savedAlbum) Icons.Outlined.Check else Icons.Outlined.Download,
-                        label = if (savedAlbum) "已存相册" else "存相册",
-                        accented = savedAlbum,
-                        onClick = {
-                            scope.launch {
-                                val ok = withContext(Dispatchers.IO) {
-                                    runCatching { saveBitmapToGallery(context, loaded) }.isSuccess
-                                }
-                                if (ok) savedAlbum = true
-                            }
-                        },
-                    )
-                    if (workspaceDir != null) {
+                if (!staticExport) {
+                    // Floating pill actions: 存相册 + 存工作区
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         FloatingImageActionPill(
-                            icon = if (savedWorkspace) Icons.Outlined.Check else Icons.Outlined.FolderOpen,
-                            label = if (savedWorkspace) "已存工作区" else "存工作区",
-                            accented = savedWorkspace,
+                            icon = if (savedAlbum) Icons.Outlined.Check else Icons.Outlined.Download,
+                            label = if (savedAlbum) "已存相册" else "存相册",
+                            accented = savedAlbum,
                             onClick = {
                                 scope.launch {
                                     val ok = withContext(Dispatchers.IO) {
-                                        runCatching {
-                                            saveBitmapToWorkspace(loaded, workspaceDir, fileTitle)
-                                        }.isSuccess
+                                        runCatching { saveBitmapToGallery(context, loaded) }.isSuccess
                                     }
-                                    if (ok) savedWorkspace = true
+                                    if (ok) savedAlbum = true
                                 }
                             },
                         )
+                        if (workspaceDir != null) {
+                            FloatingImageActionPill(
+                                icon = if (savedWorkspace) Icons.Outlined.Check else Icons.Outlined.FolderOpen,
+                                label = if (savedWorkspace) "已存工作区" else "存工作区",
+                                accented = savedWorkspace,
+                                onClick = {
+                                    scope.launch {
+                                        val ok = withContext(Dispatchers.IO) {
+                                            runCatching {
+                                                saveBitmapToWorkspace(loaded, workspaceDir, fileTitle)
+                                            }.isSuccess
+                                        }
+                                        if (ok) savedWorkspace = true
+                                    }
+                                },
+                            )
+                        }
                     }
+                }
+            }
                 }
             }
         }

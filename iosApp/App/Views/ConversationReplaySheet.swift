@@ -109,29 +109,51 @@ struct ConversationReplaySheet: View {
                             ForEach(Array(items.enumerated()), id: \.element.id) { idx, msg in
                                 let isLastActive = idx == items.count - 1 && visibleChars < totalChars
                                 if msg.role == .user {
-                                    HStack {
-                                        Spacer(minLength: 44)
-                                        Group {
-                                            if MathMarkdownParser.containsMath(msg.content, detectBareLaTeX: true) {
-                                                MathRichTextView(
-                                                    text: msg.content,
-                                                    font: .body,
-                                                    basePointSize: 16,
-                                                    lineSpacing: 4,
-                                                    inkColor: .primary,
-                                                    interpretMarkdown: false,
-                                                    detectBareLaTeX: true,
-                                                    allowSelection: false,
-                                                    compactDisplayMath: true
-                                                )
-                                            } else {
-                                                Text(msg.content)
-                                                    .font(.body)
+                                    VStack(alignment: .trailing, spacing: 8) {
+                                        if !msg.attachedFormulas.isEmpty {
+                                            ForEach(msg.attachedFormulas) { formula in
+                                                HStack {
+                                                    Spacer(minLength: 44)
+                                                    UserMessageFormulaCardView(formula: formula, dark: dark)
+                                                }
                                             }
                                         }
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 10)
-                                        .dshGlassCard(cornerRadius: 18, theme: store.visualTheme, tint: accentColor)
+                                        if !msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                            let hasTable = MarkdownTableFormatting.containsMarkdownTable(msg.content)
+                                            HStack {
+                                                Spacer(minLength: hasTable ? 20 : 44)
+                                                Group {
+                                                    if hasTable {
+                                                        RichMarkdownView(
+                                                            markdown: msg.content,
+                                                            theme: store.visualTheme,
+                                                            accentColor: accentColor,
+                                                            isStreaming: false,
+                                                            onOpenLink: { _ in }
+                                                        )
+                                                    } else if MathMarkdownParser.containsMath(msg.content, detectBareLaTeX: true) {
+                                                        MathRichTextView(
+                                                            text: msg.content,
+                                                            font: .body,
+                                                            basePointSize: 16,
+                                                            lineSpacing: 4,
+                                                            inkColor: .primary,
+                                                            accentColor: accentColor,
+                                                            interpretMarkdown: false,
+                                                            detectBareLaTeX: true,
+                                                            allowSelection: false,
+                                                            compactDisplayMath: true
+                                                        )
+                                                    } else {
+                                                        Text(msg.content)
+                                                            .font(.body)
+                                                    }
+                                                }
+                                                .padding(.horizontal, 14)
+                                                .padding(.vertical, 10)
+                                                .dshGlassCard(cornerRadius: 18, theme: store.visualTheme, tint: accentColor)
+                                            }
+                                        }
                                     }
                                 } else {
                                     VStack(alignment: .leading, spacing: 6) {
@@ -157,24 +179,15 @@ struct ConversationReplaySheet: View {
                                         }
                                         if !msg.content.isEmpty {
                                             let displayText = msg.content + (isLastActive ? " ▍" : "")
-                                            if MathMarkdownParser.containsMath(msg.content, allowUnclosedTrailing: isLastActive) {
-                                                MathRichTextView(
-                                                    text: displayText,
-                                                    font: .body,
-                                                    basePointSize: 16,
-                                                    lineSpacing: 4.5,
-                                                    inkColor: .primary,
-                                                    interpretMarkdown: true,
-                                                    allowUnclosedTrailing: isLastActive,
-                                                    allowSelection: false,
-                                                    compactDisplayMath: true
-                                                )
-                                                .frame(maxWidth: .infinity, alignment: .leading)
-                                            } else {
-                                                Text(displayText)
-                                                    .font(.body)
-                                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                            }
+                                            RichMarkdownView(
+                                                markdown: displayText,
+                                                theme: store.visualTheme,
+                                                accentColor: accentColor,
+                                                isStreaming: isLastActive,
+                                                streamKey: "replay-\(msg.id)",
+                                                onOpenLink: { _ in }
+                                            )
+                                            .frame(maxWidth: .infinity, alignment: .leading)
                                         }
                                     }
                                 }
@@ -203,7 +216,7 @@ struct ConversationReplaySheet: View {
                     .padding(.bottom, 12)
                 }
             }
-            .navigationTitle(String(format: store.t("对话回放 · %@"), "\(conversation.title)"))
+            .navigationTitle(String(format: store.t("对话回放 · %@"), "\(store.displayTitle(for: conversation))"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -243,7 +256,7 @@ struct ConversationReplaySheet: View {
             let takeContent = min(remaining, msg.content.count)
             let shownContent = String(msg.content.prefix(takeContent))
             remaining -= takeContent
-            out.append(ChatMessage(id: msg.id, role: msg.role, content: shownContent, reasoning: shownReasoning, toolCalls: msg.toolCalls))
+            out.append(ChatMessage(id: msg.id, role: msg.role, content: shownContent, reasoning: shownReasoning, attachedFormulas: msg.attachedFormulas, toolCalls: msg.toolCalls))
         }
         return out
     }

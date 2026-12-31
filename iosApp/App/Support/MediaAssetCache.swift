@@ -316,6 +316,10 @@ final class MediaAssetCache {
         imageCache.object(forKey: "thumb:\(cacheKey)#\(Int(maxPixelSize))" as NSString)
     }
 
+    func cachedRemoteImage(for urlString: String) -> UIImage? {
+        imageCache.object(forKey: "remote:\(urlString)" as NSString)
+    }
+
     private func remoteCacheFileURL(for urlString: String) -> URL {
         let dir: URL = AppStore.sharedLiveInstance?.generatedImageCacheDirectoryURL()
             ?? URL.applicationSupportDirectory.appending(path: "DSHarnessGo/.generated-cache")

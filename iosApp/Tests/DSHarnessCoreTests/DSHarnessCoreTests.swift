@@ -2721,4 +2721,49 @@ extension DSHarnessCoreTests {
         let resolvedPill = DswGlassTokens.pill.resolved(theme: .liquidClear, intensity: .balanced)
         #expect(abs(resolvedPill.blurPt - 2.8) < 0.001)
     }
+
+    @Test("MarkdownBlockParser and StreamingCursor support H5/H6, task checkboxes, + bullets, tilde & 4-backtick fences identically")
+    func extendedMarkdownBlockSyntaxAndStreamingParity() {
+        let md = """
+        ##### 五级标题
+        ###### 六级标题
+
+        - [ ] 待完成任务 $x^2$
+        - [x] 已完成任务
+          * [X] 嵌套完成项
+        + 加号列表项
+
+        ~~~python
+        print("tilde fence")
+        ~~~
+
+        ````markdown
+        ```swift
+        let nested = true
+        ```
+        ````
+        """
+        let oneShot = MarkdownBlockParser.parse(md, isStreaming: false)
+        #expect(oneShot.contains(.heading(5, "五级标题")))
+        #expect(oneShot.contains(.heading(6, "六级标题")))
+        #expect(oneShot.contains(.taskItem(0, false, "待完成任务 $x^2$")))
+        #expect(oneShot.contains(.taskItem(0, true, "已完成任务")))
+        #expect(oneShot.contains(.taskItem(1, true, "嵌套完成项")))
+        #expect(oneShot.contains(.bulletItem(0, "加号列表项")))
+        #expect(oneShot.contains(.code("python", "print(\"tilde fence\")")))
+        #expect(oneShot.contains(.code("markdown", "```swift\nlet nested = true\n```")))
+
+        // StreamingCursor fed in 7-character chunks must match one-shot parse 100%
+        var cursor = MarkdownBlockParser.StreamingCursor()
+        var acc = ""
+        var idx = md.startIndex
+        while idx < md.endIndex {
+            let next = md.index(idx, offsetBy: 7, limitedBy: md.endIndex) ?? md.endIndex
+            acc += md[idx..<next]
+            _ = cursor.update(with: acc, isStreaming: next < md.endIndex)
+            idx = next
+        }
+        let streamedFinal = cursor.update(with: md, isStreaming: false)
+        #expect(streamedFinal == oneShot)
+    }
 }
