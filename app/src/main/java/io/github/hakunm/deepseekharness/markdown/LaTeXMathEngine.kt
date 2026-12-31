@@ -24,8 +24,10 @@ sealed class MarkdownBlock {
     data class Prose(val text: String) : MarkdownBlock()
     data class Heading(val level: Int, val text: String) : MarkdownBlock()
     data class Blockquote(val text: String) : MarkdownBlock()
+    data class Details(val summary: String, val body: String) : MarkdownBlock()
     data class BulletItem(val indent: Int, val text: String) : MarkdownBlock()
-    data class NumberedItem(val marker: String, val text: String) : MarkdownBlock()
+    data class TaskItem(val indent: Int, val checked: Boolean, val text: String) : MarkdownBlock()
+    data class NumberedItem(val marker: String, val text: String, val indent: Int = 0) : MarkdownBlock()
     data class MathBlock(val latex: String) : MarkdownBlock()
     data class Image(val alt: String, val url: String) : MarkdownBlock()
     data class Code(val language: String, val code: String) : MarkdownBlock()
@@ -40,8 +42,10 @@ sealed class MarkdownBlock {
             is Prose -> "p"
             is Heading -> "h$level"
             is Blockquote -> "bq"
+            is Details -> "det"
             is BulletItem -> "ul$indent"
-            is NumberedItem -> "ol"
+            is TaskItem -> "chk$indent"
+            is NumberedItem -> "ol$indent"
             is MathBlock -> "math"
             is Image -> "img"
             is Code -> "code"
@@ -773,7 +777,10 @@ object MathMarkdownParser {
 }
 
 object MarkdownBlockParser {
-    private val imageRegex = Regex("""!\[([^\]]*)\]\(((?:https?://|data:image/|file://)[^\s)]+)\)""")
+    private val imageRegex = Regex(
+        """!\[([^\]]*)\]\(((?:https?://|data:image/|file://)[^\s)]+|(?:\./)?[^\s)]+\.(?:png|jpe?g|webp|gif|svg))\)""",
+        RegexOption.IGNORE_CASE,
+    )
 
     fun parse(raw: String, isStreaming: Boolean = false): List<MarkdownBlock> {
         if (raw.isEmpty()) return emptyList()
@@ -789,9 +796,20 @@ object MarkdownBlockParser {
     class StreamingCursor {
         private sealed class Mode {
             data object Normal : Mode()
-            data class CodeFence(val lang: String, val body: StringBuilder, var hasLines: Boolean) : Mode()
+            data class CodeFence(
+                val lang: String,
+                val fenceChar: Char,
+                val fenceCount: Int,
+                val body: StringBuilder,
+                var hasLines: Boolean,
+            ) : Mode()
             data class MultilineMath(
                 val closingToken: String,
+                val rawLines: MutableList<String>,
+                val collectedBody: StringBuilder,
+                var hasCollected: Boolean,
+            ) : Mode()
+            data class Details(
                 val rawLines: MutableList<String>,
                 val collectedBody: StringBuilder,
                 var hasCollected: Boolean,
@@ -800,6 +818,7 @@ object MarkdownBlockParser {
 
         private val committedBlocks = mutableListOf<MarkdownBlock>()
         private var mode: Mode = Mode.Normal
+        private var canContinueLastListItem = false
         private val proseBuffer = StringBuilder()
         private var proseMayContainDisplayMath = false
         private var blockquoteLines: MutableList<String>? = null
@@ -814,6 +833,7 @@ object MarkdownBlockParser {
         fun reset() {
             committedBlocks.clear()
             mode = Mode.Normal
+            canContinueLastListItem = false
             proseBuffer.setLength(0)
             proseMayContainDisplayMath = false
             blockquoteLines = null
@@ -876,14 +896,20 @@ object MarkdownBlockParser {
             copy.committedBlocks.addAll(committedBlocks)
             copy.mode = when (val m = mode) {
                 Mode.Normal -> Mode.Normal
-                is Mode.CodeFence -> Mode.CodeFence(m.lang, StringBuilder(m.body), m.hasLines)
+                is Mode.CodeFence -> Mode.CodeFence(m.lang, m.fenceChar, m.fenceCount, StringBuilder(m.body), m.hasLines)
                 is Mode.MultilineMath -> Mode.MultilineMath(
                     m.closingToken,
                     m.rawLines.toMutableList(),
                     StringBuilder(m.collectedBody),
                     m.hasCollected,
                 )
+                is Mode.Details -> Mode.Details(
+                    m.rawLines.toMutableList(),
+                    StringBuilder(m.collectedBody),
+                    m.hasCollected,
+                )
             }
+            copy.canContinueLastListItem = canContinueLastListItem
             copy.proseBuffer.append(proseBuffer)
             copy.proseMayContainDisplayMath = proseMayContainDisplayMath
             copy.blockquoteLines = blockquoteLines?.toMutableList()
@@ -946,7 +972,7 @@ object MarkdownBlockParser {
 
             when (val m = mode) {
                 is Mode.CodeFence -> {
-                    if (trimmed.startsWith("```")) {
+                    if (isFenceClosing(trimmed, m.fenceChar, m.fenceCount)) {
                         val body = m.body.toString()
                         if (m.lang.equals("math", ignoreCase = true)) {
                             val mathTrimmed = body.trim()
@@ -981,15 +1007,31 @@ object MarkdownBlockParser {
                     }
                     return
                 }
+                is Mode.Details -> {
+                    val closeIdx = line.indexOf("</details>", ignoreCase = true)
+                    if (closeIdx >= 0) {
+                        val before = line.substring(0, closeIdx)
+                        if (before.isNotBlank()) {
+                            if (m.hasCollected) m.collectedBody.append('\n')
+                            m.collectedBody.append(before)
+                        }
+                        committedBlocks += makeDetailsBlock(m.collectedBody.toString())
+                        mode = Mode.Normal
+                    } else {
+                        m.rawLines += line
+                        if (m.hasCollected) m.collectedBody.append('\n')
+                        m.collectedBody.append(line)
+                        m.hasCollected = true
+                    }
+                    return
+                }
                 Mode.Normal -> Unit
             }
 
             if (blockquoteLines != null) {
-                if (trimmed.startsWith("> ")) {
-                    blockquoteLines?.add(trimmed.substring(2))
-                    return
-                } else if (trimmed == ">") {
-                    blockquoteLines?.add("")
+                val quoteBody = parseBlockquoteLine(trimmed)
+                if (quoteBody != null) {
+                    blockquoteLines?.add(quoteBody)
                     return
                 } else {
                     flushBlockquoteIntoCommitted()
@@ -1027,18 +1069,39 @@ object MarkdownBlockParser {
             }
 
             if (trimmed.isEmpty()) {
+                canContinueLastListItem = false
                 flushProseIntoCommitted()
                 return
             }
 
-            if (trimmed.startsWith("```")) {
+            val fence = fenceOpening(trimmed)
+            if (fence != null) {
+                canContinueLastListItem = false
                 flushProseIntoCommitted()
-                val lang = trimmed.substring(3).trim()
-                mode = Mode.CodeFence(lang, StringBuilder(), false)
+                mode = Mode.CodeFence(fence.lang, fence.char, fence.count, StringBuilder(), false)
+                return
+            }
+
+            val detailsRemainder = detailsOpeningRemainder(trimmed)
+            if (detailsRemainder != null) {
+                canContinueLastListItem = false
+                flushProseIntoCommitted()
+                val closeIdx = detailsRemainder.indexOf("</details>", ignoreCase = true)
+                if (closeIdx >= 0) {
+                    committedBlocks += makeDetailsBlock(detailsRemainder.substring(0, closeIdx))
+                    return
+                }
+                val hasFirst = detailsRemainder.isNotBlank()
+                mode = Mode.Details(
+                    rawLines = mutableListOf(line),
+                    collectedBody = StringBuilder(if (hasFirst) detailsRemainder else ""),
+                    hasCollected = hasFirst,
+                )
                 return
             }
 
             if (trimmed.startsWith("$$")) {
+                canContinueLastListItem = false
                 val afterOpen = trimmed.substring(2)
                 val firstClose = afterOpen.indexOf("$$")
                 if (firstClose >= 0) {
@@ -1066,6 +1129,7 @@ object MarkdownBlockParser {
             }
 
             if (trimmed.startsWith("\\[")) {
+                canContinueLastListItem = false
                 val afterOpen = trimmed.substring(2)
                 val firstClose = afterOpen.indexOf("\\]")
                 if (firstClose >= 0) {
@@ -1092,14 +1156,60 @@ object MarkdownBlockParser {
             }
 
             if (isHorizontalRule(trimmed)) {
+                canContinueLastListItem = false
                 flushProseIntoCommitted()
                 committedBlocks += MarkdownBlock.Divider
+                return
+            }
+
+            val heading = parseHeading(trimmed)
+            if (heading != null) {
+                canContinueLastListItem = false
+                flushProseIntoCommitted()
+                committedBlocks += MarkdownBlock.Heading(heading.first, heading.second)
+                return
+            }
+
+            val quoteStart = parseBlockquoteLine(trimmed)
+            if (quoteStart != null) {
+                canContinueLastListItem = false
+                flushProseIntoCommitted()
+                blockquoteLines = mutableListOf(quoteStart)
+                return
+            }
+
+            val listBlock = parseListLine(line, trimmed)
+            if (listBlock != null) {
+                flushProseIntoCommitted()
+                val singleImg = if (listBlock is MarkdownBlock.BulletItem) extractSingleImage(listBlock.text) else null
+                if (singleImg != null) {
+                    committedBlocks += singleImg
+                    canContinueLastListItem = false
+                } else {
+                    committedBlocks += listBlock
+                    canContinueLastListItem = true
+                }
+                return
+            }
+
+            val ordered = parseOrderedListLine(line, trimmed)
+            if (ordered != null) {
+                flushProseIntoCommitted()
+                val singleImg = extractSingleImage(ordered.text)
+                if (singleImg != null) {
+                    committedBlocks += singleImg
+                    canContinueLastListItem = false
+                } else {
+                    committedBlocks += ordered
+                    canContinueLastListItem = true
+                }
                 return
             }
 
             if (trimmed.contains("![") && trimmed.contains("](")) {
                 val matches = imageRegex.findAll(line).toList()
                 if (matches.isNotEmpty()) {
+                    canContinueLastListItem = false
                     flushProseIntoCommitted()
                     var cursor = 0
                     for (m in matches) {
@@ -1121,42 +1231,21 @@ object MarkdownBlockParser {
                 }
             }
 
-            when {
-                trimmed.startsWith("#### ") -> { flushProseIntoCommitted(); committedBlocks += MarkdownBlock.Heading(4, trimmed.substring(5)); return }
-                trimmed.startsWith("### ") -> { flushProseIntoCommitted(); committedBlocks += MarkdownBlock.Heading(3, trimmed.substring(4)); return }
-                trimmed.startsWith("## ") -> { flushProseIntoCommitted(); committedBlocks += MarkdownBlock.Heading(2, trimmed.substring(3)); return }
-                trimmed.startsWith("# ") -> { flushProseIntoCommitted(); committedBlocks += MarkdownBlock.Heading(1, trimmed.substring(2)); return }
-            }
-
-            if (trimmed.startsWith("> ") || trimmed == ">") {
-                flushProseIntoCommitted()
-                blockquoteLines = mutableListOf(if (trimmed.startsWith("> ")) trimmed.substring(2) else "")
-                return
-            }
-
-            if (trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("• ") || trimmed.startsWith("◦ ")) {
-                flushProseIntoCommitted()
-                val leadingSpaces = line.takeWhile { it == ' ' || it == '\t' }.length
-                val indent = minOf(2, leadingSpaces / 2)
-                val content = trimmed.substring(2).trim()
-                if (content.isNotEmpty()) committedBlocks += MarkdownBlock.BulletItem(indent, content)
-                return
-            }
-
-            val dotIdx = trimmed.indexOf(". ")
-            if (dotIdx in 1..3 && trimmed.substring(0, dotIdx).all { it.isAsciiDigit() }) {
-                flushProseIntoCommitted()
-                val marker = trimmed.substring(0, dotIdx + 1)
-                val content = trimmed.substring(dotIdx + 2).trim()
-                if (content.isNotEmpty()) committedBlocks += MarkdownBlock.NumberedItem(marker, content)
-                return
-            }
-
             if (looksLikePipeTableRow(trimmed)) {
+                canContinueLastListItem = false
                 pendingPipeHeaderLine = line
                 return
             }
 
+            if (canContinueLastListItem &&
+                proseBuffer.isEmpty() &&
+                hasListContinuationIndent(line) &&
+                appendContinuation(trimmed, committedBlocks)
+            ) {
+                return
+            }
+
+            canContinueLastListItem = false
             appendProseLine(line)
         }
 
@@ -1189,6 +1278,9 @@ object MarkdownBlockParser {
                         copy.committedBlocks += parseLines(m.rawLines, isStreaming = false)
                     }
                 }
+                is Mode.Details -> {
+                    copy.committedBlocks += makeDetailsBlock(m.collectedBody.toString())
+                }
                 Mode.Normal -> {
                     copy.flushBlockquoteIntoCommitted()
                     copy.flushTableIntoCommitted()
@@ -1208,7 +1300,8 @@ object MarkdownBlockParser {
 
     fun splitStablePrefixAndTail(raw: String): Pair<String, String> {
         if (raw.isEmpty()) return "" to ""
-        var inCodeFence = false
+        var openFenceChar: Char? = null
+        var openFenceCount = 0
         var inDoubleDollar = false
         var inBracketMath = false
         var lastSafeSplit: Int? = null
@@ -1221,10 +1314,18 @@ object MarkdownBlockParser {
             val nextStart = if (nl >= 0) nl + 1 else n
             val trimmed = raw.substring(lineStart, lineEnd).trim()
 
-            if (trimmed.startsWith("```")) {
-                inCodeFence = !inCodeFence
-            } else if (!inCodeFence) {
-                if (!inBracketMath && trimmed.startsWith("$$")) {
+            val fChar = openFenceChar
+            if (fChar != null) {
+                if (isFenceClosing(trimmed, fChar, openFenceCount)) {
+                    openFenceChar = null
+                    openFenceCount = 0
+                }
+            } else {
+                val fence = fenceOpening(trimmed)
+                if (fence != null) {
+                    openFenceChar = fence.char
+                    openFenceCount = fence.count
+                } else if (!inBracketMath && trimmed.startsWith("$$")) {
                     val rest = trimmed.substring(2)
                     if (!rest.contains("$$")) {
                         inDoubleDollar = !inDoubleDollar
@@ -1253,6 +1354,7 @@ object MarkdownBlockParser {
     private fun parseLines(lines: List<String>, isStreaming: Boolean): List<MarkdownBlock> {
         val blocks = mutableListOf<MarkdownBlock>()
         val proseBuf = mutableListOf<String>()
+        var canContinueLastListItem = false
         var i = 0
 
         fun flushProse() {
@@ -1268,18 +1370,20 @@ object MarkdownBlockParser {
             val trimmed = line.trim()
 
             if (trimmed.isEmpty()) {
+                canContinueLastListItem = false
                 flushProse()
                 i++
                 continue
             }
 
-            if (trimmed.startsWith("```")) {
+            val fence = fenceOpening(trimmed)
+            if (fence != null) {
+                canContinueLastListItem = false
                 flushProse()
-                val lang = trimmed.substring(3).trim()
                 val codeLines = mutableListOf<String>()
                 i++
                 while (i < lines.size) {
-                    if (lines[i].trim().startsWith("```")) {
+                    if (isFenceClosing(lines[i].trim(), fence.char, fence.count)) {
                         i++
                         break
                     }
@@ -1287,16 +1391,46 @@ object MarkdownBlockParser {
                     i++
                 }
                 val body = codeLines.joinToString("\n")
-                if (lang.equals("math", ignoreCase = true)) {
+                if (fence.lang.equals("math", ignoreCase = true)) {
                     val mathTrimmed = body.trim()
                     if (mathTrimmed.isNotEmpty()) blocks += MarkdownBlock.MathBlock(mathTrimmed)
                 } else {
-                    blocks += MarkdownBlock.Code(lang.ifEmpty { "code" }, body)
+                    blocks += MarkdownBlock.Code(fence.lang.ifEmpty { "code" }, body)
                 }
                 continue
             }
 
+            val detailsRemainder = detailsOpeningRemainder(trimmed)
+            if (detailsRemainder != null) {
+                canContinueLastListItem = false
+                flushProse()
+                val inlineClose = detailsRemainder.indexOf("</details>", ignoreCase = true)
+                if (inlineClose >= 0) {
+                    blocks += makeDetailsBlock(detailsRemainder.substring(0, inlineClose))
+                    i++
+                    continue
+                }
+                val collected = mutableListOf<String>()
+                if (detailsRemainder.isNotBlank()) collected += detailsRemainder
+                i++
+                while (i < lines.size) {
+                    val cur = lines[i]
+                    val closeIdx = cur.indexOf("</details>", ignoreCase = true)
+                    if (closeIdx >= 0) {
+                        val before = cur.substring(0, closeIdx)
+                        if (before.isNotBlank()) collected += before
+                        i++
+                        break
+                    }
+                    collected += cur
+                    i++
+                }
+                blocks += makeDetailsBlock(collected.joinToString("\n"))
+                continue
+            }
+
             if (trimmed.startsWith("$$")) {
+                canContinueLastListItem = false
                 val afterOpen = trimmed.substring(2)
                 val firstClose = afterOpen.indexOf("$$")
                 if (firstClose >= 0) {
@@ -1323,6 +1457,7 @@ object MarkdownBlockParser {
             }
 
             if (trimmed.startsWith("\\[")) {
+                canContinueLastListItem = false
                 val afterOpen = trimmed.substring(2)
                 val firstClose = afterOpen.indexOf("\\]")
                 if (firstClose >= 0) {
@@ -1349,8 +1484,68 @@ object MarkdownBlockParser {
             }
 
             if (isHorizontalRule(trimmed)) {
+                canContinueLastListItem = false
                 flushProse()
                 blocks += MarkdownBlock.Divider
+                i++
+                continue
+            }
+
+            val heading = parseHeading(trimmed)
+            if (heading != null) {
+                canContinueLastListItem = false
+                flushProse()
+                blocks += MarkdownBlock.Heading(heading.first, heading.second)
+                i++
+                continue
+            }
+
+            val firstQuote = parseBlockquoteLine(trimmed)
+            if (firstQuote != null) {
+                canContinueLastListItem = false
+                flushProse()
+                val quoteLines = mutableListOf(firstQuote)
+                i++
+                while (i < lines.size) {
+                    val qt = parseBlockquoteLine(lines[i].trim())
+                    if (qt != null) {
+                        quoteLines += qt
+                        i++
+                    } else {
+                        break
+                    }
+                }
+                val joined = quoteLines.joinToString("\n").trim()
+                if (joined.isNotEmpty()) blocks += MarkdownBlock.Blockquote(joined)
+                continue
+            }
+
+            val listBlock = parseListLine(line, trimmed)
+            if (listBlock != null) {
+                flushProse()
+                val singleImg = if (listBlock is MarkdownBlock.BulletItem) extractSingleImage(listBlock.text) else null
+                if (singleImg != null) {
+                    blocks += singleImg
+                    canContinueLastListItem = false
+                } else {
+                    blocks += listBlock
+                    canContinueLastListItem = true
+                }
+                i++
+                continue
+            }
+
+            val ordered = parseOrderedListLine(line, trimmed)
+            if (ordered != null) {
+                flushProse()
+                val singleImg = extractSingleImage(ordered.text)
+                if (singleImg != null) {
+                    blocks += singleImg
+                    canContinueLastListItem = false
+                } else {
+                    blocks += ordered
+                    canContinueLastListItem = true
+                }
                 i++
                 continue
             }
@@ -1358,6 +1553,7 @@ object MarkdownBlockParser {
             if (trimmed.contains("![") && trimmed.contains("](")) {
                 val matches = imageRegex.findAll(line).toList()
                 if (matches.isNotEmpty()) {
+                    canContinueLastListItem = false
                     flushProse()
                     var cursor = 0
                     for (m in matches) {
@@ -1373,57 +1569,11 @@ object MarkdownBlockParser {
                 }
             }
 
-            when {
-                trimmed.startsWith("#### ") -> { flushProse(); blocks += MarkdownBlock.Heading(4, trimmed.substring(5)); i++; continue }
-                trimmed.startsWith("### ") -> { flushProse(); blocks += MarkdownBlock.Heading(3, trimmed.substring(4)); i++; continue }
-                trimmed.startsWith("## ") -> { flushProse(); blocks += MarkdownBlock.Heading(2, trimmed.substring(3)); i++; continue }
-                trimmed.startsWith("# ") -> { flushProse(); blocks += MarkdownBlock.Heading(1, trimmed.substring(2)); i++; continue }
-            }
-
-            if (trimmed.startsWith("> ") || trimmed == ">") {
-                flushProse()
-                val quoteLines = mutableListOf<String>()
-                while (i < lines.size) {
-                    val qt = lines[i].trim()
-                    if (qt.startsWith("> ")) {
-                        quoteLines += qt.substring(2)
-                        i++
-                    } else if (qt == ">") {
-                        quoteLines += ""
-                        i++
-                    } else {
-                        break
-                    }
-                }
-                val joined = quoteLines.joinToString("\n").trim()
-                if (joined.isNotEmpty()) blocks += MarkdownBlock.Blockquote(joined)
-                continue
-            }
-
-            if (trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("• ") || trimmed.startsWith("◦ ")) {
-                flushProse()
-                val leadingSpaces = line.takeWhile { it == ' ' || it == '\t' }.length
-                val indent = minOf(2, leadingSpaces / 2)
-                val content = trimmed.substring(2).trim()
-                if (content.isNotEmpty()) blocks += MarkdownBlock.BulletItem(indent, content)
-                i++
-                continue
-            }
-
-            val dotIdx = trimmed.indexOf(". ")
-            if (dotIdx in 1..3 && trimmed.substring(0, dotIdx).all { it.isAsciiDigit() }) {
-                flushProse()
-                val marker = trimmed.substring(0, dotIdx + 1)
-                val content = trimmed.substring(dotIdx + 2).trim()
-                if (content.isNotEmpty()) blocks += MarkdownBlock.NumberedItem(marker, content)
-                i++
-                continue
-            }
-
             if (looksLikePipeTableRow(trimmed) &&
                 i + 1 < lines.size &&
                 isTableSeparatorRow(lines[i + 1].trim())
             ) {
+                canContinueLastListItem = false
                 flushProse()
                 val alignments = MarkdownTableFormatting.parseSeparatorAlignments(
                     splitTableRowCells(lines[i + 1].trim()),
@@ -1440,6 +1590,16 @@ object MarkdownBlockParser {
                 continue
             }
 
+            if (canContinueLastListItem &&
+                proseBuf.isEmpty() &&
+                hasListContinuationIndent(line) &&
+                appendContinuation(trimmed, blocks)
+            ) {
+                i++
+                continue
+            }
+
+            canContinueLastListItem = false
             proseBuf += line
             i++
         }
@@ -1448,9 +1608,147 @@ object MarkdownBlockParser {
         return blocks
     }
 
+    private data class FenceSpec(val char: Char, val count: Int, val lang: String)
+
+    private fun fenceOpening(trimmed: String): FenceSpec? {
+        val first = trimmed.firstOrNull() ?: return null
+        if (first != '`' && first != '~') return null
+        var count = 0
+        while (count < trimmed.length && trimmed[count] == first) count++
+        if (count < 3) return null
+        val rest = trimmed.substring(count)
+        if (first == '`' && rest.contains('`')) return null
+        return FenceSpec(first, count, rest.trim())
+    }
+
+    private fun isFenceClosing(trimmed: String, char: Char, minCount: Int): Boolean {
+        if (trimmed.firstOrNull() != char) return false
+        var count = 0
+        while (count < trimmed.length && trimmed[count] == char) count++
+        if (count < minCount) return false
+        return trimmed.substring(count).isBlank()
+    }
+
+    private fun parseHeading(trimmed: String): Pair<Int, String>? {
+        if (!trimmed.startsWith('#')) return null
+        var hashes = 0
+        while (hashes < trimmed.length && trimmed[hashes] == '#') hashes++
+        if (hashes !in 1..6) return null
+        if (hashes >= trimmed.length || trimmed[hashes] != ' ') return null
+        val text = trimmed.substring(hashes + 1).trim()
+        return if (text.isEmpty()) null else hashes to text
+    }
+
+    private fun parseBlockquoteLine(trimmed: String): String? {
+        if (!trimmed.startsWith('>')) return null
+        val rest = trimmed.substring(1)
+        return if (rest.startsWith(' ')) rest.substring(1) else rest
+    }
+
+    private fun detailsOpeningRemainder(trimmed: String): String? {
+        val lower = trimmed.lowercase()
+        if (!lower.startsWith("<details")) return null
+        val afterTag = lower.substring("<details".length)
+        if (afterTag.isEmpty() || (afterTag[0] != '>' && afterTag[0] != ' ')) return null
+        val gt = trimmed.indexOf('>')
+        if (gt < 0) return null
+        return trimmed.substring(gt + 1)
+    }
+
+    private fun makeDetailsBlock(rawBody: String): MarkdownBlock.Details {
+        val trimmed = rawBody.trim()
+        val openStart = trimmed.indexOf("<summary>", ignoreCase = true)
+        if (openStart >= 0) {
+            val contentStart = openStart + "<summary>".length
+            val closeStart = trimmed.indexOf("</summary>", contentStart, ignoreCase = true)
+            if (closeStart >= 0) {
+                val summary = trimmed.substring(contentStart, closeStart).trim()
+                val before = trimmed.substring(0, openStart).trim()
+                val after = trimmed.substring(closeStart + "</summary>".length).trim()
+                val body = listOf(before, after).filter { it.isNotEmpty() }.joinToString("\n")
+                return MarkdownBlock.Details(summary.ifEmpty { "详情" }, body)
+            }
+        }
+        return MarkdownBlock.Details("详情", trimmed)
+    }
+
+    private fun leadingIndentUnits(line: String): Int {
+        var units = 0
+        for (ch in line) {
+            when (ch) {
+                ' ' -> units += 1
+                '\t' -> units += 2
+                else -> break
+            }
+        }
+        return units
+    }
+
+    private fun hasListContinuationIndent(line: String): Boolean = leadingIndentUnits(line) >= 2
+
+    private fun appendContinuation(trimmed: String, blocks: MutableList<MarkdownBlock>): Boolean {
+        if (blocks.isEmpty()) return false
+        val lastIdx = blocks.lastIndex
+        return when (val last = blocks[lastIdx]) {
+            is MarkdownBlock.BulletItem -> {
+                blocks[lastIdx] = last.copy(text = "${last.text}\n$trimmed")
+                true
+            }
+            is MarkdownBlock.TaskItem -> {
+                blocks[lastIdx] = last.copy(text = "${last.text}\n$trimmed")
+                true
+            }
+            is MarkdownBlock.NumberedItem -> {
+                blocks[lastIdx] = last.copy(text = "${last.text}\n$trimmed")
+                true
+            }
+            else -> false
+        }
+    }
+
+    private fun extractSingleImage(text: String): MarkdownBlock.Image? {
+        val trimmed = text.trim()
+        if (!trimmed.startsWith("![") || !trimmed.endsWith(")")) return null
+        val match = imageRegex.matchEntire(trimmed) ?: return null
+        return MarkdownBlock.Image(match.groupValues[1].trim(), match.groupValues[2].trim())
+    }
+
+    private fun parseListLine(line: String, trimmed: String): MarkdownBlock? {
+        if (!(trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("+ ") ||
+                trimmed.startsWith("• ") || trimmed.startsWith("◦ "))
+        ) return null
+        val indent = minOf(4, leadingIndentUnits(line) / 2)
+        val afterMarker = trimmed.substring(2).trim()
+        if (afterMarker.isEmpty()) return null
+        if (afterMarker.startsWith("[ ] ")) {
+            val content = afterMarker.substring(4).trim()
+            if (content.isNotEmpty()) return MarkdownBlock.TaskItem(indent, false, content)
+        } else if (afterMarker.startsWith("[x] ") || afterMarker.startsWith("[X] ")) {
+            val content = afterMarker.substring(4).trim()
+            if (content.isNotEmpty()) return MarkdownBlock.TaskItem(indent, true, content)
+        }
+        return MarkdownBlock.BulletItem(indent, afterMarker)
+    }
+
+    private fun parseOrderedListLine(line: String, trimmed: String): MarkdownBlock.NumberedItem? {
+        var digitsEnd = 0
+        while (digitsEnd < trimmed.length && digitsEnd < 3 && trimmed[digitsEnd].isAsciiDigit()) digitsEnd++
+        if (digitsEnd == 0 || digitsEnd + 1 >= trimmed.length) return null
+        val delim = trimmed[digitsEnd]
+        if ((delim != '.' && delim != ')') || trimmed[digitsEnd + 1] != ' ') return null
+        val content = trimmed.substring(digitsEnd + 2).trim()
+        if (content.isEmpty()) return null
+        val indent = minOf(4, leadingIndentUnits(line) / 2)
+        return MarkdownBlock.NumberedItem(
+            marker = trimmed.substring(0, digitsEnd + 1),
+            text = content,
+            indent = indent,
+        )
+    }
+
     internal fun looksLikePipeTableRow(trimmed: String): Boolean {
         if (trimmed.isEmpty() || !trimmed.contains('|')) return false
-        if (trimmed.startsWith("# ") || trimmed.startsWith("## ") || trimmed.startsWith("$$") || trimmed.startsWith("\\[")) {
+        if (parseHeading(trimmed) != null || trimmed.startsWith("$$") || trimmed.startsWith("\\[")) {
             return false
         }
         return splitTableRowCells(trimmed).size >= 2

@@ -1310,9 +1310,13 @@ struct AppUpdateGlassSheet: View {
 
                         VStack(alignment: .leading, spacing: 8) {
                             Text(store.t("更新日志")).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                            Text(LocalizedStringKey(release.notes.isEmpty ? store.t("包含稳定性改进与性能优化。") : release.notes))
-                                .font(.subheadline)
-                                .textSelection(.enabled)
+                            RichMarkdownView(
+                                markdown: release.notes.isEmpty ? store.t("包含稳定性改进与性能优化。") : release.notes,
+                                theme: store.visualTheme,
+                                accentColor: accent,
+                                compactSecondary: false,
+                                onOpenLink: { openURL($0) }
+                            )
                         }
                         .padding(16)
                         .frame(maxWidth: .infinity, alignment: .leading)

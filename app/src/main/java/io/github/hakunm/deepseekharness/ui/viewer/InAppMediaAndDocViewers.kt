@@ -136,8 +136,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.mikepenz.markdown.m3.Markdown
-import com.mikepenz.markdown.m3.markdownTypography
 import io.github.hakunm.deepseekharness.local.WorkspaceBrowserServer
 import io.github.hakunm.deepseekharness.shared.design.GlassVariant
 import io.github.hakunm.deepseekharness.ui.glass.DswGlassButton

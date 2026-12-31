@@ -2766,4 +2766,57 @@ extension DSHarnessCoreTests {
         let streamedFinal = cursor.update(with: md, isStreaming: false)
         #expect(streamedFinal == oneShot)
     }
+
+    @Test("MarkdownBlockParser P1: no-space/nested blockquotes, alerts, <details>, ordered indent & 1), list continuations, and list/relative images")
+    func p1MarkdownBlockParserAndStreamingParity() {
+        let md = """
+        >无空格引用
+        > > 嵌套引用
+
+        > [!NOTE]
+        > ### 提示内标题
+        > - 提示内列表项
+
+        <details>
+        <summary>展开详情</summary>
+        内部 **正文** 与 $x^2$
+        </details>
+
+        - 一级项
+          缩进续行文字
+            * 三级缩进
+              - 四级缩进
+        1. 一级有序
+           1. 二级有序
+        1) 括号有序项
+
+        - ![图标](https://dsharnessgo.top/assets/app-icon-tile.png)
+
+        ![相对图](demo.png)
+        """
+        let oneShot = MarkdownBlockParser.parse(md, isStreaming: false)
+        #expect(oneShot.contains(.blockquote("无空格引用\n> 嵌套引用")))
+        #expect(oneShot.contains(.blockquote("[!NOTE]\n### 提示内标题\n- 提示内列表项")))
+        #expect(oneShot.contains(.details(summary: "展开详情", body: "内部 **正文** 与 $x^2$")))
+        #expect(oneShot.contains(.bulletItem(0, "一级项\n缩进续行文字")))
+        #expect(oneShot.contains(.bulletItem(2, "三级缩进")))
+        #expect(oneShot.contains(.bulletItem(3, "四级缩进")))
+        #expect(oneShot.contains(.numberedItem(0, "1.", "一级有序")))
+        #expect(oneShot.contains(.numberedItem(1, "1.", "二级有序")))
+        #expect(oneShot.contains(.numberedItem(0, "1)", "括号有序项")))
+        #expect(oneShot.contains(.image("图标", "https://dsharnessgo.top/assets/app-icon-tile.png")))
+        #expect(!oneShot.contains(.prose("-")))
+        #expect(oneShot.contains(.image("相对图", "demo.png")))
+
+        var cursor = MarkdownBlockParser.StreamingCursor()
+        var acc = ""
+        var idx = md.startIndex
+        while idx < md.endIndex {
+            let next = md.index(idx, offsetBy: 9, limitedBy: md.endIndex) ?? md.endIndex
+            acc += md[idx..<next]
+            _ = cursor.update(with: acc, isStreaming: next < md.endIndex)
+            idx = next
+        }
+        #expect(cursor.update(with: md, isStreaming: false) == oneShot)
+    }
 }

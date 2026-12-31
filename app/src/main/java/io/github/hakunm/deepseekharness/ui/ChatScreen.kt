@@ -220,8 +220,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import io.github.hakunm.deepseekharness.data.remoteConversationItems
-import com.mikepenz.markdown.m3.Markdown
-import com.mikepenz.markdown.m3.markdownTypography
 import io.github.hakunm.deepseekharness.HarnessState
 import io.github.hakunm.deepseekharness.data.tokenUsage
 import io.github.hakunm.deepseekharness.local.localDisplayItems
@@ -6478,9 +6476,9 @@ private fun ActivityRow(item: ChatDisplayItem) {
                     ToolResultKind.OTHER -> CodeResultCard(item)
                 }
             } else {
-                Markdown(
-                    content = item.body,
-                    typography = compactMarkdownTypography(),
+                io.github.hakunm.deepseekharness.ui.markdown.RichMarkdownView(
+                    markdown = item.body,
+                    bodyInkOverride = DswTheme.colors.labelTertiary,
                     modifier = Modifier.padding(start = 22.dp, end = 6.dp, bottom = 8.dp),
                 )
             }
@@ -6600,46 +6598,6 @@ private fun TerminalResultCard(item: ChatDisplayItem) {
         }
     }
 }
-
-/** 官方 MarkdownText 正文：label-primary、14px/22px。 */
-@Composable
-private fun messageMarkdownTypography() = markdownTypography(
-    h1 = MaterialTheme.typography.headlineMedium.copy(color = DswTheme.colors.labelPrimary),
-    h2 = MaterialTheme.typography.headlineSmall.copy(color = DswTheme.colors.labelPrimary),
-    h3 = MaterialTheme.typography.titleLarge.copy(color = DswTheme.colors.labelPrimary),
-    h4 = MaterialTheme.typography.titleMedium.copy(color = DswTheme.colors.labelPrimary),
-    h5 = MaterialTheme.typography.titleSmall.copy(color = DswTheme.colors.labelPrimary),
-    h6 = MaterialTheme.typography.titleSmall.copy(color = DswTheme.colors.labelPrimary),
-    text = MaterialTheme.typography.bodyMedium.copy(color = DswTheme.colors.labelPrimary, lineHeight = 22.sp),
-    code = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-    inlineCode = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-    quote = MaterialTheme.typography.bodyMedium.copy(color = DswTheme.colors.labelSecondary),
-    paragraph = MaterialTheme.typography.bodyMedium.copy(color = DswTheme.colors.labelPrimary, lineHeight = 22.sp),
-    ordered = MaterialTheme.typography.bodyMedium.copy(color = DswTheme.colors.labelPrimary, lineHeight = 22.sp),
-    bullet = MaterialTheme.typography.bodyMedium.copy(color = DswTheme.colors.labelPrimary, lineHeight = 22.sp),
-    list = MaterialTheme.typography.bodyMedium.copy(color = DswTheme.colors.labelPrimary, lineHeight = 22.sp),
-    table = MaterialTheme.typography.bodySmall.copy(color = DswTheme.colors.labelPrimary),
-)
-
-@Composable
-private fun compactMarkdownTypography() = markdownTypography(
-    h1 = MaterialTheme.typography.titleMedium.copy(color = DswTheme.colors.labelTertiary),
-    h2 = MaterialTheme.typography.titleMedium.copy(color = DswTheme.colors.labelTertiary),
-    h3 = MaterialTheme.typography.titleSmall.copy(color = DswTheme.colors.labelTertiary),
-    h4 = MaterialTheme.typography.titleSmall.copy(color = DswTheme.colors.labelTertiary),
-    h5 = MaterialTheme.typography.titleSmall.copy(color = DswTheme.colors.labelTertiary),
-    h6 = MaterialTheme.typography.titleSmall.copy(color = DswTheme.colors.labelTertiary),
-    // 官方 MarkdownText .compact：13px/20px、label-tertiary。
-    text = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 20.sp, color = DswTheme.colors.labelTertiary),
-    code = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, color = DswTheme.colors.labelTertiary),
-    inlineCode = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, color = DswTheme.colors.labelTertiary),
-    quote = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 20.sp, color = DswTheme.colors.labelTertiary),
-    paragraph = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 20.sp, color = DswTheme.colors.labelTertiary),
-    ordered = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 20.sp, color = DswTheme.colors.labelTertiary),
-    bullet = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 20.sp, color = DswTheme.colors.labelTertiary),
-    list = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 20.sp, color = DswTheme.colors.labelTertiary),
-    table = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 20.sp, color = DswTheme.colors.labelTertiary),
-)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable

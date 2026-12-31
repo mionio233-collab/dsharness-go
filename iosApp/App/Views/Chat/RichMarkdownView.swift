@@ -91,6 +91,8 @@ struct RichMarkdownView: View {
     var streamKey: String? = nil
     var boundWorkspaceName: String? = nil
     var renderMode: MarkdownRenderMode = .interactive
+    var compactSecondary: Bool = false
+    var quoteDepth: Int = 0
     let onOpenLink: (URL) -> Void
     var onOpenFile: ((DeliveredFile) -> Void)? = nil
     var onSaveImageToWorkspace: ((Data, String) -> String?)? = nil
@@ -102,7 +104,10 @@ struct RichMarkdownView: View {
             switch renderMode {
             case .interactive:
                 let dark = colorScheme == .dark
-                return (false, nil, dark, dark ? Color.white.opacity(0.92) : Color(hex: 0x1F2937))
+                let ink: Color = compactSecondary
+                    ? Color.secondary
+                    : (dark ? Color.white.opacity(0.92) : Color(hex: 0x1F2937))
+                return (false, nil, dark, ink)
             case let .staticExport(contentWidth, inkColor, isDark, _):
                 return (true, contentWidth, isDark, inkColor)
             }
@@ -113,7 +118,7 @@ struct RichMarkdownView: View {
         let bodyInk = resolved.bodyInk
         let blocks = MarkdownBlockCache.shared.blocks(for: markdown, isStreaming: isStaticExport ? false : isStreaming, streamKey: isStaticExport ? nil : streamKey)
 
-        VStack(alignment: .leading, spacing: isStaticExport ? 9 : 11) {
+        VStack(alignment: .leading, spacing: compactSecondary ? 6 : (isStaticExport ? 9 : 11)) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { idx, block in
                 blockView(
                     block,
@@ -127,6 +132,15 @@ struct RichMarkdownView: View {
         }
     }
 
+    private func childRenderMode(inset: CGFloat) -> MarkdownRenderMode {
+        switch renderMode {
+        case .interactive:
+            return .interactive
+        case let .staticExport(contentWidth, inkColor, isDark, scale):
+            return .staticExport(contentWidth: max(80, contentWidth - inset), inkColor: inkColor, isDark: isDark, scale: scale)
+        }
+    }
+
     @ViewBuilder
     private func blockView(
         _ block: MarkdownBlock,
@@ -135,9 +149,9 @@ struct RichMarkdownView: View {
         exportWidth: CGFloat?,
         exportDark: Bool
     ) -> some View {
-        let proseFont: Font = isStaticExport ? .system(size: 14.5) : .body
-        let proseSize: CGFloat = isStaticExport ? 14.5 : 17
-        let proseSpacing: CGFloat = isStaticExport ? 4 : 5.5
+        let proseFont: Font = compactSecondary ? .caption : (isStaticExport ? .system(size: 14.5) : .body)
+        let proseSize: CGFloat = compactSecondary ? 13 : (isStaticExport ? 14.5 : 17)
+        let proseSpacing: CGFloat = compactSecondary ? 4 : (isStaticExport ? 4 : 5.5)
         let allowSelection = !isStaticExport
 
         switch block {
@@ -195,34 +209,148 @@ struct RichMarkdownView: View {
             )
             .padding(.top, 4)
         case let .blockquote(text):
-            HStack(alignment: .top, spacing: 10) {
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(accentColor.opacity(0.55))
-                    .frame(width: 3)
-                MathRichTextView(
-                    text: text,
-                    font: isStaticExport ? .system(size: 14) : .body,
-                    basePointSize: isStaticExport ? 14 : 16,
-                    lineSpacing: isStaticExport ? 4 : 5,
-                    inkColor: bodyInk.opacity(0.84),
-                    accentColor: accentColor,
-                    interpretMarkdown: true,
-                    allowUnclosedTrailing: !isStaticExport && isStreaming,
-                    allowSelection: allowSelection,
-                    synchronousExport: isStaticExport,
-                    exportMaxWidth: exportWidth.map { max(60, $0 - 14) },
-                    onOpenLink: onOpenLink,
-                    onShowToast: onShowToast
-                )
+            if let alert = GitHubAlertKind.parse(from: text) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Image(systemName: alert.kind.iconName)
+                            .font(.system(size: isStaticExport ? 12.5 : 13.5, weight: .semibold))
+                        Text(alert.kind.title)
+                            .font(.system(size: isStaticExport ? 12.5 : 13.5, weight: .semibold))
+                    }
+                    .foregroundStyle(alert.kind.tintColor)
+
+                    if !alert.body.isEmpty {
+                        if quoteDepth < 3 {
+                            RichMarkdownView(
+                                markdown: alert.body,
+                                theme: theme,
+                                accentColor: accentColor,
+                                isStreaming: !isStaticExport && isStreaming,
+                                streamKey: nil,
+                                boundWorkspaceName: boundWorkspaceName,
+                                renderMode: childRenderMode(inset: 24),
+                                compactSecondary: compactSecondary,
+                                quoteDepth: quoteDepth + 1,
+                                onOpenLink: onOpenLink,
+                                onOpenFile: onOpenFile,
+                                onSaveImageToWorkspace: onSaveImageToWorkspace,
+                                onShowToast: onShowToast
+                            )
+                        } else {
+                            MathRichTextView(
+                                text: alert.body,
+                                font: proseFont,
+                                basePointSize: proseSize,
+                                lineSpacing: proseSpacing,
+                                inkColor: bodyInk.opacity(0.9),
+                                accentColor: accentColor,
+                                interpretMarkdown: true,
+                                allowUnclosedTrailing: !isStaticExport && isStreaming,
+                                allowSelection: allowSelection,
+                                synchronousExport: isStaticExport,
+                                exportMaxWidth: exportWidth.map { max(60, $0 - 24) },
+                                onOpenLink: onOpenLink,
+                                onShowToast: onShowToast
+                            )
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(alert.kind.tintColor.opacity(exportDark ? 0.14 : 0.08))
+                )
+                .overlay(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(alert.kind.tintColor)
+                        .frame(width: 3.5)
+                        .padding(.vertical, 6)
+                }
+                .padding(.vertical, 2)
+            } else {
+                HStack(alignment: .top, spacing: 10) {
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(accentColor.opacity(0.55))
+                        .frame(width: 3)
+                    if quoteDepth < 3 {
+                        RichMarkdownView(
+                            markdown: text,
+                            theme: theme,
+                            accentColor: accentColor,
+                            isStreaming: !isStaticExport && isStreaming,
+                            streamKey: nil,
+                            boundWorkspaceName: boundWorkspaceName,
+                            renderMode: childRenderMode(inset: 14),
+                            compactSecondary: compactSecondary,
+                            quoteDepth: quoteDepth + 1,
+                            onOpenLink: onOpenLink,
+                            onOpenFile: onOpenFile,
+                            onSaveImageToWorkspace: onSaveImageToWorkspace,
+                            onShowToast: onShowToast
+                        )
+                        .opacity(0.88)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        MathRichTextView(
+                            text: text,
+                            font: isStaticExport ? .system(size: 14) : .body,
+                            basePointSize: isStaticExport ? 14 : 16,
+                            lineSpacing: isStaticExport ? 4 : 5,
+                            inkColor: bodyInk.opacity(0.84),
+                            accentColor: accentColor,
+                            interpretMarkdown: true,
+                            allowUnclosedTrailing: !isStaticExport && isStreaming,
+                            allowSelection: allowSelection,
+                            synchronousExport: isStaticExport,
+                            exportMaxWidth: exportWidth.map { max(60, $0 - 14) },
+                            onOpenLink: onOpenLink,
+                            onShowToast: onShowToast
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(.vertical, 2)
             }
-            .padding(.vertical, 2)
+        case let .details(summary, body):
+            DetailsDisclosureCard(
+                summary: summary,
+                bodyMarkdown: body,
+                theme: theme,
+                accentColor: accentColor,
+                bodyInk: bodyInk,
+                isStreaming: !isStaticExport && isStreaming,
+                staticExport: isStaticExport,
+                isDark: exportDark,
+                boundWorkspaceName: boundWorkspaceName,
+                childRenderMode: childRenderMode(inset: 24),
+                compactSecondary: compactSecondary,
+                quoteDepth: quoteDepth + 1,
+                onOpenLink: onOpenLink,
+                onOpenFile: onOpenFile,
+                onSaveImageToWorkspace: onSaveImageToWorkspace,
+                onShowToast: onShowToast
+            )
         case let .bulletItem(indent, text):
-            HStack(alignment: .firstTextBaseline, spacing: 13) {
-                Circle()
-                    .strokeBorder(bodyInk.opacity(0.85), lineWidth: 1.25)
-                    .frame(width: 6, height: 6)
-                    .offset(y: -1.5)
+            HStack(alignment: .firstTextBaseline, spacing: 11) {
+                Group {
+                    switch indent % 3 {
+                    case 0:
+                        Circle()
+                            .fill(bodyInk.opacity(0.85))
+                            .frame(width: 5.5, height: 5.5)
+                    case 1:
+                        Circle()
+                            .strokeBorder(bodyInk.opacity(0.85), lineWidth: 1.25)
+                            .frame(width: 6, height: 6)
+                    default:
+                        RoundedRectangle(cornerRadius: 1, style: .continuous)
+                            .fill(bodyInk.opacity(0.8))
+                            .frame(width: 5.5, height: 5.5)
+                    }
+                }
+                .offset(y: -1.5)
                 MathRichTextView(
                     text: text,
                     font: proseFont,
@@ -265,7 +393,7 @@ struct RichMarkdownView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.leading, CGFloat(indent * 16 + 4))
-        case let .numberedItem(marker, text):
+        case let .numberedItem(indent, marker, text):
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(marker)
                     .font(proseFont.weight(.medium).monospacedDigit())
@@ -282,13 +410,13 @@ struct RichMarkdownView: View {
                     allowUnclosedTrailing: !isStaticExport && isStreaming,
                     allowSelection: allowSelection,
                     synchronousExport: isStaticExport,
-                    exportMaxWidth: exportWidth.map { max(60, $0 - 32) },
+                    exportMaxWidth: exportWidth.map { max(60, $0 - CGFloat(indent * 16 + 32)) },
                     onOpenLink: onOpenLink,
                     onShowToast: onShowToast
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.leading, 2)
+            .padding(.leading, CGFloat(indent * 16 + 2))
         case let .code(lang, code):
             CodeBlockCard(language: lang, code: code, accentColor: accentColor, staticExport: isStaticExport)
         case let .table(rows, alignments):
@@ -1391,7 +1519,13 @@ struct MarkdownGeneratedImageCard: View {
 
     var body: some View {
         let dark = colorScheme == .dark
-        let resolvedImage = loadedImage ?? (staticExport ? MediaAssetCache.shared.cachedRemoteImage(for: urlString) : nil)
+        let resolvedImage: UIImage? = loadedImage ?? {
+            guard staticExport else { return nil }
+            if !isRemoteOrDataURL, let local = resolveRelativeWorkspaceImage(urlString) {
+                return UIImage(contentsOfFile: local.path)
+            }
+            return MediaAssetCache.shared.cachedRemoteImage(for: urlString)
+        }()
         if staticExport {
             if let img = resolvedImage {
                 Image(uiImage: img)
@@ -1489,32 +1623,50 @@ struct MarkdownGeneratedImageCard: View {
                     .padding(10)
                 }
             } else if let err = loadError {
-                HStack(spacing: 10) {
-                    Image(systemName: "photo.badge.exclamationmark")
-                        .font(.title3)
-                        .foregroundStyle(.orange)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(alt.isEmpty ? store.t("生成的图片暂不可用") : alt)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .lineLimit(2)
-                        Text(err)
-                            .font(.caption2)
+                if !isRemoteOrDataURL {
+                    HStack(spacing: 8) {
+                        Image(systemName: "photo")
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
+                        Text(alt.isEmpty ? urlString : alt)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
                     }
-                    Spacer()
-                    Button(store.t("重试")) {
-                        loadError = nil
-                        retryNonce += 1
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(dark ? Color.white.opacity(0.06) : Color(hex: 0xF3F4F6))
+                    )
+                } else {
+                    HStack(spacing: 10) {
+                        Image(systemName: "photo.badge.exclamationmark")
+                            .font(.title3)
+                            .foregroundStyle(.orange)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(alt.isEmpty ? store.t("生成的图片暂不可用") : alt)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                            Text(err)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(store.t("重试")) {
+                            loadError = nil
+                            retryNonce += 1
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(accentColor)
                     }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(accentColor)
+                    .padding(12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(dark ? Color.white.opacity(0.06) : Color(hex: 0xF3F4F6))
+                    )
                 }
-                .padding(12)
-                .background(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(dark ? Color.white.opacity(0.06) : Color(hex: 0xF3F4F6))
-                )
             } else {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
@@ -1535,8 +1687,18 @@ struct MarkdownGeneratedImageCard: View {
         .task(id: "\(urlString)#\(retryNonce)") {
             isLoading = true
             defer { isLoading = false }
+            let targetURLString: String
+            if !isRemoteOrDataURL {
+                guard let resolvedFile = resolveRelativeWorkspaceImage(urlString) else {
+                    loadError = "missing"
+                    return
+                }
+                targetURLString = resolvedFile.absoluteString
+            } else {
+                targetURLString = urlString
+            }
             do {
-                let res = try await MediaAssetCache.shared.loadRemoteImage(for: urlString)
+                let res = try await MediaAssetCache.shared.loadRemoteImage(for: targetURLString)
                 loadedImage = res.image
                 loadedData = res.data
                 localFileURL = res.fileURL
@@ -1546,6 +1708,154 @@ struct MarkdownGeneratedImageCard: View {
             }
         }
         }
+    }
+
+    private var isRemoteOrDataURL: Bool {
+        let lower = urlString.lowercased()
+        return lower.hasPrefix("http://") || lower.hasPrefix("https://")
+            || lower.hasPrefix("data:image/") || lower.hasPrefix("file://")
+    }
+
+    private func resolveRelativeWorkspaceImage(_ relative: String) -> URL? {
+        let cleaned = relative.hasPrefix("./") ? String(relative.dropFirst(2)) : relative
+        guard !cleaned.isEmpty, !cleaned.hasPrefix("/"), !cleaned.contains("..") else { return nil }
+        let root = store.defaultSandboxDirectoryURL().standardizedFileURL
+        let candidate = root.appendingPathComponent(cleaned).standardizedFileURL
+        guard candidate.path.hasPrefix(root.path + "/"),
+              FileManager.default.fileExists(atPath: candidate.path) else {
+            return nil
+        }
+        return candidate
+    }
+}
+
+private enum GitHubAlertKind {
+    case note, tip, important, warning, caution
+
+    var title: String {
+        switch self {
+        case .note: return "NOTE"
+        case .tip: return "TIP"
+        case .important: return "IMPORTANT"
+        case .warning: return "WARNING"
+        case .caution: return "CAUTION"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .note: return "info.circle.fill"
+        case .tip: return "lightbulb.fill"
+        case .important: return "exclamationmark.bubble.fill"
+        case .warning: return "exclamationmark.triangle.fill"
+        case .caution: return "octagon.fill"
+        }
+    }
+
+    var tintColor: Color {
+        switch self {
+        case .note: return Color(hex: 0x3B82F6)
+        case .tip: return Color(hex: 0x10B981)
+        case .important: return Color(hex: 0x8B5CF6)
+        case .warning: return Color(hex: 0xF59E0B)
+        case .caution: return Color(hex: 0xEF4444)
+        }
+    }
+
+    static func parse(from text: String) -> (kind: GitHubAlertKind, body: String)? {
+        let lines = text.components(separatedBy: .newlines)
+        guard let first = lines.first?.trimmingCharacters(in: .whitespaces).uppercased() else { return nil }
+        let kind: GitHubAlertKind
+        switch first {
+        case "[!NOTE]": kind = .note
+        case "[!TIP]": kind = .tip
+        case "[!IMPORTANT]": kind = .important
+        case "[!WARNING]": kind = .warning
+        case "[!CAUTION]": kind = .caution
+        default: return nil
+        }
+        let body = lines.dropFirst().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return (kind, body)
+    }
+}
+
+private struct DetailsDisclosureCard: View {
+    let summary: String
+    let bodyMarkdown: String
+    let theme: AppVisualTheme
+    let accentColor: Color
+    let bodyInk: Color
+    let isStreaming: Bool
+    let staticExport: Bool
+    let isDark: Bool
+    let boundWorkspaceName: String?
+    let childRenderMode: MarkdownRenderMode
+    let compactSecondary: Bool
+    let quoteDepth: Int
+    let onOpenLink: (URL) -> Void
+    let onOpenFile: ((DeliveredFile) -> Void)?
+    let onSaveImageToWorkspace: ((Data, String) -> String?)?
+    let onShowToast: ((String) -> Void)?
+
+    @State private var isExpanded = false
+
+    var body: some View {
+        let expanded = staticExport || isExpanded
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                guard !staticExport else { return }
+                withAnimation(.snappy(duration: 0.2)) { isExpanded.toggle() }
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(accentColor)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                    Text(summary)
+                        .font(.system(size: staticExport ? 13.5 : 14.5, weight: .semibold))
+                        .foregroundStyle(bodyInk)
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if expanded && !bodyMarkdown.isEmpty {
+                if quoteDepth < 3 {
+                    RichMarkdownView(
+                        markdown: bodyMarkdown,
+                        theme: theme,
+                        accentColor: accentColor,
+                        isStreaming: isStreaming,
+                        streamKey: nil,
+                        boundWorkspaceName: boundWorkspaceName,
+                        renderMode: childRenderMode,
+                        compactSecondary: compactSecondary,
+                        quoteDepth: quoteDepth,
+                        onOpenLink: onOpenLink,
+                        onOpenFile: onOpenFile,
+                        onSaveImageToWorkspace: onSaveImageToWorkspace,
+                        onShowToast: onShowToast
+                    )
+                } else {
+                    Text(bodyMarkdown)
+                        .font(.footnote)
+                        .foregroundStyle(bodyInk.opacity(0.88))
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(isDark ? Color.white.opacity(0.055) : Color.black.opacity(0.035))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.07), lineWidth: 0.6)
+        )
     }
 }
 #endif

@@ -13,7 +13,7 @@
 ### BYOK 本机隐私与凭据存储
 
 - **零云端上传**：BYOK 服务商地址与 API Key 仅保存于设备本机，账号服务端不提供也不同步手机端 API Key（参见 [隐私政策](../../privacy.html)）。
-- **加密存储与隔离**：Android 通过 [SecureConnectionStore.kt](../../app/src/main/java/io/github/hakunm/deepseekharness/data/SecureConnectionStore.kt)（Android Keystore 加密存储）、iOS 通过 [KeychainStore.swift](../../iosApp/Sources/DSHarnessCore/Network/KeychainStore.swift)（Apple Keychain，`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`）持久化密钥；无 API Key 或无有效 Host 的服务商不进入可选模型列表。
+- **加密存储与隔离**：Android 通过 [SecureConnectionStore.kt](../../app/src/main/java/io/github/hakunm/deepseekharness/data/SecureConnectionStore.kt)（Android Keystore 加密存储）、iOS 通过 [KeychainStore.swift](../../iosApp/Sources/DSHarnessCore/Network/KeychainStore.swift)（Apple Keychain，`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`）持久化密钥；真机若曾因签名异常回退写入 `DSHarnessGoSecrets` 沙箱文件，启动或读取时自动迁回系统 Keychain 并清理沙箱明文；无 API Key 或无有效 Host 的服务商不进入可选模型列表。
 
 ### 账号状态机与防并发回写
 

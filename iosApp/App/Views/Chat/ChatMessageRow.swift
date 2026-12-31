@@ -212,28 +212,16 @@ struct ChatMessageRow: View {
                         .buttonStyle(.plain)
 
                         if expandReasoning {
-                            Group {
-                                if MathMarkdownParser.containsMath(reasoning, allowUnclosedTrailing: isActivelyStreaming) {
-                                    MathRichTextView(
-                                        text: reasoning,
-                                        font: .caption,
-                                        basePointSize: 13,
-                                        lineSpacing: 4,
-                                        inkColor: .secondary,
-                                        interpretMarkdown: true,
-                                        allowUnclosedTrailing: isActivelyStreaming,
-                                        allowSelection: true,
-                                        compactDisplayMath: true,
-                                        onOpenLink: onOpenLink,
-                                        onShowToast: onShowToast
-                                    )
-                                } else {
-                                    Text(reasoning)
-                                        .font(.caption)
-                                        .lineSpacing(4)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
+                            RichMarkdownView(
+                                markdown: reasoning,
+                                theme: theme,
+                                accentColor: accentColor,
+                                isStreaming: isActivelyStreaming,
+                                streamKey: isActivelyStreaming ? "reasoning-\(message.id)" : nil,
+                                compactSecondary: true,
+                                onOpenLink: onOpenLink,
+                                onShowToast: onShowToast
+                            )
                             .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(

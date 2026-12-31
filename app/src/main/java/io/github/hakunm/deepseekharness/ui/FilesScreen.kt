@@ -87,8 +87,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
-import com.mikepenz.markdown.m3.Markdown
-import com.mikepenz.markdown.m3.markdownTypography
+import io.github.hakunm.deepseekharness.ui.markdown.RichMarkdownView
 import io.github.hakunm.deepseekharness.HarnessState
 import io.github.hakunm.deepseekharness.ui.theme.DswTheme
 import io.github.hakunm.deepseekharness.HarnessViewModel
@@ -507,9 +506,9 @@ private fun EditorPane(
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 18.dp, vertical = 14.dp),
             ) {
-                Markdown(
-                    content = document.text,
-                    typography = fileMarkdownTypography(textScale),
+                RichMarkdownView(
+                    markdown = document.text,
+                    workspaceDir = java.io.File(document.entry.path).parentFile,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -566,25 +565,6 @@ private fun NumberedTextEditor(
         )
     }
 }
-
-@Composable
-private fun fileMarkdownTypography(scale: Float) = markdownTypography(
-    h1 = scaledTextStyle(MaterialTheme.typography.headlineMedium, scale),
-    h2 = scaledTextStyle(MaterialTheme.typography.headlineSmall, scale),
-    h3 = scaledTextStyle(MaterialTheme.typography.titleLarge, scale),
-    h4 = scaledTextStyle(MaterialTheme.typography.titleMedium, scale),
-    h5 = scaledTextStyle(MaterialTheme.typography.titleSmall, scale),
-    h6 = scaledTextStyle(MaterialTheme.typography.titleSmall, scale),
-    text = scaledTextStyle(MaterialTheme.typography.bodyMedium, scale),
-    code = scaledTextStyle(MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), scale),
-    inlineCode = scaledTextStyle(MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), scale),
-    quote = scaledTextStyle(MaterialTheme.typography.bodyMedium, scale),
-    paragraph = scaledTextStyle(MaterialTheme.typography.bodyMedium, scale),
-    ordered = scaledTextStyle(MaterialTheme.typography.bodyMedium, scale),
-    bullet = scaledTextStyle(MaterialTheme.typography.bodyMedium, scale),
-    list = scaledTextStyle(MaterialTheme.typography.bodyMedium, scale),
-    table = scaledTextStyle(MaterialTheme.typography.bodySmall, scale),
-)
 
 private fun scaledTextStyle(style: TextStyle, scale: Float): TextStyle = style.copy(
     fontSize = style.fontSize * scale,

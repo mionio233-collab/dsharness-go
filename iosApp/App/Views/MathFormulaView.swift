@@ -222,32 +222,43 @@ final class NativeMathTypesetter: @unchecked Sendable {
                 }
             }
         }
-        for block in blocks {
-            switch block {
-            case let .mathBlock(latex):
-                _ = render(latex: latex, fontSize: max(16.0, baseFontSize + 2.0), isDisplay: true, inkColor: concrete, scale: scale)
-            case let .heading(level, text):
-                let sz: CGFloat = level == 1 ? 18 : (level == 2 ? 16.5 : (level <= 4 ? 15 : 14))
-                let ink = level >= 5 ? scaledInk(0.86) : concrete
-                prewarmInline(text, fontSize: sz, ink: ink)
-            case let .blockquote(text):
-                prewarmInline(text, fontSize: max(13, baseFontSize - 0.5), ink: scaledInk(0.84))
-            case let .taskItem(_, checked, text):
-                prewarmInline(text, fontSize: baseFontSize, ink: checked ? scaledInk(0.62) : concrete)
-            case let .bulletItem(_, text), let .numberedItem(_, text), let .prose(text):
-                prewarmInline(text, fontSize: baseFontSize, ink: concrete)
-            case let .table(rows, _):
-                for (rIdx, row) in rows.enumerated() {
-                    let cellSize: CGFloat = rIdx == 0 ? 12.5 : 13.0
-                    let cellInk = rIdx == 0 ? concrete : scaledInk(0.94)
-                    for cell in row {
-                        prewarmInline(MarkdownTableFormatting.displayCellText(cell), fontSize: cellSize, ink: cellInk)
+        func prewarmBlocks(_ blocks: [MarkdownBlock], depth: Int) {
+            for block in blocks {
+                switch block {
+                case let .mathBlock(latex):
+                    _ = render(latex: latex, fontSize: max(16.0, baseFontSize + 2.0), isDisplay: true, inkColor: concrete, scale: scale)
+                case let .heading(level, text):
+                    let sz: CGFloat = level == 1 ? 18 : (level == 2 ? 16.5 : (level <= 4 ? 15 : 14))
+                    let ink = level >= 5 ? scaledInk(0.86) : concrete
+                    prewarmInline(text, fontSize: sz, ink: ink)
+                case let .blockquote(text):
+                    if depth < 3 {
+                        prewarmBlocks(MarkdownBlockParser.parse(text, isStreaming: false), depth: depth + 1)
+                    } else {
+                        prewarmInline(text, fontSize: max(13, baseFontSize - 0.5), ink: scaledInk(0.84))
                     }
+                case let .details(_, body):
+                    if depth < 3 {
+                        prewarmBlocks(MarkdownBlockParser.parse(body, isStreaming: false), depth: depth + 1)
+                    }
+                case let .taskItem(_, checked, text):
+                    prewarmInline(text, fontSize: baseFontSize, ink: checked ? scaledInk(0.62) : concrete)
+                case let .bulletItem(_, text), let .numberedItem(_, _, text), let .prose(text):
+                    prewarmInline(text, fontSize: baseFontSize, ink: concrete)
+                case let .table(rows, _):
+                    for (rIdx, row) in rows.enumerated() {
+                        let cellSize: CGFloat = rIdx == 0 ? 12.5 : 13.0
+                        let cellInk = rIdx == 0 ? concrete : scaledInk(0.94)
+                        for cell in row {
+                            prewarmInline(MarkdownTableFormatting.displayCellText(cell), fontSize: cellSize, ink: cellInk)
+                        }
+                    }
+                case .code, .image, .divider:
+                    break
                 }
-            case .code, .image, .divider:
-                break
             }
         }
+        prewarmBlocks(blocks, depth: 0)
     }
 
     private static func colorCacheKey(_ color: UIColor) -> String {
@@ -1809,7 +1820,8 @@ struct MathRichTextView: View {
         guard interpretMarkdown, Self.containsInlineMarkdownSyntax(raw) else {
             return Text(verbatim: raw)
         }
-        if var attributed = AttributedMarkdownSegmentCache.parse(raw) {
+        let prepared = Self.preprocessInlineHTML(raw)
+        if var attributed = AttributedMarkdownSegmentCache.parse(prepared.markdown) {
             let codeBg = inkColor.opacity(colorScheme == .dark ? 0.14 : 0.08)
             let codeFont = Font.system(size: max(11, basePointSize - 1.5), design: .monospaced)
             for run in attributed.runs {
@@ -1821,9 +1833,153 @@ struct MathRichTextView: View {
                     attributed[run.range].foregroundColor = accentColor
                 }
             }
+            if prepared.hasStyledHTML {
+                Self.applyHTMLSentinelStyles(
+                    to: &attributed,
+                    codeFont: codeFont,
+                    kbdBg: inkColor.opacity(colorScheme == .dark ? 0.18 : 0.10),
+                    markBg: Color.yellow.opacity(colorScheme == .dark ? 0.28 : 0.36)
+                )
+            }
             return Text(attributed)
         }
-        return Text(verbatim: raw)
+        return Text(verbatim: prepared.markdown)
+    }
+
+    private static let htmlSentinelOpenU = "\u{E001}"
+    private static let htmlSentinelCloseU = "\u{E002}"
+    private static let htmlSentinelOpenKbd = "\u{E003}"
+    private static let htmlSentinelCloseKbd = "\u{E004}"
+    private static let htmlSentinelOpenMark = "\u{E005}"
+    private static let htmlSentinelCloseMark = "\u{E006}"
+
+    private static let superscriptMap: [Character: Character] = [
+        "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹",
+        "+": "⁺", "-": "⁻", "=": "⁼", "(": "⁽", ")": "⁾", "n": "ⁿ", "i": "ⁱ",
+    ]
+    private static let subscriptMap: [Character: Character] = [
+        "0": "₀", "1": "₁", "2": "₂", "3": "₃", "4": "₄", "5": "₅", "6": "₆", "7": "₇", "8": "₈", "9": "₉",
+        "+": "₊", "-": "₋", "=": "₌", "(": "₍", ")": "₎",
+        "a": "ₐ", "e": "ₑ", "h": "ₕ", "k": "ₖ", "l": "ₗ", "m": "ₘ", "n": "ₙ", "o": "ₒ", "p": "ₚ", "s": "ₛ", "t": "ₜ", "x": "ₓ",
+    ]
+
+    private static func mapScript(_ text: String, table: [Character: Character], fallbackPrefix: String) -> String {
+        guard !text.isEmpty else { return "" }
+        var out = ""
+        for ch in text {
+            guard let mapped = table[ch] else {
+                return "\(fallbackPrefix)(\(text))"
+            }
+            out.append(mapped)
+        }
+        return out
+    }
+
+    private static func preprocessInlineHTML(_ raw: String) -> (markdown: String, hasStyledHTML: Bool) {
+        guard raw.contains("<") else { return (raw, false) }
+        var out = ""
+        out.reserveCapacity(raw.count)
+        var hasStyled = false
+        var idx = raw.startIndex
+
+        while idx < raw.endIndex {
+            let ch = raw[idx]
+            // Preserve inline code spans verbatim so `<br>` or `<u>` inside backticks is never rewritten.
+            if ch == "`" {
+                var tickEnd = idx
+                while tickEnd < raw.endIndex && raw[tickEnd] == "`" {
+                    tickEnd = raw.index(after: tickEnd)
+                }
+                let fence = String(raw[idx..<tickEnd])
+                if let close = raw.range(of: fence, range: tickEnd..<raw.endIndex) {
+                    out.append(contentsOf: raw[idx..<close.upperBound])
+                    idx = close.upperBound
+                    continue
+                }
+                out.append(contentsOf: raw[idx..<tickEnd])
+                idx = tickEnd
+                continue
+            }
+
+            if ch == "<", let gt = raw[idx...].firstIndex(of: ">") {
+                let tagContent = raw[raw.index(after: idx)..<gt].trimmingCharacters(in: .whitespaces).lowercased()
+                let afterTag = raw.index(after: gt)
+                if tagContent == "br" || tagContent == "br/" || tagContent == "br /" {
+                    out.append("\n")
+                    idx = afterTag
+                    continue
+                }
+                if tagContent == "sup", let close = raw.range(of: "</sup>", options: .caseInsensitive, range: afterTag..<raw.endIndex) {
+                    out.append(mapScript(String(raw[afterTag..<close.lowerBound]), table: superscriptMap, fallbackPrefix: "^"))
+                    idx = close.upperBound
+                    continue
+                }
+                if tagContent == "sub", let close = raw.range(of: "</sub>", options: .caseInsensitive, range: afterTag..<raw.endIndex) {
+                    out.append(mapScript(String(raw[afterTag..<close.lowerBound]), table: subscriptMap, fallbackPrefix: "_"))
+                    idx = close.upperBound
+                    continue
+                }
+                if tagContent == "u", let close = raw.range(of: "</u>", options: .caseInsensitive, range: afterTag..<raw.endIndex) {
+                    hasStyled = true
+                    out.append(htmlSentinelOpenU)
+                    out.append(contentsOf: raw[afterTag..<close.lowerBound])
+                    out.append(htmlSentinelCloseU)
+                    idx = close.upperBound
+                    continue
+                }
+                if tagContent == "kbd", let close = raw.range(of: "</kbd>", options: .caseInsensitive, range: afterTag..<raw.endIndex) {
+                    hasStyled = true
+                    out.append(htmlSentinelOpenKbd)
+                    out.append(contentsOf: raw[afterTag..<close.lowerBound])
+                    out.append(htmlSentinelCloseKbd)
+                    idx = close.upperBound
+                    continue
+                }
+                if tagContent == "mark", let close = raw.range(of: "</mark>", options: .caseInsensitive, range: afterTag..<raw.endIndex) {
+                    hasStyled = true
+                    out.append(htmlSentinelOpenMark)
+                    out.append(contentsOf: raw[afterTag..<close.lowerBound])
+                    out.append(htmlSentinelCloseMark)
+                    idx = close.upperBound
+                    continue
+                }
+            }
+
+            out.append(ch)
+            idx = raw.index(after: idx)
+        }
+        return (out, hasStyled)
+    }
+
+    private static func applyHTMLSentinelStyles(
+        to attributed: inout AttributedString,
+        codeFont: Font,
+        kbdBg: Color,
+        markBg: Color
+    ) {
+        let specs: [(open: String, close: String, apply: (inout AttributedString, Range<AttributedString.Index>) -> Void)] = [
+            (htmlSentinelOpenU, htmlSentinelCloseU, { attr, range in
+                attr[range].underlineStyle = .single
+            }),
+            (htmlSentinelOpenKbd, htmlSentinelCloseKbd, { attr, range in
+                attr[range].font = codeFont
+                attr[range].backgroundColor = kbdBg
+            }),
+            (htmlSentinelOpenMark, htmlSentinelCloseMark, { attr, range in
+                attr[range].backgroundColor = markBg
+            }),
+        ]
+        for spec in specs {
+            while let openRange = attributed.range(of: spec.open),
+                  let closeRange = attributed[openRange.upperBound...].range(of: spec.close) {
+                attributed.removeSubrange(closeRange)
+                let contentRange = openRange.upperBound..<closeRange.lowerBound
+                if contentRange.lowerBound < contentRange.upperBound {
+                    spec.apply(&attributed, contentRange)
+                }
+                attributed.removeSubrange(openRange)
+            }
+        }
     }
 }
 

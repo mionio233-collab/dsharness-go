@@ -703,6 +703,66 @@ private fun AnnotatedString.Builder.appendInlineMarkdown(
             }
         }
 
+        // Inline HTML tags: <br>, <u>, <kbd>, <mark>, <sup>, <sub>
+        if (c == '<') {
+            val gt = source.indexOf('>', i + 1)
+            if (gt > i + 1) {
+                val tag = source.substring(i + 1, gt).trim().lowercase()
+                val afterTag = gt + 1
+                if (tag == "br" || tag == "br/" || tag == "br /") {
+                    append('\n')
+                    i = afterTag
+                    continue
+                }
+                if (tag == "u") {
+                    val close = source.indexOf("</u>", afterTag, ignoreCase = true)
+                    if (close >= afterTag) {
+                        withStyle(SpanStyle(textDecoration = TextDecoration.Underline)) {
+                            appendInlineMarkdown(source.substring(afterTag, close), codeBg, linkColor, onOpenLink)
+                        }
+                        i = close + "</u>".length
+                        continue
+                    }
+                }
+                if (tag == "kbd") {
+                    val close = source.indexOf("</kbd>", afterTag, ignoreCase = true)
+                    if (close >= afterTag) {
+                        withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg)) {
+                            append(" ${source.substring(afterTag, close)} ")
+                        }
+                        i = close + "</kbd>".length
+                        continue
+                    }
+                }
+                if (tag == "mark") {
+                    val close = source.indexOf("</mark>", afterTag, ignoreCase = true)
+                    if (close >= afterTag) {
+                        withStyle(SpanStyle(background = Color(0x55FACC15))) {
+                            appendInlineMarkdown(source.substring(afterTag, close), codeBg, linkColor, onOpenLink)
+                        }
+                        i = close + "</mark>".length
+                        continue
+                    }
+                }
+                if (tag == "sup") {
+                    val close = source.indexOf("</sup>", afterTag, ignoreCase = true)
+                    if (close >= afterTag) {
+                        append(mapHtmlScript(source.substring(afterTag, close), HTML_SUPERSCRIPT_MAP, "^"))
+                        i = close + "</sup>".length
+                        continue
+                    }
+                }
+                if (tag == "sub") {
+                    val close = source.indexOf("</sub>", afterTag, ignoreCase = true)
+                    if (close >= afterTag) {
+                        append(mapHtmlScript(source.substring(afterTag, close), HTML_SUBSCRIPT_MAP, "_"))
+                        i = close + "</sub>".length
+                        continue
+                    }
+                }
+            }
+        }
+
         // Italic: *text* (avoid matching standalone `* ` bullets or spaces)
         if (c == '*' && i + 1 < n && !source[i + 1].isWhitespace()) {
             val end = source.indexOf('*', i + 1)
@@ -715,9 +775,47 @@ private fun AnnotatedString.Builder.appendInlineMarkdown(
             }
         }
 
+        // Underscore italic: _text_ (require non-alphanumeric boundaries so snake_case_var is preserved)
+        if (c == '_' &&
+            (i == 0 || !source[i - 1].isLetterOrDigit()) &&
+            i + 1 < n && !source[i + 1].isWhitespace() && source[i + 1] != '_'
+        ) {
+            val end = source.indexOf('_', i + 1)
+            if (end > i + 1 && !source[end - 1].isWhitespace() &&
+                (end + 1 >= n || !source[end + 1].isLetterOrDigit())
+            ) {
+                withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
+                    appendInlineMarkdown(source.substring(i + 1, end), codeBg, linkColor, onOpenLink)
+                }
+                i = end + 1
+                continue
+            }
+        }
+
         append(c)
         i++
     }
+}
+
+private val HTML_SUPERSCRIPT_MAP = mapOf(
+    '0' to '⁰', '1' to '¹', '2' to '²', '3' to '³', '4' to '⁴', '5' to '⁵', '6' to '⁶', '7' to '⁷', '8' to '⁸', '9' to '⁹',
+    '+' to '⁺', '-' to '⁻', '=' to '⁼', '(' to '⁽', ')' to '⁾', 'n' to 'ⁿ', 'i' to 'ⁱ',
+)
+
+private val HTML_SUBSCRIPT_MAP = mapOf(
+    '0' to '₀', '1' to '₁', '2' to '₂', '3' to '₃', '4' to '₄', '5' to '₅', '6' to '₆', '7' to '₇', '8' to '₈', '9' to '₉',
+    '+' to '₊', '-' to '₋', '=' to '₌', '(' to '₍', ')' to '₎',
+    'a' to 'ₐ', 'e' to 'ₑ', 'h' to 'ₕ', 'k' to 'ₖ', 'l' to 'ₗ', 'm' to 'ₘ', 'n' to 'ₙ', 'o' to 'ₒ', 'p' to 'ₚ', 's' to 'ₛ', 't' to 'ₜ', 'x' to 'ₓ',
+)
+
+private fun mapHtmlScript(text: String, table: Map<Char, Char>, fallbackPrefix: String): String {
+    if (text.isEmpty()) return ""
+    val sb = StringBuilder(text.length)
+    for (ch in text) {
+        val mapped = table[ch] ?: return "$fallbackPrefix($text)"
+        sb.append(mapped)
+    }
+    return sb.toString()
 }
 
 /**

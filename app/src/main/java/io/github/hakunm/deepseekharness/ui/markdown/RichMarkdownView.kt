@@ -3,10 +3,13 @@ package io.github.hakunm.deepseekharness.ui.markdown
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,11 +45,21 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.OpenInFull
+import androidx.compose.material.icons.outlined.PriorityHigh
+import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.UnfoldMore
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -63,6 +76,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -71,8 +85,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -82,6 +98,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -95,8 +113,11 @@ import io.github.hakunm.deepseekharness.markdown.MarkdownTableColumnSizing
 import io.github.hakunm.deepseekharness.markdown.MarkdownTableFormatting
 import io.github.hakunm.deepseekharness.ui.RemoteImagePreviews
 import io.github.hakunm.deepseekharness.ui.theme.DswTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.URI
 
 private const val MAX_COLLAPSED_MARKDOWN_CHARS = 24_000
 
@@ -175,6 +196,7 @@ fun RichMarkdownView(
     accentColor: Color = DswTheme.colors.accent,
     bodyInkOverride: Color? = null,
     staticExport: Boolean = false,
+    quoteDepth: Int = 0,
     workspaceDir: File? = null,
     onOpenLink: ((String) -> Unit)? = null,
     onOpenFile: ((File) -> Unit)? = null,
@@ -205,6 +227,7 @@ fun RichMarkdownView(
                     accentColor = accentColor,
                     isStreaming = if (staticExport) false else isStreaming,
                     staticExport = staticExport,
+                    quoteDepth = quoteDepth,
                     workspaceDir = workspaceDir,
                     onOpenLink = onOpenLink,
                     onOpenFile = onOpenFile,
@@ -250,20 +273,33 @@ private fun RichMarkdownBlockItem(
     accentColor: Color,
     isStreaming: Boolean,
     staticExport: Boolean,
+    quoteDepth: Int,
     workspaceDir: File?,
     onOpenLink: ((String) -> Unit)?,
     onOpenFile: ((File) -> Unit)?,
     onShowToast: ((String) -> Unit)?,
 ) {
+    val isDark = !DswTheme.colors.isLight
     val baseProseSp = if (staticExport) 14.5f else 16.5f
     val baseLineHeight = if (staticExport) 22.sp else 25.sp
     when (block) {
         is MarkdownBlock.Image -> {
-            RemoteImagePreviews(
-                content = "![${block.alt}](${block.url})",
-                workspaceDir = workspaceDir,
-                staticExport = staticExport,
-            )
+            val lower = block.url.lowercase()
+            if (lower.startsWith("https://") || lower.startsWith("http://") || lower.startsWith("data:image/")) {
+                RemoteImagePreviews(
+                    content = "![${block.alt}](${block.url})",
+                    workspaceDir = workspaceDir,
+                    staticExport = staticExport,
+                )
+            } else {
+                LocalOrPlaceholderMarkdownImage(
+                    alt = block.alt,
+                    url = block.url,
+                    workspaceDir = workspaceDir,
+                    staticExport = staticExport,
+                    isDark = isDark,
+                )
+            }
         }
         is MarkdownBlock.MathBlock -> {
             MathDisplayBlock(
@@ -280,12 +316,13 @@ private fun RichMarkdownBlockItem(
             val sizeSp = when (block.level) {
                 1 -> if (staticExport) 18f else 20f
                 2 -> if (staticExport) 16.5f else 18f
-                else -> if (staticExport) 15f else 16f
+                3, 4 -> if (staticExport) 15f else 16f
+                else -> 14f
             }
-            val weight = if (block.level <= 3) FontWeight.SemiBold else FontWeight.Medium
+            val weight = if (block.level <= 3 || block.level == 5) FontWeight.SemiBold else FontWeight.Medium
             MathRichText(
                 text = block.text,
-                inkColor = bodyInk,
+                inkColor = if (block.level >= 5) bodyInk.copy(alpha = 0.86f) else bodyInk,
                 style = TextStyle(fontWeight = weight),
                 baseFontSizeSp = sizeSp,
                 lineHeight = (sizeSp + 6f).sp,
@@ -302,25 +339,221 @@ private fun RichMarkdownBlockItem(
             )
         }
         is MarkdownBlock.Blockquote -> {
+            val alert = remember(block.text) { parseGitHubAlert(block.text) }
+            if (alert != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(alert.tint.copy(alpha = if (isDark) 0.14f else 0.08f))
+                        .padding(vertical = 2.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.5.dp)
+                            .fillMaxHeight()
+                            .padding(vertical = 6.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(alert.tint),
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = alert.icon,
+                                contentDescription = null,
+                                tint = alert.tint,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = alert.title,
+                                color = alert.tint,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            )
+                        }
+                        if (alert.body.isNotEmpty()) {
+                            if (quoteDepth < 3) {
+                                RichMarkdownView(
+                                    markdown = alert.body,
+                                    isStreaming = isStreaming,
+                                    accentColor = accentColor,
+                                    bodyInkOverride = bodyInk.copy(alpha = 0.90f),
+                                    staticExport = staticExport,
+                                    quoteDepth = quoteDepth + 1,
+                                    workspaceDir = workspaceDir,
+                                    onOpenLink = onOpenLink,
+                                    onOpenFile = onOpenFile,
+                                    onShowToast = onShowToast,
+                                )
+                            } else {
+                                MathRichText(
+                                    text = alert.body,
+                                    inkColor = bodyInk.copy(alpha = 0.90f),
+                                    baseFontSizeSp = if (staticExport) 14f else 15.5f,
+                                    lineHeight = if (staticExport) 20.sp else 22.sp,
+                                    interpretMarkdown = true,
+                                    allowUnclosedTrailing = isStreaming,
+                                    allowSelection = !isStreaming && !staticExport,
+                                    synchronousExport = staticExport,
+                                    accentColor = accentColor,
+                                    onOpenLink = onOpenLink,
+                                    onShowToast = onShowToast,
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
+                        .padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(accentColor.copy(alpha = 0.55f)),
+                    )
+                    if (quoteDepth < 3) {
+                        RichMarkdownView(
+                            markdown = block.text,
+                            isStreaming = isStreaming,
+                            accentColor = accentColor,
+                            bodyInkOverride = bodyInk.copy(alpha = 0.84f),
+                            staticExport = staticExport,
+                            quoteDepth = quoteDepth + 1,
+                            workspaceDir = workspaceDir,
+                            onOpenLink = onOpenLink,
+                            onOpenFile = onOpenFile,
+                            onShowToast = onShowToast,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        MathRichText(
+                            text = block.text,
+                            inkColor = bodyInk.copy(alpha = 0.84f),
+                            baseFontSizeSp = if (staticExport) 14f else 15.5f,
+                            lineHeight = if (staticExport) 20.sp else 22.sp,
+                            interpretMarkdown = true,
+                            allowUnclosedTrailing = isStreaming,
+                            allowSelection = !isStreaming && !staticExport,
+                            synchronousExport = staticExport,
+                            accentColor = accentColor,
+                            onOpenLink = onOpenLink,
+                            onShowToast = onShowToast,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+        is MarkdownBlock.Details -> {
+            var expanded by remember(block.summary, block.body) { mutableStateOf(false) }
+            val isOpen = staticExport || expanded
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (isDark) Color.White.copy(alpha = 0.055f) else Color.Black.copy(alpha = 0.035f))
+                    .border(
+                        0.6.dp,
+                        if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.07f),
+                        RoundedCornerShape(12.dp),
+                    )
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !staticExport) { expanded = !expanded },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isOpen) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = block.summary,
+                        color = bodyInk,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (isOpen && block.body.isNotEmpty()) {
+                    if (quoteDepth < 3) {
+                        RichMarkdownView(
+                            markdown = block.body,
+                            isStreaming = isStreaming,
+                            accentColor = accentColor,
+                            bodyInkOverride = bodyInk,
+                            staticExport = staticExport,
+                            quoteDepth = quoteDepth + 1,
+                            workspaceDir = workspaceDir,
+                            onOpenLink = onOpenLink,
+                            onOpenFile = onOpenFile,
+                            onShowToast = onShowToast,
+                        )
+                    } else {
+                        Text(
+                            text = block.body,
+                            color = bodyInk.copy(alpha = 0.88f),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+        }
+        is MarkdownBlock.BulletItem -> {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(IntrinsicSize.Min)
-                    .padding(vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(start = (block.indent * 16 + 4).dp),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(11.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .width(3.dp)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(accentColor.copy(alpha = 0.55f)),
-                )
+                when (block.indent % 3) {
+                    0 -> Box(
+                        modifier = Modifier
+                            .padding(top = 9.dp)
+                            .size(5.5.dp)
+                            .clip(CircleShape)
+                            .background(bodyInk.copy(alpha = 0.85f)),
+                    )
+                    1 -> Box(
+                        modifier = Modifier
+                            .padding(top = 9.dp)
+                            .size(6.dp)
+                            .border(1.25.dp, bodyInk.copy(alpha = 0.85f), CircleShape),
+                    )
+                    else -> Box(
+                        modifier = Modifier
+                            .padding(top = 9.dp)
+                            .size(5.5.dp)
+                            .clip(RoundedCornerShape(1.dp))
+                            .background(bodyInk.copy(alpha = 0.80f)),
+                    )
+                }
                 MathRichText(
                     text = block.text,
-                    inkColor = bodyInk.copy(alpha = 0.84f),
-                    baseFontSizeSp = if (staticExport) 14f else 15.5f,
-                    lineHeight = if (staticExport) 20.sp else 22.sp,
+                    inkColor = bodyInk,
+                    baseFontSizeSp = baseProseSp,
+                    lineHeight = baseLineHeight,
                     interpretMarkdown = true,
                     allowUnclosedTrailing = isStreaming,
                     allowSelection = !isStreaming && !staticExport,
@@ -332,23 +565,28 @@ private fun RichMarkdownBlockItem(
                 )
             }
         }
-        is MarkdownBlock.BulletItem -> {
+        is MarkdownBlock.TaskItem -> {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = (block.indent * 16 + 4).dp),
                 verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(11.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Box(
+                Icon(
+                    imageVector = if (block.checked) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
+                    contentDescription = null,
+                    tint = if (block.checked) accentColor else bodyInk.copy(alpha = 0.55f),
                     modifier = Modifier
-                        .padding(top = 9.dp)
-                        .size(6.dp)
-                        .border(1.25.dp, bodyInk.copy(alpha = 0.85f), CircleShape),
+                        .padding(top = 3.dp)
+                        .size(16.dp),
                 )
                 MathRichText(
                     text = block.text,
-                    inkColor = bodyInk,
+                    inkColor = if (block.checked) bodyInk.copy(alpha = 0.62f) else bodyInk,
+                    style = TextStyle(
+                        textDecoration = if (block.checked) TextDecoration.LineThrough else TextDecoration.None,
+                    ),
                     baseFontSizeSp = baseProseSp,
                     lineHeight = baseLineHeight,
                     interpretMarkdown = true,
@@ -366,7 +604,7 @@ private fun RichMarkdownBlockItem(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 2.dp),
+                    .padding(start = (block.indent * 16 + 2).dp),
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(9.dp),
             ) {
@@ -1239,6 +1477,116 @@ private fun StickyFreezeTableGrid(
                     }
                 }
             }
+        }
+    }
+}
+
+private data class GitHubAlertSpec(
+    val title: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val tint: Color,
+    val body: String,
+)
+
+private fun parseGitHubAlert(text: String): GitHubAlertSpec? {
+    val lines = text.split('\n')
+    val first = lines.firstOrNull()?.trim()?.uppercase() ?: return null
+    val body = lines.drop(1).joinToString("\n").trim()
+    return when (first) {
+        "[!NOTE]" -> GitHubAlertSpec("NOTE", Icons.Outlined.Info, Color(0xFF3B82F6), body)
+        "[!TIP]" -> GitHubAlertSpec("TIP", Icons.Outlined.Lightbulb, Color(0xFF10B981), body)
+        "[!IMPORTANT]" -> GitHubAlertSpec("IMPORTANT", Icons.Outlined.PriorityHigh, Color(0xFF8B5CF6), body)
+        "[!WARNING]" -> GitHubAlertSpec("WARNING", Icons.Outlined.WarningAmber, Color(0xFFF59E0B), body)
+        "[!CAUTION]" -> GitHubAlertSpec("CAUTION", Icons.Outlined.Report, Color(0xFFEF4444), body)
+        else -> null
+    }
+}
+
+private fun resolveLocalMarkdownImageFile(url: String, workspaceDir: File?): File? {
+    val trimmed = url.trim()
+    if (trimmed.isEmpty()) return null
+    if (trimmed.startsWith("file://", ignoreCase = true)) {
+        return runCatching { File(URI(trimmed)) }.getOrNull()?.takeIf { it.exists() && it.isFile }
+    }
+    val cleaned = trimmed.removePrefix("./")
+    if (cleaned.isEmpty() || cleaned.startsWith("/") || cleaned.contains("..")) return null
+    val root = workspaceDir?.canonicalFile ?: return null
+    val candidate = runCatching { File(root, cleaned).canonicalFile }.getOrNull() ?: return null
+    val rootPrefix = root.path.trimEnd(File.separatorChar) + File.separator
+    if (!candidate.path.startsWith(rootPrefix)) return null
+    return candidate.takeIf { it.exists() && it.isFile }
+}
+
+private fun decodeSampledLocalImage(file: File, maxEdge: Int = 1600): Bitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+    var sample = 1
+    while (maxOf(bounds.outWidth / sample, bounds.outHeight / sample) > maxEdge) sample *= 2
+    BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+}.getOrNull()
+
+@Composable
+private fun LocalOrPlaceholderMarkdownImage(
+    alt: String,
+    url: String,
+    workspaceDir: File?,
+    staticExport: Boolean,
+    isDark: Boolean,
+) {
+    val resolvedFile = remember(url, workspaceDir) { resolveLocalMarkdownImageFile(url, workspaceDir) }
+    val bitmap: Bitmap? = if (staticExport) {
+        remember(resolvedFile) { resolvedFile?.let { decodeSampledLocalImage(it) } }
+    } else {
+        val asyncBitmap by produceState<Bitmap?>(initialValue = null, key1 = resolvedFile) {
+            value = resolvedFile?.let { withContext(Dispatchers.IO) { decodeSampledLocalImage(it) } }
+        }
+        asyncBitmap
+    }
+    if (bitmap != null) {
+        val shape = RoundedCornerShape(if (staticExport) 14.dp else 18.dp)
+        Box(
+            modifier = Modifier
+                .widthIn(max = 360.dp)
+                .fillMaxWidth()
+                .clip(shape)
+                .border(
+                    0.75.dp,
+                    if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFF0F172A).copy(alpha = 0.08f),
+                    shape,
+                ),
+        ) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = alt.ifBlank { url },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = if (staticExport) 340.dp else 420.dp),
+                contentScale = ContentScale.FillWidth,
+            )
+        }
+    } else {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (isDark) Color.White.copy(alpha = 0.06f) else Color(0xFFF3F4F6))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Image,
+                contentDescription = null,
+                tint = DswTheme.colors.labelSecondary,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = alt.ifBlank { url },
+                color = DswTheme.colors.labelSecondary,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

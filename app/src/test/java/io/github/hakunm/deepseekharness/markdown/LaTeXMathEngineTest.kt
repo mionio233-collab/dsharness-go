@@ -238,4 +238,75 @@ class LaTeXMathEngineTest {
         assertEquals(2, matrix.rows[0].size)
         assertEquals(2, matrix.rows[1].size)
     }
+
+    @Test
+    fun p1MarkdownParityAndStreamingCursorEquivalence() {
+        val md = """
+            ##### 五级标题
+            ###### 六级标题
+
+            >无空格引用
+            > > 嵌套引用
+
+            > [!NOTE]
+            > ### 提示内标题
+            > - 提示内列表项
+
+            <details>
+            <summary>展开详情</summary>
+            内部 **正文** 与 ${'$'}x^2${'$'}
+            </details>
+
+            - [ ] 待完成任务
+            - [x] 已完成任务
+              * [X] 嵌套完成项
+            + 加号列表项
+              缩进续行文字
+            1. 一级有序
+               1. 二级有序
+            1) 括号有序项
+
+            ~~~python
+            print("tilde")
+            ~~~
+
+            ````markdown
+            ```swift
+            let nested = true
+            ```
+            ````
+
+            - ![图标](https://dsharnessgo.top/assets/app-icon-tile.png)
+
+            ![相对图](demo.png)
+        """.trimIndent()
+
+        val oneShot = MarkdownBlockParser.parse(md, isStreaming = false)
+        assertTrue(oneShot.contains(MarkdownBlock.Heading(5, "五级标题")))
+        assertTrue(oneShot.contains(MarkdownBlock.Heading(6, "六级标题")))
+        assertTrue(oneShot.contains(MarkdownBlock.Blockquote("无空格引用\n> 嵌套引用")))
+        assertTrue(oneShot.contains(MarkdownBlock.Blockquote("[!NOTE]\n### 提示内标题\n- 提示内列表项")))
+        assertTrue(oneShot.contains(MarkdownBlock.Details("展开详情", "内部 **正文** 与 \$x^2\$")))
+        assertTrue(oneShot.contains(MarkdownBlock.TaskItem(0, false, "待完成任务")))
+        assertTrue(oneShot.contains(MarkdownBlock.TaskItem(0, true, "已完成任务")))
+        assertTrue(oneShot.contains(MarkdownBlock.TaskItem(1, true, "嵌套完成项")))
+        assertTrue(oneShot.contains(MarkdownBlock.BulletItem(0, "加号列表项\n缩进续行文字")))
+        assertTrue(oneShot.contains(MarkdownBlock.NumberedItem("1.", "一级有序", indent = 0)))
+        assertTrue(oneShot.contains(MarkdownBlock.NumberedItem("1.", "二级有序", indent = 1)))
+        assertTrue(oneShot.contains(MarkdownBlock.NumberedItem("1)", "括号有序项", indent = 0)))
+        assertTrue(oneShot.contains(MarkdownBlock.Code("python", "print(\"tilde\")")))
+        assertTrue(oneShot.contains(MarkdownBlock.Code("markdown", "```swift\nlet nested = true\n```")))
+        assertTrue(oneShot.contains(MarkdownBlock.Image("图标", "https://dsharnessgo.top/assets/app-icon-tile.png")))
+        assertFalse(oneShot.contains(MarkdownBlock.Prose("-")))
+        assertTrue(oneShot.contains(MarkdownBlock.Image("相对图", "demo.png")))
+
+        val cursor = MarkdownBlockParser.StreamingCursor()
+        var pos = 0
+        while (pos < md.length) {
+            val next = minOf(md.length, pos + 9)
+            cursor.update(md.substring(0, next), isStreaming = next < md.length)
+            pos = next
+        }
+        assertEquals(oneShot, cursor.update(md, isStreaming = false))
+    }
 }

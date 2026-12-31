@@ -26,6 +26,21 @@ public final class AppleKeychainStore: SecretStorage, @unchecked Sendable {
             merged[k] = v
         }
         self.memoryCache = merged
+        #if !targetEnvironment(simulator)
+        // Auto-migrate sandbox fallback secrets into Apple Keychain when missing in Keychain;
+        // never overwrite a newer Keychain value with a stale sandbox copy.
+        for (account, secret) in merged where !secret.isEmpty {
+            if let existing = loadKeychainOnly(account: account), !existing.isEmpty {
+                memoryCache[account] = existing
+                removeSandbox(account: account, service: service)
+                if service != Self.legacyService {
+                    removeSandbox(account: account, service: Self.legacyService)
+                }
+            } else {
+                try? save(secret: secret, account: account)
+            }
+        }
+        #endif
     }
 
     public func save(secret: String, account: String) throws {
@@ -47,6 +62,9 @@ public final class AppleKeychainStore: SecretStorage, @unchecked Sendable {
         if status == errSecSuccess, loadKeychainOnly(account: account) == secret {
             lock.withLock { memoryCache[account] = secret }
             removeSandbox(account: account, service: service)
+            if service != Self.legacyService {
+                removeSandbox(account: account, service: Self.legacyService)
+            }
             return
         }
         // Any Keychain error (e.g. -34018 unsigned ad-hoc build) or failed readback: persist safely in sandbox file.
@@ -78,6 +96,9 @@ public final class AppleKeychainStore: SecretStorage, @unchecked Sendable {
         #endif
 
         if let disk = loadSandbox(account: account), !disk.isEmpty {
+            #if !targetEnvironment(simulator)
+            try? save(secret: disk, account: account)
+            #endif
             lock.lock()
             memoryCache[account] = disk
             lock.unlock()

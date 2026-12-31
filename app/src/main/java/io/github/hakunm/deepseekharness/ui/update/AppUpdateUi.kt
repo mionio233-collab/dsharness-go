@@ -78,8 +78,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.mikepenz.markdown.m3.Markdown
-import com.mikepenz.markdown.m3.markdownTypography
+import io.github.hakunm.deepseekharness.ui.markdown.RichMarkdownView
 import io.github.hakunm.deepseekharness.BuildConfig
 import io.github.hakunm.deepseekharness.R
 import io.github.hakunm.deepseekharness.shared.design.GlassTier
@@ -298,26 +297,9 @@ internal fun DshUpdateBottomSheet(
                             fontWeight = FontWeight.SemiBold,
                             color = DswTheme.colors.labelSecondary,
                         )
-                        Markdown(
-                            content = release.notes,
-                            typography = markdownTypography(
-                                text = MaterialTheme.typography.bodySmall.copy(
-                                    color = DswTheme.colors.labelPrimary,
-                                    fontSize = 13.sp,
-                                    lineHeight = 20.sp,
-                                ),
-                                paragraph = MaterialTheme.typography.bodySmall.copy(
-                                    color = DswTheme.colors.labelPrimary,
-                                    fontSize = 13.sp,
-                                    lineHeight = 20.sp,
-                                ),
-                                bullet = MaterialTheme.typography.bodySmall.copy(
-                                    color = DswTheme.colors.labelPrimary,
-                                    fontSize = 13.sp,
-                                    lineHeight = 20.sp,
-                                ),
-                                code = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            ),
+                        RichMarkdownView(
+                            markdown = release.notes,
+                            bodyInkOverride = DswTheme.colors.labelPrimary,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }

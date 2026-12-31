@@ -22,9 +22,10 @@ public enum MarkdownBlock: Equatable, Sendable {
     case prose(String)
     case heading(Int, String)
     case blockquote(String)
+    case details(summary: String, body: String)
     case bulletItem(Int, String)
     case taskItem(Int, Bool, String)
-    case numberedItem(String, String)
+    case numberedItem(Int, String, String)
     case mathBlock(String)
     case image(String, String)
     case code(String, String)
@@ -36,9 +37,10 @@ public enum MarkdownBlock: Equatable, Sendable {
         case .prose: return "p"
         case let .heading(lvl, _): return "h\(lvl)"
         case .blockquote: return "bq"
+        case .details: return "det"
         case let .bulletItem(indent, _): return "ul\(indent)"
         case let .taskItem(indent, _, _): return "chk\(indent)"
-        case .numberedItem: return "ol"
+        case let .numberedItem(indent, _, _): return "ol\(indent)"
         case .mathBlock: return "math"
         case .image: return "img"
         case .code: return "code"
@@ -879,8 +881,8 @@ public enum MathMarkdownParser {
 
 public enum MarkdownBlockParser {
     private static let imageRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"!\[([^\]]*)\]\(((?:https?://|data:image/|file://)[^\s)]+)\)"#,
-        options: []
+        pattern: #"!\[([^\]]*)\]\(((?:https?://|data:image/|file://)[^\s)]+|(?:\./)?[^\s)]+\.(?:png|jpe?g|webp|gif|svg))\)"#,
+        options: [.caseInsensitive]
     )
 
     public static func parse(_ raw: String, isStreaming: Bool = false) -> [MarkdownBlock] {
@@ -899,10 +901,12 @@ public enum MarkdownBlockParser {
             case normal
             case codeFence(lang: String, fenceChar: Character, fenceCount: Int, body: String, hasLines: Bool)
             case multilineMath(closingToken: String, rawLines: [String], collectedBody: String, hasCollected: Bool)
+            case details(rawLines: [String], collectedBody: String, hasCollected: Bool)
         }
 
         private var committedBlocks: [MarkdownBlock] = []
         private var mode: Mode = .normal
+        private var canContinueLastListItem: Bool = false
 
         // Open normal-mode accumulators
         private var proseBuffer: String = ""
@@ -924,6 +928,7 @@ public enum MarkdownBlockParser {
         public mutating func reset() {
             committedBlocks.removeAll(keepingCapacity: true)
             mode = .normal
+            canContinueLastListItem = false
             proseBuffer = ""
             proseMayContainDisplayMath = false
             blockquoteLines = nil
@@ -1088,17 +1093,32 @@ public enum MarkdownBlockParser {
                 }
                 return
 
+            case .details(var rawLines, var collectedBody, var hasCollected):
+                if let closeRange = line.range(of: "</details>", options: .caseInsensitive) {
+                    let before = String(line[..<closeRange.lowerBound])
+                    if !before.trimmingCharacters(in: .whitespaces).isEmpty {
+                        if hasCollected { collectedBody.append("\n") }
+                        collectedBody.append(before)
+                    }
+                    committedBlocks.append(MarkdownBlockParser.makeDetailsBlock(from: collectedBody))
+                    mode = .normal
+                } else {
+                    rawLines.append(line)
+                    if hasCollected { collectedBody.append("\n") }
+                    collectedBody.append(line)
+                    hasCollected = true
+                    mode = .details(rawLines: rawLines, collectedBody: collectedBody, hasCollected: hasCollected)
+                }
+                return
+
             case .normal:
                 break
             }
 
             // Continue or close active blockquote
             if blockquoteLines != nil {
-                if trimmed.hasPrefix("> ") {
-                    blockquoteLines?.append(String(trimmed.dropFirst(2)))
-                    return
-                } else if trimmed == ">" {
-                    blockquoteLines?.append("")
+                if let quoteBody = MarkdownBlockParser.parseBlockquoteLine(trimmed) {
+                    blockquoteLines?.append(quoteBody)
                     return
                 } else {
                     flushBlockquoteIntoCommitted()
@@ -1139,19 +1159,40 @@ public enum MarkdownBlockParser {
 
             // 0. Blank line
             if trimmed.isEmpty {
+                canContinueLastListItem = false
                 flushProseIntoCommitted()
                 return
             }
 
             // 1. Fenced code block open (``` or ~~~, 3+ fence chars)
             if let fence = MarkdownBlockParser.fenceOpening(of: trimmed) {
+                canContinueLastListItem = false
                 flushProseIntoCommitted()
                 mode = .codeFence(lang: fence.lang, fenceChar: fence.char, fenceCount: fence.count, body: "", hasLines: false)
                 return
             }
 
+            // 1b. HTML <details> collapsible block
+            if let afterOpen = MarkdownBlockParser.detailsOpeningRemainder(trimmed) {
+                canContinueLastListItem = false
+                flushProseIntoCommitted()
+                if let closeRange = afterOpen.range(of: "</details>", options: .caseInsensitive) {
+                    let body = String(afterOpen[..<closeRange.lowerBound])
+                    committedBlocks.append(MarkdownBlockParser.makeDetailsBlock(from: body))
+                    return
+                }
+                let firstTrim = afterOpen.trimmingCharacters(in: .whitespaces)
+                mode = .details(
+                    rawLines: [line],
+                    collectedBody: firstTrim.isEmpty ? "" : afterOpen,
+                    hasCollected: !firstTrim.isEmpty
+                )
+                return
+            }
+
             // 2. Display math starting with `$$`
             if trimmed.hasPrefix("$$"), MarkdownBlockParser.startsDisplayBlock(trimmed) {
+                canContinueLastListItem = false
                 let afterOpen = String(trimmed.dropFirst(2))
                 if afterOpen.hasSuffix("$$") && afterOpen.count >= 2 {
                     let body = String(afterOpen.dropLast(2)).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1174,6 +1215,7 @@ public enum MarkdownBlockParser {
 
             // 3. Display math starting with `\[`
             if trimmed.hasPrefix("\\[") {
+                canContinueLastListItem = false
                 let afterOpen = String(trimmed.dropFirst(2))
                 if afterOpen.hasSuffix("\\]") && afterOpen.count >= 2 {
                     let body = String(afterOpen.dropLast(2)).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1196,16 +1238,61 @@ public enum MarkdownBlockParser {
 
             // 4. Horizontal rule
             if MarkdownBlockParser.isHorizontalRule(trimmed) {
+                canContinueLastListItem = false
                 flushProseIntoCommitted()
                 committedBlocks.append(.divider)
                 return
             }
 
-            // 5. Markdown inline/standalone images
+            // 5. Headings (`#` through `######`)
+            if let (lvl, text) = MarkdownBlockParser.parseHeading(trimmed) {
+                canContinueLastListItem = false
+                flushProseIntoCommitted()
+                committedBlocks.append(.heading(lvl, text))
+                return
+            }
+
+            // 6. Blockquote (`> ...` or `>text` or `>`)
+            if let quoteBody = MarkdownBlockParser.parseBlockquoteLine(trimmed) {
+                canContinueLastListItem = false
+                flushProseIntoCommitted()
+                blockquoteLines = [quoteBody]
+                return
+            }
+
+            // 7. Task list & bullet list (`- [ ]`, `- [x]`, `- `, `* `, `+ `, `• `, `◦ `)
+            if let listBlock = MarkdownBlockParser.parseListLine(line, trimmed: trimmed) {
+                flushProseIntoCommitted()
+                if case let .bulletItem(_, content) = listBlock,
+                   let img = MarkdownBlockParser.extractSingleImage(from: content) {
+                    committedBlocks.append(.image(img.alt, img.url))
+                    canContinueLastListItem = false
+                } else {
+                    committedBlocks.append(listBlock)
+                    canContinueLastListItem = true
+                }
+                return
+            }
+
+            // 8. Numbered list (`1. ` or `1) `, preserving leading indent)
+            if let ordered = MarkdownBlockParser.parseOrderedListLine(line, trimmed: trimmed) {
+                flushProseIntoCommitted()
+                if let img = MarkdownBlockParser.extractSingleImage(from: ordered.content) {
+                    committedBlocks.append(.image(img.alt, img.url))
+                    canContinueLastListItem = false
+                } else {
+                    committedBlocks.append(.numberedItem(ordered.indent, ordered.marker, ordered.content))
+                    canContinueLastListItem = true
+                }
+                return
+            }
+
+            // 9. Markdown inline/standalone images
             if trimmed.contains("![") && trimmed.contains("]("), let imgRegex = MarkdownBlockParser.imageRegex {
                 let nsRange = NSRange(line.startIndex..<line.endIndex, in: line)
                 let matches = imgRegex.matches(in: line, range: nsRange)
                 if !matches.isEmpty {
+                    canContinueLastListItem = false
                     flushProseIntoCommitted()
                     var cursor = line.startIndex
                     for m in matches {
@@ -1229,47 +1316,22 @@ public enum MarkdownBlockParser {
                 }
             }
 
-            // 6. Headings (`#` through `######`)
-            if let (lvl, text) = MarkdownBlockParser.parseHeading(trimmed) {
-                flushProseIntoCommitted()
-                committedBlocks.append(.heading(lvl, text))
-                return
-            }
-
-            // 7. Blockquote
-            if trimmed.hasPrefix("> ") || trimmed == ">" {
-                flushProseIntoCommitted()
-                blockquoteLines = [trimmed.hasPrefix("> ") ? String(trimmed.dropFirst(2)) : ""]
-                return
-            }
-
-            // 8. Task list & bullet list (`- [ ]`, `- [x]`, `- `, `* `, `+ `, `• `, `◦ `)
-            if let listBlock = MarkdownBlockParser.parseListLine(line, trimmed: trimmed) {
-                flushProseIntoCommitted()
-                committedBlocks.append(listBlock)
-                return
-            }
-
-            // 9. Numbered list
-            if let dotRange = trimmed.range(of: ". "),
-               dotRange.lowerBound > trimmed.startIndex,
-               trimmed.distance(from: trimmed.startIndex, to: dotRange.lowerBound) <= 3,
-               trimmed[trimmed.startIndex..<dotRange.lowerBound].allSatisfy(\.isNumber) {
-                flushProseIntoCommitted()
-                let marker = String(trimmed[trimmed.startIndex..<dotRange.lowerBound]) + "."
-                let content = String(trimmed[dotRange.upperBound...]).trimmingCharacters(in: .whitespaces)
-                if !content.isEmpty {
-                    committedBlocks.append(.numberedItem(marker, content))
-                }
-                return
-            }
-
             // 10. Potential pipe table header (with or without outer pipes, confirmed by next separator line)
             if MarkdownBlockParser.looksLikePipeTableRow(trimmed) {
+                canContinueLastListItem = false
                 pendingPipeHeaderLine = line
                 return
             }
 
+            // 11. Indented multi-line continuation of the preceding list item
+            if canContinueLastListItem,
+               proseBuffer.isEmpty,
+               MarkdownBlockParser.hasListContinuationIndent(line),
+               MarkdownBlockParser.appendContinuation(trimmed, toLastListItemIn: &committedBlocks) {
+                return
+            }
+
+            canContinueLastListItem = false
             // Default: prose line
             appendProseLine(line)
         }
@@ -1304,6 +1366,9 @@ public enum MarkdownBlockParser {
                     // Match one-shot `parseLines(..., isStreaming: false)` 100% identically when `$$`/`\[` was never closed.
                     copy.committedBlocks.append(contentsOf: MarkdownBlockParser.parseLines(rawLines, isStreaming: false))
                 }
+
+            case let .details(_, collectedBody, _):
+                copy.committedBlocks.append(MarkdownBlockParser.makeDetailsBlock(from: collectedBody))
 
             case .normal:
                 copy.flushBlockquoteIntoCommitted()
@@ -1390,6 +1455,7 @@ public enum MarkdownBlockParser {
     private static func parseLines(_ lines: [String], isStreaming: Bool) -> [MarkdownBlock] {
         var blocks: [MarkdownBlock] = []
         var proseBuf: [String] = []
+        var canContinueLastListItem = false
         var i = 0
 
         func flushProse() {
@@ -1405,6 +1471,7 @@ public enum MarkdownBlockParser {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
 
             if trimmed.isEmpty {
+                canContinueLastListItem = false
                 flushProse()
                 i += 1
                 continue
@@ -1412,6 +1479,7 @@ public enum MarkdownBlockParser {
 
             // 1. Fenced code block (``` or ~~~, 3+ fence chars), with ```math rendered as display math block
             if let fence = fenceOpening(of: trimmed) {
+                canContinueLastListItem = false
                 flushProse()
                 var codeLines: [String] = []
                 i += 1
@@ -1435,8 +1503,41 @@ public enum MarkdownBlockParser {
                 continue
             }
 
+            // 1b. HTML <details> collapsible block
+            if let afterOpen = detailsOpeningRemainder(trimmed) {
+                canContinueLastListItem = false
+                flushProse()
+                if let closeRange = afterOpen.range(of: "</details>", options: .caseInsensitive) {
+                    let body = String(afterOpen[..<closeRange.lowerBound])
+                    blocks.append(makeDetailsBlock(from: body))
+                    i += 1
+                    continue
+                }
+                var collected: [String] = []
+                if !afterOpen.trimmingCharacters(in: .whitespaces).isEmpty {
+                    collected.append(afterOpen)
+                }
+                i += 1
+                while i < lines.count {
+                    let cur = lines[i]
+                    if let closeRange = cur.range(of: "</details>", options: .caseInsensitive) {
+                        let before = String(cur[..<closeRange.lowerBound])
+                        if !before.trimmingCharacters(in: .whitespaces).isEmpty {
+                            collected.append(before)
+                        }
+                        i += 1
+                        break
+                    }
+                    collected.append(cur)
+                    i += 1
+                }
+                blocks.append(makeDetailsBlock(from: collected.joined(separator: "\n")))
+                continue
+            }
+
             // 2. Display math block starting with `$$`
             if trimmed.hasPrefix("$$"), MarkdownBlockParser.startsDisplayBlock(trimmed) {
+                canContinueLastListItem = false
                 let afterOpen = String(trimmed.dropFirst(2))
                 // Single-line `$$ ... $$`
                 if afterOpen.hasSuffix("$$") && afterOpen.count >= 2 {
@@ -1467,6 +1568,7 @@ public enum MarkdownBlockParser {
 
             // 3. Display math block starting with `\[`
             if trimmed.hasPrefix("\\[") {
+                canContinueLastListItem = false
                 let afterOpen = String(trimmed.dropFirst(2))
                 if afterOpen.hasSuffix("\\]") && afterOpen.count >= 2 {
                     let body = String(afterOpen.dropLast(2)).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1495,17 +1597,79 @@ public enum MarkdownBlockParser {
 
             // 4. Horizontal rule (`---`, `***`, `___`)
             if isHorizontalRule(trimmed) {
+                canContinueLastListItem = false
                 flushProse()
                 blocks.append(.divider)
                 i += 1
                 continue
             }
 
-            // 5. Markdown inline/standalone images
+            // 5. Headings (`#` through `######`)
+            if let (lvl, text) = parseHeading(trimmed) {
+                canContinueLastListItem = false
+                flushProse()
+                blocks.append(.heading(lvl, text))
+                i += 1
+                continue
+            }
+
+            // 6. Blockquote (`> ...`, `>text`, `>`)
+            if let firstQuote = parseBlockquoteLine(trimmed) {
+                canContinueLastListItem = false
+                flushProse()
+                var quoteLines: [String] = [firstQuote]
+                i += 1
+                while i < lines.count {
+                    let qt = lines[i].trimmingCharacters(in: .whitespaces)
+                    if let body = parseBlockquoteLine(qt) {
+                        quoteLines.append(body)
+                        i += 1
+                    } else {
+                        break
+                    }
+                }
+                let joined = quoteLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !joined.isEmpty {
+                    blocks.append(.blockquote(joined))
+                }
+                continue
+            }
+
+            // 7. Task list & bullet list items (`- [ ]`, `- [x]`, `- `, `* `, `+ `, `• `, `◦ `)
+            if let listBlock = parseListLine(line, trimmed: trimmed) {
+                flushProse()
+                if case let .bulletItem(_, content) = listBlock,
+                   let img = extractSingleImage(from: content) {
+                    blocks.append(.image(img.alt, img.url))
+                    canContinueLastListItem = false
+                } else {
+                    blocks.append(listBlock)
+                    canContinueLastListItem = true
+                }
+                i += 1
+                continue
+            }
+
+            // 8. Numbered list items (`1. ` or `1) `, preserving indent)
+            if let ordered = parseOrderedListLine(line, trimmed: trimmed) {
+                flushProse()
+                if let img = extractSingleImage(from: ordered.content) {
+                    blocks.append(.image(img.alt, img.url))
+                    canContinueLastListItem = false
+                } else {
+                    blocks.append(.numberedItem(ordered.indent, ordered.marker, ordered.content))
+                    canContinueLastListItem = true
+                }
+                i += 1
+                continue
+            }
+
+            // 9. Markdown inline/standalone images
             if trimmed.contains("![") && trimmed.contains("]("), let imgRegex = Self.imageRegex {
                 let nsRange = NSRange(line.startIndex..<line.endIndex, in: line)
                 let matches = imgRegex.matches(in: line, range: nsRange)
                 if !matches.isEmpty {
+                    canContinueLastListItem = false
                     flushProse()
                     var cursor = line.startIndex
                     for m in matches {
@@ -1530,64 +1694,11 @@ public enum MarkdownBlockParser {
                 }
             }
 
-            // 6. Headings (`#` through `######`)
-            if let (lvl, text) = parseHeading(trimmed) {
-                flushProse()
-                blocks.append(.heading(lvl, text))
-                i += 1
-                continue
-            }
-
-            // 7. Blockquote (`> ...`)
-            if trimmed.hasPrefix("> ") || trimmed == ">" {
-                flushProse()
-                var quoteLines: [String] = []
-                while i < lines.count {
-                    let qt = lines[i].trimmingCharacters(in: .whitespaces)
-                    if qt.hasPrefix("> ") {
-                        quoteLines.append(String(qt.dropFirst(2)))
-                        i += 1
-                    } else if qt == ">" {
-                        quoteLines.append("")
-                        i += 1
-                    } else {
-                        break
-                    }
-                }
-                let joined = quoteLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-                if !joined.isEmpty {
-                    blocks.append(.blockquote(joined))
-                }
-                continue
-            }
-
-            // 8. Task list & bullet list items (`- [ ]`, `- [x]`, `- `, `* `, `+ `, `• `, `◦ `)
-            if let listBlock = parseListLine(line, trimmed: trimmed) {
-                flushProse()
-                blocks.append(listBlock)
-                i += 1
-                continue
-            }
-
-            // 9. Numbered list items (`1. `, `2. `, `10. `)
-            if let dotRange = trimmed.range(of: ". "),
-               dotRange.lowerBound > trimmed.startIndex,
-               trimmed.distance(from: trimmed.startIndex, to: dotRange.lowerBound) <= 3,
-               trimmed[trimmed.startIndex..<dotRange.lowerBound].allSatisfy(\.isNumber) {
-                flushProse()
-                let marker = String(trimmed[trimmed.startIndex..<dotRange.lowerBound]) + "."
-                let content = String(trimmed[dotRange.upperBound...]).trimmingCharacters(in: .whitespaces)
-                if !content.isEmpty {
-                    blocks.append(.numberedItem(marker, content))
-                }
-                i += 1
-                continue
-            }
-
             // 10. Markdown pipe table (supports outer pipes or bare `A | B`, short separators `|--|--|`, and preserves `|` inside `$|x|$` & `` `a|b` ``)
             if looksLikePipeTableRow(trimmed),
                i + 1 < lines.count,
                isTableSeparatorRow(lines[i + 1].trimmingCharacters(in: .whitespaces)) {
+                canContinueLastListItem = false
                 flushProse()
                 let sepCells = splitTableRowCells(lines[i + 1].trimmingCharacters(in: .whitespaces))
                 let alignments = MarkdownTableFormatting.parseSeparatorAlignments(sepCells)
@@ -1607,6 +1718,16 @@ public enum MarkdownBlockParser {
                 continue
             }
 
+            // 11. Indented multi-line continuation of the preceding list item
+            if canContinueLastListItem,
+               proseBuf.isEmpty,
+               hasListContinuationIndent(line),
+               appendContinuation(trimmed, toLastListItemIn: &blocks) {
+                i += 1
+                continue
+            }
+
+            canContinueLastListItem = false
             proseBuf.append(line)
             i += 1
         }
@@ -1641,18 +1762,109 @@ public enum MarkdownBlockParser {
         return text.isEmpty ? nil : (hashes, text)
     }
 
+    fileprivate static func parseBlockquoteLine(_ trimmed: String) -> String? {
+        guard trimmed.hasPrefix(">") else { return nil }
+        let rest = trimmed.dropFirst()
+        if rest.first == " " {
+            return String(rest.dropFirst())
+        }
+        return String(rest)
+    }
+
+    fileprivate static func detailsOpeningRemainder(_ trimmed: String) -> String? {
+        let lower = trimmed.lowercased()
+        guard lower.hasPrefix("<details") else { return nil }
+        let afterTag = lower.dropFirst("<details".count)
+        guard afterTag.first == ">" || afterTag.first == " " else { return nil }
+        guard let gt = trimmed.firstIndex(of: ">") else { return nil }
+        return String(trimmed[trimmed.index(after: gt)...])
+    }
+
+    fileprivate static func makeDetailsBlock(from rawBody: String) -> MarkdownBlock {
+        let trimmed = rawBody.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let openStart = trimmed.range(of: "<summary>", options: .caseInsensitive),
+           let closeEnd = trimmed.range(of: "</summary>", options: .caseInsensitive, range: openStart.upperBound..<trimmed.endIndex) {
+            let summary = String(trimmed[openStart.upperBound..<closeEnd.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let before = String(trimmed[..<openStart.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let after = String(trimmed[closeEnd.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let body = [before, after].filter { !$0.isEmpty }.joined(separator: "\n")
+            return .details(summary: summary.isEmpty ? "详情" : summary, body: body)
+        }
+        return .details(summary: "详情", body: trimmed)
+    }
+
+    fileprivate static func leadingIndentUnits(_ line: String) -> Int {
+        var units = 0
+        for ch in line {
+            if ch == " " { units += 1 }
+            else if ch == "\t" { units += 2 }
+            else { break }
+        }
+        return units
+    }
+
+    fileprivate static func hasListContinuationIndent(_ line: String) -> Bool {
+        leadingIndentUnits(line) >= 2
+    }
+
+    @discardableResult
+    fileprivate static func appendContinuation(_ trimmed: String, toLastListItemIn blocks: inout [MarkdownBlock]) -> Bool {
+        guard !blocks.isEmpty else { return false }
+        switch blocks[blocks.count - 1] {
+        case let .bulletItem(indent, text):
+            blocks[blocks.count - 1] = .bulletItem(indent, text + "\n" + trimmed)
+            return true
+        case let .taskItem(indent, checked, text):
+            blocks[blocks.count - 1] = .taskItem(indent, checked, text + "\n" + trimmed)
+            return true
+        case let .numberedItem(indent, marker, text):
+            blocks[blocks.count - 1] = .numberedItem(indent, marker, text + "\n" + trimmed)
+            return true
+        default:
+            return false
+        }
+    }
+
+    fileprivate static func extractSingleImage(from text: String) -> (alt: String, url: String)? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard trimmed.hasPrefix("!["), trimmed.hasSuffix(")"), let imgRegex = Self.imageRegex else { return nil }
+        let nsRange = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+        let matches = imgRegex.matches(in: trimmed, range: nsRange)
+        guard matches.count == 1, let m = matches.first, m.range.location == 0, m.range.length == nsRange.length,
+              let altRange = Range(m.range(at: 1), in: trimmed),
+              let urlRange = Range(m.range(at: 2), in: trimmed) else {
+            return nil
+        }
+        return (
+            String(trimmed[altRange]).trimmingCharacters(in: .whitespacesAndNewlines),
+            String(trimmed[urlRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+    }
+
+    fileprivate static func parseOrderedListLine(_ line: String, trimmed: String) -> (indent: Int, marker: String, content: String)? {
+        let digits = trimmed.prefix(while: \.isNumber)
+        guard !digits.isEmpty, digits.count <= 3 else { return nil }
+        let rest = trimmed.dropFirst(digits.count)
+        let delim: Character
+        if rest.hasPrefix(". ") {
+            delim = "."
+        } else if rest.hasPrefix(") ") {
+            delim = ")"
+        } else {
+            return nil
+        }
+        let content = String(rest.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+        guard !content.isEmpty else { return nil }
+        let indent = min(4, leadingIndentUnits(line) / 2)
+        return (indent, "\(digits)\(delim)", content)
+    }
+
     fileprivate static func parseListLine(_ line: String, trimmed: String) -> MarkdownBlock? {
         guard trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ")
             || trimmed.hasPrefix("• ") || trimmed.hasPrefix("◦ ") else {
             return nil
         }
-        var leadingUnits = 0
-        for ch in line {
-            if ch == " " { leadingUnits += 1 }
-            else if ch == "\t" { leadingUnits += 2 }
-            else { break }
-        }
-        let indent = min(2, leadingUnits / 2)
+        let indent = min(4, leadingIndentUnits(line) / 2)
         let afterMarker = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
         guard !afterMarker.isEmpty else { return nil }
         if afterMarker.hasPrefix("[ ] ") {
