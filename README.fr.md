@@ -3,8 +3,8 @@
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/fr/dark.webp">
-  <img src="assets/readme/fr/hero.webp" width="100%" alt="DSHarness Go sur iPhone, affichant l’écran d’accueil de discussion en français et la galerie de plugins">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/en/dark.webp">
+  <img src="assets/readme/en/hero.webp" width="100%" alt="DSHarness Go sur iPhone, affichant l’écran d’accueil de discussion en français et la galerie de plugins">
 </picture>
 
 <h1 align="center">DSHarness Go</h1>
@@ -32,7 +32,7 @@
 ## Voix en direct
 
 <p align="center">
-  <img src="assets/readme/fr/voice.webp" width="100%" alt="Réglages Voix en direct et timbres, packs vocaux neuronaux locaux et galerie de voix sur iPhone">
+  <img src="assets/readme/en/voice.webp" width="100%" alt="Réglages Voix en direct et timbres, packs vocaux neuronaux locaux et galerie de voix sur iPhone">
 </p>
 
 Touchez l’onde sonore dans **Discussion**. Demandez « Samedi est-il un bon jour pour une randonnée ? ». Pendant la réponse, interrompez naturellement : « Finalement dimanche matin, près du métro. » L’application cesse de parler pour écouter votre nouvelle demande. Pour dicter, maintenez le micro appuyé et glissez vers le haut pour annuler.
@@ -45,9 +45,9 @@ Touchez l’onde sonore dans **Discussion**. Demandez « Samedi est-il un bon jo
 ### Météo, lieux et itinéraires en direct
 
 <p align="center">
-  <a href="assets/readme/fr/live-weather.webp"><img src="assets/readme/fr/live-weather.webp" width="31%" alt="Carte météo en direct avec température actuelle, probabilité de pluie et prévisions horaires"></a>
-  <a href="assets/readme/fr/live-places.webp"><img src="assets/readme/fr/live-places.webp" width="31%" alt="Recommandations de cafés à Shanghai avec aperçus cartographiques"></a>
-  <a href="assets/readme/fr/live-address.webp"><img src="assets/readme/fr/live-address.webp" width="31%" alt="Adresse postale, applications de cartes et bouton Copier l’adresse sur iPhone"></a>
+  <a href="assets/readme/en/live-weather.webp"><img src="assets/readme/en/live-weather.webp" width="31%" alt="Carte météo en direct avec température actuelle, probabilité de pluie et prévisions horaires"></a>
+  <a href="assets/readme/en/live-places.webp"><img src="assets/readme/en/live-places.webp" width="31%" alt="Recommandations de cafés à Shanghai avec aperçus cartographiques"></a>
+  <a href="assets/readme/en/live-address.webp"><img src="assets/readme/en/live-address.webp" width="31%" alt="Adresse postale, applications de cartes et bouton Copier l’adresse sur iPhone"></a>
 </p>
 
 **Consultez la météo.** Demandez la météo pour afficher les conditions actuelles, minimales/maximales et prévisions heure par heure en basculant entre **Temp.**, **Pluie** et **Vent**.
@@ -71,9 +71,9 @@ Dans **Réglages → Voix en direct et timbres**, choisissez Hugging Face ou un 
 <summary><b>Captures des réglages vocaux sur iPhone, latence et contrôle d’écho</b></summary>
 
 <p align="center">
-  <img src="assets/readme/fr/voices.webp" width="31%" alt="Packs vocaux neuronaux locaux sur iPhone">
-  <img src="assets/readme/fr/tones1.webp" width="31%" alt="Galerie de voix et réglage du ton conversationnel sur iPhone">
-  <img src="assets/readme/fr/tones2.webp" width="31%" alt="Débit, synchronisation texte-audio, sons discrets et sensibilité d’interruption sur iPhone">
+  <img src="assets/readme/en/voices.webp" width="31%" alt="Packs vocaux neuronaux locaux sur iPhone">
+  <img src="assets/readme/en/tones1.webp" width="31%" alt="Galerie de voix et réglage du ton conversationnel sur iPhone">
+  <img src="assets/readme/en/tones2.webp" width="31%" alt="Débit, synchronisation texte-audio, sons discrets et sensibilité d’interruption sur iPhone">
 </p>
 
 - **Détection de fin de phrase** ramenée de 0,88 s à 0,52 s, et jusqu’à 0,34 s après une ponctuation finale. OmniVoice préchauffe Metal pour réduire l’attente avant la première syllabe (indépendamment du temps de réponse du modèle).
@@ -88,7 +88,7 @@ Dans **Réglages → Voix en direct et timbres**, choisissez Hugging Face ou un 
 ## Symboles mathématiques et LaTeX
 
 <p align="center">
-  <img src="assets/readme/fr/math.webp" width="100%" alt="Aperçu en direct de l’intégrale gaussienne et validation en pièce jointe sur iPhone">
+  <img src="assets/readme/en/math.webp" width="100%" alt="Aperçu en direct de l’intégrale gaussienne et validation en pièce jointe sur iPhone">
 </p>
 
 1. **Saisir ou coller.** Touchez `ƒx` pour insérer fractions, racines, exposants, indices, intégrales, sommes, limites et fonctions par morceaux. Insérez `±`, `α`, `π`, `≤`, `≥` et `→` directement ou collez un bloc LaTeX.
@@ -108,7 +108,7 @@ Le nouvel analyseur reconnaît le LaTeX multiligne brut et évite de confondre l
 ## Cinq niveaux de réflexion et curseur étoilé
 
 <p align="center">
-  <a href="assets/readme/fr/reason.webp"><img src="assets/readme/fr/reason.webp" width="100%" alt="Panneau Niveau de réflexion sur Élevé avec Accélération éclair activée sur iPhone"></a>
+  <a href="assets/readme/en/reason.webp"><img src="assets/readme/en/reason.webp" width="100%" alt="Panneau Niveau de réflexion sur Élevé avec Accélération éclair activée sur iPhone"></a>
 </p>
 
 Touchez le nom du modèle et ouvrez **Niveau de réflexion**. Glissez entre **Désact., Faible, Moyen, Élevé et Ultra** : optez pour un niveau bas pour une reformulation rapide et glissez vers la droite pour une démonstration en plusieurs étapes.
@@ -119,9 +119,9 @@ Choisissez **Ultra** ou activez l’**éclair** (**Accélération éclair**) pou
 <summary><b>Comparer le menu des modèles, le curseur standard et l’effet étoilé sur iPhone</b></summary>
 
 <p align="center">
-  <a href="assets/readme/fr/models.webp"><img src="assets/readme/fr/models.webp" width="31%" alt="Accès au Niveau de réflexion dans le menu des modèles"></a>
-  <a href="assets/readme/fr/standard.webp"><img src="assets/readme/fr/standard.webp" width="31%" alt="Niveau Élevé sans Accélération éclair"></a>
-  <a href="assets/readme/fr/stars.webp"><img src="assets/readme/fr/stars.webp" width="31%" alt="Niveau Élevé avec Accélération éclair"></a>
+  <a href="assets/readme/en/models.webp"><img src="assets/readme/en/models.webp" width="31%" alt="Accès au Niveau de réflexion dans le menu des modèles"></a>
+  <a href="assets/readme/en/standard.webp"><img src="assets/readme/en/standard.webp" width="31%" alt="Niveau Élevé sans Accélération éclair"></a>
+  <a href="assets/readme/en/stars.webp"><img src="assets/readme/en/stars.webp" width="31%" alt="Niveau Élevé avec Accélération éclair"></a>
 </p>
 
 </details>
@@ -131,7 +131,7 @@ Choisissez **Ultra** ou activez l’**éclair** (**Accélération éclair**) pou
 ## Connexion ordinateur
 
 <p align="center">
-  <a href="assets/readme/fr/desktop.webp"><img src="assets/readme/fr/desktop.webp" width="100%" alt="Panneau de scan QR LAN et saisie de clé d’appairage sur iPhone à côté du schéma de connexion"></a>
+  <a href="assets/readme/en/desktop.webp"><img src="assets/readme/en/desktop.webp" width="100%" alt="Panneau de scan QR LAN et saisie de clé d’appairage sur iPhone à côté du schéma de connexion"></a>
 </p>
 
 Quittez votre bureau pendant qu’une tâche tourne. Sur iPhone, suivez l’avancement, ajoutez des consignes, répondez aux questions des outils, approuvez les actions et recevez les fichiers générés.
@@ -151,7 +151,7 @@ Le plugin desktop `0.6.4-desktop.16` prend en charge DSH 0.3, React 19, les `que
 ## Atelier et automatisations
 
 <p align="center">
-  <a href="assets/readme/fr/workspace.webp"><img src="assets/readme/fr/workspace.webp" width="100%" alt="Planification quotidienne et autorisations d’outils dans Nouvelle automatisation à côté de l’Atelier iPhone"></a>
+  <a href="assets/readme/en/workspace.webp"><img src="assets/readme/en/workspace.webp" width="100%" alt="Planification quotidienne et autorisations d’outils dans Nouvelle automatisation à côté de l’Atelier iPhone"></a>
 </p>
 
 **Un bilan matinal quotidien**　Ouvrez **Planifié** dans le panneau latéral et créez une **Nouvelle automatisation** : « Résume l’avancement d’hier et liste trois suivis prioritaires pour aujourd’hui. » Choisissez le modèle, l’espace d’archivage et l’horaire, puis autorisez séparément l’écriture de fichiers, l’accès web et la génération d’images.
@@ -161,10 +161,10 @@ Le plugin desktop `0.6.4-desktop.16` prend en charge DSH 0.3, React 19, les `que
 **Ouvrir l’établi**　Touchez `+` près de la zone de saisie puis **Ouvrir l'établi**. Accédez aux actions dans **Rapide**, changez d’onglet sandbox dans **Terminal** et inspectez les appels d’outils dans **Chronologie**. Vous pouvez aussi mettre un message en file pendant le streaming d’une réponse.
 
 <p align="center">
-  <a href="assets/readme/fr/ios-actions.webp"><img src="assets/readme/fr/ios-actions.webp" width="23%" alt="Menu d’outils et pièces jointes"></a>
-  <a href="assets/readme/fr/bench.webp"><img src="assets/readme/fr/bench.webp" width="23%" alt="Actions rapides de l’Atelier"></a>
-  <a href="assets/readme/fr/terminal.webp"><img src="assets/readme/fr/terminal.webp" width="23%" alt="Terminal sandbox sur iPhone"></a>
-  <a href="assets/readme/fr/schedule.webp"><img src="assets/readme/fr/schedule.webp" width="23%" alt="Éditeur de nouvelle automatisation"></a>
+  <a href="assets/readme/en/ios-actions.webp"><img src="assets/readme/en/ios-actions.webp" width="23%" alt="Menu d’outils et pièces jointes"></a>
+  <a href="assets/readme/en/bench.webp"><img src="assets/readme/en/bench.webp" width="23%" alt="Actions rapides de l’Atelier"></a>
+  <a href="assets/readme/en/terminal.webp"><img src="assets/readme/en/terminal.webp" width="23%" alt="Terminal sandbox sur iPhone"></a>
+  <a href="assets/readme/en/schedule.webp"><img src="assets/readme/en/schedule.webp" width="23%" alt="Éditeur de nouvelle automatisation"></a>
 </p>
 
 <details>
@@ -173,7 +173,7 @@ Le plugin desktop `0.6.4-desktop.16` prend en charge DSH 0.3, React 19, les `que
 Utilisez la **Discussion temporaire** pour tester un prompt sans rien conserver après la sortie. Rejouez vos échanges existants depuis l’Atelier ou importez un fichier `conversations.json` exporté depuis DeepSeek.
 
 <p align="center">
-  <a href="assets/readme/fr/temporary.webp"><img src="assets/readme/fr/temporary.webp" width="31%" alt="Discussion temporaire sur iPhone"></a>
+  <a href="assets/readme/en/temporary.webp"><img src="assets/readme/en/temporary.webp" width="31%" alt="Discussion temporaire sur iPhone"></a>
 </p>
 
 </details>
@@ -181,9 +181,9 @@ Utilisez la **Discussion temporaire** pour tester un prompt sans rien conserver 
 ### Modèles locaux, multimodal et capacités mobiles
 
 <p align="center">
-  <a href="assets/readme/fr/local.webp"><img src="assets/readme/fr/local.webp" width="31%" alt="Import GGUF, miroirs de téléchargement et stockage dans Modèles locaux"></a>
-  <a href="assets/readme/fr/media.webp"><img src="assets/readme/fr/media.webp" width="31%" alt="Réglages multimodaux image, musique et vidéo"></a>
-  <a href="assets/readme/fr/skills.webp"><img src="assets/readme/fr/skills.webp" width="31%" alt="Raccourcis Siri, niveaux d’autorisation et compétences IA locales"></a>
+  <a href="assets/readme/en/local.webp"><img src="assets/readme/en/local.webp" width="31%" alt="Import GGUF, miroirs de téléchargement et stockage dans Modèles locaux"></a>
+  <a href="assets/readme/en/media.webp"><img src="assets/readme/en/media.webp" width="31%" alt="Réglages multimodaux image, musique et vidéo"></a>
+  <a href="assets/readme/en/skills.webp"><img src="assets/readme/en/skills.webp" width="31%" alt="Raccourcis Siri, niveaux d’autorisation et compétences IA locales"></a>
 </p>
 
 Importez des fichiers GGUF ou gérez les téléchargements dans **Modèles locaux** en vérifiant la mémoire requise. Configurez séparément les fournisseurs image, musique et vidéo dans **Multimodal**. Gérez Raccourcis Siri, autorisations système et fichiers `SKILL.md` dans **Capacités mobiles et compétences IA**, ou passez un espace en lecture seule.
@@ -193,7 +193,7 @@ Importez des fichiers GGUF ou gérez les téléchargements dans **Modèles locau
 ## Liquid Glass, plugins et partage
 
 <p align="center">
-  <a href="assets/readme/fr/looks.webp"><img src="assets/readme/fr/looks.webp" width="100%" alt="Carte de partage Liquid Glass, options de Thème et Liquid Glass et Galerie de plugins"></a>
+  <a href="assets/readme/en/looks.webp"><img src="assets/readme/en/looks.webp" width="100%" alt="Carte de partage Liquid Glass, options de Thème et Liquid Glass et Galerie de plugins"></a>
 </p>
 
 Choisissez une couleur, l’intensité du flou et l’icône d’application dans **Thème et Liquid Glass**, ou ajoutez des matériaux de verre, animations de réflexion et compagnons depuis la [Galerie de plugins](https://github.com/mionio233-collab/dsh-go-plugins). Dans l’Atelier, touchez **Créer une carte à partager**, choisissez le nombre de tours et l’affichage des questions ou statistiques avant d’enregistrer ou partager l’image.
@@ -202,10 +202,10 @@ Choisissez une couleur, l’intensité du flou et l’icône d’application dan
 <summary><b>Voir thèmes, icônes, plugins et carte de partage sur iPhone</b></summary>
 
 <p align="center">
-  <a href="assets/readme/fr/theme.webp"><img src="assets/readme/fr/theme.webp" width="23%" alt="Apparence, couleurs d’accent et icônes officielles"></a>
-  <a href="assets/readme/fr/appearance.webp"><img src="assets/readme/fr/appearance.webp" width="23%" alt="Plugins de thème, intensité du flou et Slim Mode"></a>
-  <a href="assets/readme/fr/plugins.webp"><img src="assets/readme/fr/plugins.webp" width="23%" alt="Galerie de plugins"></a>
-  <a href="assets/readme/fr/share.webp"><img src="assets/readme/fr/share.webp" width="23%" alt="Aperçu de Partager l’instantané"></a>
+  <a href="assets/readme/en/theme.webp"><img src="assets/readme/en/theme.webp" width="23%" alt="Apparence, couleurs d’accent et icônes officielles"></a>
+  <a href="assets/readme/en/appearance.webp"><img src="assets/readme/en/appearance.webp" width="23%" alt="Plugins de thème, intensité du flou et Slim Mode"></a>
+  <a href="assets/readme/en/plugins.webp"><img src="assets/readme/en/plugins.webp" width="23%" alt="Galerie de plugins"></a>
+  <a href="assets/readme/en/share.webp"><img src="assets/readme/en/share.webp" width="23%" alt="Aperçu de Partager l’instantané"></a>
 </p>
 
 </details>

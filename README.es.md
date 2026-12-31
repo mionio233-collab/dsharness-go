@@ -3,8 +3,8 @@
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/es/dark.webp">
-  <img src="assets/readme/es/hero.webp" width="100%" alt="DSHarness Go en iPhone, mostrando la pantalla de chat en español y la galería de plugins">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/en/dark.webp">
+  <img src="assets/readme/en/hero.webp" width="100%" alt="DSHarness Go en iPhone, mostrando la pantalla de chat en español y la galería de plugins">
 </picture>
 
 <h1 align="center">DSHarness Go</h1>
@@ -32,7 +32,7 @@
 ## Voz en vivo
 
 <p align="center">
-  <img src="assets/readme/es/voice.webp" width="100%" alt="Ajustes de Voz en vivo y timbres, paquetes neuronales locales y galería de voces en iPhone">
+  <img src="assets/readme/en/voice.webp" width="100%" alt="Ajustes de Voz en vivo y timbres, paquetes neuronales locales y galería de voces en iPhone">
 </p>
 
 Toca la onda sonora en **Chat**. Pregunta «¿Es buen día el sábado para hacer senderismo?». Mientras reproduce la respuesta, interrumpe diciendo «Mejor el domingo por la mañana, cerca del metro». La app deja de hablar al instante para escuchar tu nueva petición. Para dictado, mantén pulsado el micrófono y desliza hacia arriba para cancelar.
@@ -45,9 +45,9 @@ Toca la onda sonora en **Chat**. Pregunta «¿Es buen día el sábado para hacer
 ### Tiempo, lugares y direcciones en directo
 
 <p align="center">
-  <a href="assets/readme/es/live-weather.webp"><img src="assets/readme/es/live-weather.webp" width="31%" alt="Tarjeta meteorológica con temperatura actual, probabilidad de lluvia y previsión por horas"></a>
-  <a href="assets/readme/es/live-places.webp"><img src="assets/readme/es/live-places.webp" width="31%" alt="Recomendaciones de cafeterías en Shanghái con mapas interactivos"></a>
-  <a href="assets/readme/es/live-address.webp"><img src="assets/readme/es/live-address.webp" width="31%" alt="Dirección postal, apps de mapas disponibles y botón Copiar dirección en iPhone"></a>
+  <a href="assets/readme/en/live-weather.webp"><img src="assets/readme/en/live-weather.webp" width="31%" alt="Tarjeta meteorológica con temperatura actual, probabilidad de lluvia y previsión por horas"></a>
+  <a href="assets/readme/en/live-places.webp"><img src="assets/readme/en/live-places.webp" width="31%" alt="Recomendaciones de cafeterías en Shanghái con mapas interactivos"></a>
+  <a href="assets/readme/en/live-address.webp"><img src="assets/readme/en/live-address.webp" width="31%" alt="Dirección postal, apps de mapas disponibles y botón Copiar dirección en iPhone"></a>
 </p>
 
 **Consulta el pronóstico.** Pregunta por el tiempo para ver las condiciones actuales, máximas, mínimas y probabilidad de precipitación, cambiando entre **Temp.**, **Lluvia** y **Viento** hora a hora.
@@ -71,9 +71,9 @@ En **Ajustes → Voz en vivo y timbres**, elige Hugging Face o un espejo, reanud
 <summary><b>Capturas de ajustes de voz en iPhone, latencia y control de eco</b></summary>
 
 <p align="center">
-  <img src="assets/readme/es/voices.webp" width="31%" alt="Paquetes neuronales locales de voz en iPhone">
-  <img src="assets/readme/es/tones1.webp" width="31%" alt="Galería de voces y tono conversacional en iPhone">
-  <img src="assets/readme/es/tones2.webp" width="31%" alt="Velocidad, texto sincronizado, tonos y sensibilidad de interrupción en iPhone">
+  <img src="assets/readme/en/voices.webp" width="31%" alt="Paquetes neuronales locales de voz en iPhone">
+  <img src="assets/readme/en/tones1.webp" width="31%" alt="Galería de voces y tono conversacional en iPhone">
+  <img src="assets/readme/en/tones2.webp" width="31%" alt="Velocidad, texto sincronizado, tonos y sensibilidad de interrupción en iPhone">
 </p>
 
 - **Detección de pausa** reducida de 0,88 s a 0,52 s, o hasta 0,34 s tras puntuación final. OmniVoice precalienta Metal para acortar el arranque (el tiempo de respuesta del modelo varía aparte).
@@ -88,7 +88,7 @@ En **Ajustes → Voz en vivo y timbres**, elige Hugging Face o un espejo, reanud
 ## Símbolos matemáticos y LaTeX
 
 <p align="center">
-  <img src="assets/readme/es/math.webp" width="100%" alt="Vista previa en vivo de la integral gaussiana y confirmación como fórmula adjunta en iPhone">
+  <img src="assets/readme/en/math.webp" width="100%" alt="Vista previa en vivo de la integral gaussiana y confirmación como fórmula adjunta en iPhone">
 </p>
 
 1. **Escribe o pega.** Toca `ƒx` para insertar fracciones, raíces, superíndices, subíndices, integrales, sumatorios, límites y funciones por tramos. Inserta `±`, `α`, `π`, `≤`, `≥` y `→` al toque o pega LaTeX completo.
@@ -108,7 +108,7 @@ El analizador actualizado reconoce LaTeX multilínea sin delimitadores y evita c
 ## Cinco niveles de razonamiento y deslizador estelar
 
 <p align="center">
-  <a href="assets/readme/es/reason.webp"><img src="assets/readme/es/reason.webp" width="100%" alt="Panel de Nivel de pensamiento en nivel Alto con Modo relámpago activo en iPhone"></a>
+  <a href="assets/readme/en/reason.webp"><img src="assets/readme/en/reason.webp" width="100%" alt="Panel de Nivel de pensamiento en nivel Alto con Modo relámpago activo en iPhone"></a>
 </p>
 
 Toca el nombre del modelo y abre **Nivel de pensamiento**. Desliza entre **Desact., Bajo, Medio, Alto y Ultra**: baja el nivel para redacciones rápidas o muévelo a la derecha para demostraciones paso a paso.
@@ -119,9 +119,9 @@ Al elegir **Ultra** o activar el **rayo** (**Modo relámpago**), la barra cambia
 <summary><b>Compara el menú de modelos, la barra estándar y el efecto estelar en iPhone</b></summary>
 
 <p align="center">
-  <a href="assets/readme/es/models.webp"><img src="assets/readme/es/models.webp" width="31%" alt="Acceso a Nivel de pensamiento en el menú de modelos"></a>
-  <a href="assets/readme/es/standard.webp"><img src="assets/readme/es/standard.webp" width="31%" alt="Nivel Alto sin Modo relámpago"></a>
-  <a href="assets/readme/es/stars.webp"><img src="assets/readme/es/stars.webp" width="31%" alt="Nivel Alto con Modo relámpago activo"></a>
+  <a href="assets/readme/en/models.webp"><img src="assets/readme/en/models.webp" width="31%" alt="Acceso a Nivel de pensamiento en el menú de modelos"></a>
+  <a href="assets/readme/en/standard.webp"><img src="assets/readme/en/standard.webp" width="31%" alt="Nivel Alto sin Modo relámpago"></a>
+  <a href="assets/readme/en/stars.webp"><img src="assets/readme/en/stars.webp" width="31%" alt="Nivel Alto con Modo relámpago activo"></a>
 </p>
 
 </details>
@@ -131,7 +131,7 @@ Al elegir **Ultra** o activar el **rayo** (**Modo relámpago**), la barra cambia
 ## Conexión con ordenador
 
 <p align="center">
-  <a href="assets/readme/es/desktop.webp"><img src="assets/readme/es/desktop.webp" width="100%" alt="Panel de escaneo QR LAN y clave de emparejamiento en iPhone junto al diagrama de conexión"></a>
+  <a href="assets/readme/en/desktop.webp"><img src="assets/readme/en/desktop.webp" width="100%" alt="Panel de escaneo QR LAN y clave de emparejamiento en iPhone junto al diagrama de conexión"></a>
 </p>
 
 Aléjate del escritorio mientras una tarea sigue en marcha. Desde el iPhone puedes ver el avance, añadir indicaciones, responder preguntas de herramientas, aprobar acciones y recibir archivos.
@@ -151,7 +151,7 @@ El plugin de escritorio `0.6.4-desktop.16` es compatible con DSH 0.3 y React 19,
 ## Panel de trabajo y automatizaciones
 
 <p align="center">
-  <a href="assets/readme/es/workspace.webp"><img src="assets/readme/es/workspace.webp" width="100%" alt="Programación diaria y permisos de herramientas en Nueva automatización junto al Panel de trabajo de iPhone"></a>
+  <a href="assets/readme/en/workspace.webp"><img src="assets/readme/en/workspace.webp" width="100%" alt="Programación diaria y permisos de herramientas en Nueva automatización junto al Panel de trabajo de iPhone"></a>
 </p>
 
 **Resumen diario automático**　Abre **Programado** en el menú lateral y crea una **Nueva automatización** con «Resume el progreso de ayer y enumera tres tareas pendientes para hoy». Elige modelo, espacio de archivo y horario, y controla por separado escritura de archivos, acceso web y generación de imágenes.
@@ -161,10 +161,10 @@ El plugin de escritorio `0.6.4-desktop.16` es compatible con DSH 0.3 y React 19,
 **Abrir banco de trabajo**　Toca `+` junto al campo de texto y elige **Abrir banco de trabajo**. Gestiona acciones en **Rápido**, cambia pestañas del entorno aislado en **Terminal** y revisa llamadas de herramientas en **Cronología**. También puedes encolar el siguiente mensaje mientras llega una respuesta.
 
 <p align="center">
-  <a href="assets/readme/es/ios-actions.webp"><img src="assets/readme/es/ios-actions.webp" width="23%" alt="Menú de herramientas y adjuntos"></a>
-  <a href="assets/readme/es/bench.webp"><img src="assets/readme/es/bench.webp" width="23%" alt="Acciones rápidas del panel de trabajo"></a>
-  <a href="assets/readme/es/terminal.webp"><img src="assets/readme/es/terminal.webp" width="23%" alt="Terminal sandbox en iPhone"></a>
-  <a href="assets/readme/es/schedule.webp"><img src="assets/readme/es/schedule.webp" width="23%" alt="Editor de nueva automatización"></a>
+  <a href="assets/readme/en/ios-actions.webp"><img src="assets/readme/en/ios-actions.webp" width="23%" alt="Menú de herramientas y adjuntos"></a>
+  <a href="assets/readme/en/bench.webp"><img src="assets/readme/en/bench.webp" width="23%" alt="Acciones rápidas del panel de trabajo"></a>
+  <a href="assets/readme/en/terminal.webp"><img src="assets/readme/en/terminal.webp" width="23%" alt="Terminal sandbox en iPhone"></a>
+  <a href="assets/readme/en/schedule.webp"><img src="assets/readme/en/schedule.webp" width="23%" alt="Editor de nueva automatización"></a>
 </p>
 
 <details>
@@ -173,7 +173,7 @@ El plugin de escritorio `0.6.4-desktop.16` es compatible con DSH 0.3 y React 19,
 Usa **Chat temporal** para probar un prompt sin guardar el hilo al salir. Reproduce conversaciones existentes desde el panel de trabajo o importa un archivo `conversations.json` exportado de DeepSeek.
 
 <p align="center">
-  <a href="assets/readme/es/temporary.webp"><img src="assets/readme/es/temporary.webp" width="31%" alt="Chat temporal en iPhone"></a>
+  <a href="assets/readme/en/temporary.webp"><img src="assets/readme/en/temporary.webp" width="31%" alt="Chat temporal en iPhone"></a>
 </p>
 
 </details>
@@ -181,9 +181,9 @@ Usa **Chat temporal** para probar un prompt sin guardar el hilo al salir. Reprod
 ### Modelos locales, multimodal y capacidades del teléfono
 
 <p align="center">
-  <a href="assets/readme/es/local.webp"><img src="assets/readme/es/local.webp" width="31%" alt="Importación de GGUF, fuentes de descarga y almacenamiento en Modelos locales"></a>
-  <a href="assets/readme/es/media.webp"><img src="assets/readme/es/media.webp" width="31%" alt="Ajustes multimodales de imagen, música y vídeo"></a>
-  <a href="assets/readme/es/skills.webp"><img src="assets/readme/es/skills.webp" width="31%" alt="Atajos de Siri, permisos del sistema y habilidades locales IA"></a>
+  <a href="assets/readme/en/local.webp"><img src="assets/readme/en/local.webp" width="31%" alt="Importación de GGUF, fuentes de descarga y almacenamiento en Modelos locales"></a>
+  <a href="assets/readme/en/media.webp"><img src="assets/readme/en/media.webp" width="31%" alt="Ajustes multimodales de imagen, música y vídeo"></a>
+  <a href="assets/readme/en/skills.webp"><img src="assets/readme/en/skills.webp" width="31%" alt="Atajos de Siri, permisos del sistema y habilidades locales IA"></a>
 </p>
 
 Importa archivos GGUF o gestiona descargas en **Modelos locales** revisando antes el aviso de memoria del dispositivo. Configura proveedores independientes para imágenes, música y vídeo en **Multimodal**. Administra Atajos de Siri, permisos del sistema y archivos `SKILL.md` en **Capacidades del teléfono y habilidades IA**, o limita un espacio a solo lectura.
@@ -193,7 +193,7 @@ Importa archivos GGUF o gestiona descargas en **Modelos locales** revisando ante
 ## Liquid Glass, plugins y tarjetas compartidas
 
 <p align="center">
-  <a href="assets/readme/es/looks.webp"><img src="assets/readme/es/looks.webp" width="100%" alt="Tarjeta de captura Liquid Glass, opciones de Tema y Liquid Glass y Galería de plugins"></a>
+  <a href="assets/readme/en/looks.webp"><img src="assets/readme/en/looks.webp" width="100%" alt="Tarjeta de captura Liquid Glass, opciones de Tema y Liquid Glass y Galería de plugins"></a>
 </p>
 
 Personaliza color, intensidad de desenfoque e icono de la app en **Tema y Liquid Glass**, o instala materiales de cristal, animaciones de pensamiento y mascotas en la [Galería de plugins](https://github.com/mionio233-collab/dsh-go-plugins). En el panel de trabajo toca **Crear tarjeta**, elige cuántos turnos incluir y decide si mostrar preguntas y estadísticas antes de guardar o compartir.
@@ -202,10 +202,10 @@ Personaliza color, intensidad de desenfoque e icono de la app en **Tema y Liquid
 <summary><b>Ver temas, iconos, plugins y tarjeta compartida en iPhone</b></summary>
 
 <p align="center">
-  <a href="assets/readme/es/theme.webp"><img src="assets/readme/es/theme.webp" width="23%" alt="Apariencia, colores de acento e iconos oficiales"></a>
-  <a href="assets/readme/es/appearance.webp"><img src="assets/readme/es/appearance.webp" width="23%" alt="Plugins de tema, desenfoque y Slim Mode"></a>
-  <a href="assets/readme/es/plugins.webp"><img src="assets/readme/es/plugins.webp" width="23%" alt="Galería de plugins"></a>
-  <a href="assets/readme/es/share.webp"><img src="assets/readme/es/share.webp" width="23%" alt="Vista previa de Compartir tarjeta de captura"></a>
+  <a href="assets/readme/en/theme.webp"><img src="assets/readme/en/theme.webp" width="23%" alt="Apariencia, colores de acento e iconos oficiales"></a>
+  <a href="assets/readme/en/appearance.webp"><img src="assets/readme/en/appearance.webp" width="23%" alt="Plugins de tema, desenfoque y Slim Mode"></a>
+  <a href="assets/readme/en/plugins.webp"><img src="assets/readme/en/plugins.webp" width="23%" alt="Galería de plugins"></a>
+  <a href="assets/readme/en/share.webp"><img src="assets/readme/en/share.webp" width="23%" alt="Vista previa de Compartir tarjeta de captura"></a>
 </p>
 
 </details>

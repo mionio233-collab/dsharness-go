@@ -46,8 +46,8 @@
 
 <p align="center">
   <a href="assets/readme/zh-Hant/live-weather.webp"><img src="assets/readme/zh-Hant/live-weather.webp" width="31%" alt="台北天氣卡片，目前氣溫、降水機率與逐小時預報"></a>
-  <a href="assets/readme/zh-Hant/live-places.webp"><img src="assets/readme/zh-Hant/live-places.webp" width="31%" alt="上海外灘附近的咖啡館推薦與地圖縮圖"></a>
-  <a href="assets/readme/zh-Hant/live-address.webp"><img src="assets/readme/zh-Hant/live-address.webp" width="31%" alt="咖啡館街道地址、地圖選擇與複製地址按鈕"></a>
+  <a href="assets/readme/zh-Hans/live-places.webp"><img src="assets/readme/zh-Hans/live-places.webp" width="31%" alt="上海外灘附近的咖啡館推薦與地圖縮圖"></a>
+  <a href="assets/readme/zh-Hans/live-address.webp"><img src="assets/readme/zh-Hans/live-address.webp" width="31%" alt="咖啡館街道地址、地圖選擇與複製地址按鈕"></a>
 </p>
 
 **「台北今天天氣怎麼樣？」**　天氣卡片顯示目前氣溫、最高溫、最低溫與降水機率。切換「溫度」「降水」「風」，即可逐小時檢視。

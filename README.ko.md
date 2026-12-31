@@ -3,8 +3,8 @@
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/ko/dark.webp">
-  <img src="assets/readme/ko/hero.webp" width="100%" alt="iPhone 실기기에서 실행한 DSHarness Go 한국어 채팅 홈 화면과 플러그인 허브">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/en/dark.webp">
+  <img src="assets/readme/en/hero.webp" width="100%" alt="iPhone 실기기에서 실행한 DSHarness Go 한국어 채팅 홈 화면과 플러그인 허브">
 </picture>
 
 <h1 align="center">DSHarness Go</h1>
@@ -32,7 +32,7 @@
 ## 실시간 음성 대화
 
 <p align="center">
-  <img src="assets/readme/ko/voice.webp" width="100%" alt="iPhone 실기기의 실시간 음성 및 보이스 설정, 온디바이스 오프라인 음성 팩, 보이스 갤러리">
+  <img src="assets/readme/en/voice.webp" width="100%" alt="iPhone 실기기의 실시간 음성 및 보이스 설정, 온디바이스 오프라인 음성 팩, 보이스 갤러리">
 </p>
 
 **채팅** 화면 입력창 오른쪽의 음파 버튼을 누르세요. 마이크를 길게 누르면 받아쓰기, 위로 밀면 취소됩니다. “토요일에 등산하기 좋을까?”라고 물은 뒤 답변을 듣다가 “잠깐, 일요일 오전으로 바꾸고 지하철역 가까운 곳으로 찾아줘”라고 바로 말해보세요. AI가 음성을 멈추고 새 요청을 이어서 듣습니다.
@@ -45,9 +45,9 @@
 ### 실시간 대화 속 날씨·장소·주소 카드
 
 <p align="center">
-  <a href="assets/readme/ko/live-weather.webp"><img src="assets/readme/ko/live-weather.webp" width="31%" alt="실시간 음성 대화의 현재 기온, 강수 확률, 시간별 예보 날씨 카드"></a>
-  <a href="assets/readme/ko/live-places.webp"><img src="assets/readme/ko/live-places.webp" width="31%" alt="상하이 주변 카페 추천과 지도 썸네일 카드"></a>
-  <a href="assets/readme/ko/live-address.webp"><img src="assets/readme/ko/live-address.webp" width="31%" alt="카페 도로명 주소, 지도 앱 선택 및 주소 복사 시트"></a>
+  <a href="assets/readme/en/live-weather.webp"><img src="assets/readme/en/live-weather.webp" width="31%" alt="실시간 음성 대화의 현재 기온, 강수 확률, 시간별 예보 날씨 카드"></a>
+  <a href="assets/readme/en/live-places.webp"><img src="assets/readme/en/live-places.webp" width="31%" alt="상하이 주변 카페 추천과 지도 썸네일 카드"></a>
+  <a href="assets/readme/en/live-address.webp"><img src="assets/readme/en/live-address.webp" width="31%" alt="카페 도로명 주소, 지도 앱 선택 및 주소 복사 시트"></a>
 </p>
 
 **실시간 날씨 확인**　“오늘 날씨 어때?”라고 물으면 현재 기온, 최고·최저 기온, 강수 확률이 카드로 표시됩니다. **기온**·**강수**·**바람** 탭을 전환해 시간별 예보를 확인하세요.
@@ -71,9 +71,9 @@
 <summary><b>iPhone 음성 설정 실기기 화면, 지연 시간 및 에코 제어 보기</b></summary>
 
 <p align="center">
-  <img src="assets/readme/ko/voices.webp" width="31%" alt="iPhone 온디바이스 오프라인 신경망 음성 팩">
-  <img src="assets/readme/ko/tones1.webp" width="31%" alt="iPhone 보이스 갤러리 및 대화 톤 설정">
-  <img src="assets/readme/ko/tones2.webp" width="31%" alt="iPhone 말하기 속도, 음성 동기화 텍스트, 효과음 및 끼어들기 민감도">
+  <img src="assets/readme/en/voices.webp" width="31%" alt="iPhone 온디바이스 오프라인 신경망 음성 팩">
+  <img src="assets/readme/en/tones1.webp" width="31%" alt="iPhone 보이스 갤러리 및 대화 톤 설정">
+  <img src="assets/readme/en/tones2.webp" width="31%" alt="iPhone 말하기 속도, 음성 동기화 텍스트, 효과음 및 끼어들기 민감도">
 </p>
 
 - **발화 종료 감지** 무음 대기 시간을 0.88초에서 0.52초로 단축했으며 문장 부호 감지 시 최소 0.34초까지 줄입니다. OmniVoice는 Metal을 미리 예열해 첫 발화 지연을 줄입니다(모델 응답 시간은 별도).
@@ -88,7 +88,7 @@
 ## 수학 기호와 LaTeX 수식
 
 <p align="center">
-  <img src="assets/readme/ko/math.webp" width="100%" alt="iPhone 실기기에서 가우스 적분을 실시간 미리보고 수식 첨부로 확정하는 화면">
+  <img src="assets/readme/en/math.webp" width="100%" alt="iPhone 실기기에서 가우스 적분을 실시간 미리보고 수식 첨부로 확정하는 화면">
 </p>
 
 1. **입력**　`ƒx`를 눌러 분수, 제곱근, 위/아래 첨자, 적분, 합, 극한, 구간 함수를 삽입하세요. `±`, `α`, `π`, `≤`, `≥`, `→` 기호를 바로 고르거나 LaTeX 전체를 붙여넣을 수 있습니다.
@@ -108,7 +108,7 @@ $$\int_0^\infty e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}$$
 ## 5단계 추론 수준과 별빛 슬라이더
 
 <p align="center">
-  <a href="assets/readme/ko/reason.webp"><img src="assets/readme/ko/reason.webp" width="100%" alt="iPhone 사고 수준 패널(높음 단계, 고속 가속 활성화 시 청보라 별빛 슬라이더)"></a>
+  <a href="assets/readme/en/reason.webp"><img src="assets/readme/en/reason.webp" width="100%" alt="iPhone 사고 수준 패널(높음 단계, 고속 가속 활성화 시 청보라 별빛 슬라이더)"></a>
 </p>
 
 상단 모델 이름을 눌러 **사고 수준**을 여세요. 왼쪽부터 **끄기, 낮음, 보통, 높음, Ultra**까지 슬라이드할 수 있습니다. 간단한 문장 다듬기는 낮게, 단계적 증명이나 아키텍처 설계는 오른쪽으로 높여 사용하세요.
@@ -119,9 +119,9 @@ $$\int_0^\infty e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}$$
 <summary><b>iPhone 실기기에서 모델 메뉴, 기본 슬라이더, 별빛 효과 비교</b></summary>
 
 <p align="center">
-  <a href="assets/readme/ko/models.webp"><img src="assets/readme/ko/models.webp" width="31%" alt="모델 메뉴의 사고 수준 진입점"></a>
-  <a href="assets/readme/ko/standard.webp"><img src="assets/readme/ko/standard.webp" width="31%" alt="높음 추론(고속 가속 꺼짐)"></a>
-  <a href="assets/readme/ko/stars.webp"><img src="assets/readme/ko/stars.webp" width="31%" alt="높음 추론(고속 가속 켜짐)"></a>
+  <a href="assets/readme/en/models.webp"><img src="assets/readme/en/models.webp" width="31%" alt="모델 메뉴의 사고 수준 진입점"></a>
+  <a href="assets/readme/en/standard.webp"><img src="assets/readme/en/standard.webp" width="31%" alt="높음 추론(고속 가속 꺼짐)"></a>
+  <a href="assets/readme/en/stars.webp"><img src="assets/readme/en/stars.webp" width="31%" alt="높음 추론(고속 가속 켜짐)"></a>
 </p>
 
 </details>
@@ -131,7 +131,7 @@ $$\int_0^\infty e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}$$
 ## 컴퓨터 연결
 
 <p align="center">
-  <a href="assets/readme/ko/desktop.webp"><img src="assets/readme/ko/desktop.webp" width="100%" alt="iPhone의 LAN QR 스캔 및 페어링 키 입력 패널과 연결 일러스트"></a>
+  <a href="assets/readme/en/desktop.webp"><img src="assets/readme/en/desktop.webp" width="100%" alt="iPhone의 LAN QR 스캔 및 페어링 키 입력 패널과 연결 일러스트"></a>
 </p>
 
 PC에서 작업이 실행 중일 때 자리를 비워도 iPhone에서 진행 상황을 확인하고, 추가 지시를 보내며, 도구 질문에 답하고, 작업 승인과 파일 수신을 처리할 수 있습니다.
@@ -151,7 +151,7 @@ dsh plugin --profile web add https://github.com/Xiamen-Menggenda-Technology-Co-L
 ## 워크벤치와 자동화
 
 <p align="center">
-  <a href="assets/readme/ko/workspace.webp"><img src="assets/readme/ko/workspace.webp" width="100%" alt="새 자동화의 반복 일정·도구 권한 설정과 iPhone 워크벤치"></a>
+  <a href="assets/readme/en/workspace.webp"><img src="assets/readme/en/workspace.webp" width="100%" alt="새 자동화의 반복 일정·도구 권한 설정과 iPhone 워크벤치"></a>
 </p>
 
 **매일 아침 브리핑 예약**　사이드바의 **예약됨**에서 **새 자동화**를 만들고 “어제 프로젝트 진행 상황을 요약하고 오늘 팔로우업할 3가지를 정리해줘”라고 적어보세요. 모델, 보관 워크스페이스, 실행 시각을 정하고 파일 쓰기·웹 가져오기·이미지 생성 권한을 개별 제어할 수 있습니다. 실행 기록에서 전체 대화와 보고서를 확인합니다.
@@ -161,10 +161,10 @@ dsh plugin --profile web add https://github.com/Xiamen-Menggenda-Technology-Co-L
 **워크벤치 열기**　입력창 옆 `+`를 누르고 **워크벤치 열기**를 선택합니다. **빠른 실행**에서 파일·공유 도구를 사용하고, **터미널**에서 샌드박스 탭을 전환하며, **타임라인**에서 도구 호출 과정을 확인하세요. 답변 생성 중에도 다음 메시지를 대기열에 넣을 수 있습니다.
 
 <p align="center">
-  <a href="assets/readme/ko/ios-actions.webp"><img src="assets/readme/ko/ios-actions.webp" width="23%" alt="채팅 도구 및 첨부 메뉴"></a>
-  <a href="assets/readme/ko/bench.webp"><img src="assets/readme/ko/bench.webp" width="23%" alt="워크벤치 빠른 실행"></a>
-  <a href="assets/readme/ko/terminal.webp"><img src="assets/readme/ko/terminal.webp" width="23%" alt="샌드박스 터미널"></a>
-  <a href="assets/readme/ko/schedule.webp"><img src="assets/readme/ko/schedule.webp" width="23%" alt="새 자동화 편집기"></a>
+  <a href="assets/readme/en/ios-actions.webp"><img src="assets/readme/en/ios-actions.webp" width="23%" alt="채팅 도구 및 첨부 메뉴"></a>
+  <a href="assets/readme/en/bench.webp"><img src="assets/readme/en/bench.webp" width="23%" alt="워크벤치 빠른 실행"></a>
+  <a href="assets/readme/en/terminal.webp"><img src="assets/readme/en/terminal.webp" width="23%" alt="샌드박스 터미널"></a>
+  <a href="assets/readme/en/schedule.webp"><img src="assets/readme/en/schedule.webp" width="23%" alt="새 자동화 편집기"></a>
 </p>
 
 <details>
@@ -173,7 +173,7 @@ dsh plugin --profile web add https://github.com/Xiamen-Menggenda-Technology-Co-L
 프롬프트를 가볍게 시험해 보고 싶다면 **임시 채팅**을 사용하세요. 나가면 기록이 남지 않습니다. 기존 대화는 워크벤치에서 리플레이할 수 있고 DeepSeek에서 내보낸 `conversations.json` 가져오기도 지원합니다.
 
 <p align="center">
-  <a href="assets/readme/ko/temporary.webp"><img src="assets/readme/ko/temporary.webp" width="31%" alt="임시 채팅 화면"></a>
+  <a href="assets/readme/en/temporary.webp"><img src="assets/readme/en/temporary.webp" width="31%" alt="임시 채팅 화면"></a>
 </p>
 
 </details>
@@ -181,9 +181,9 @@ dsh plugin --profile web add https://github.com/Xiamen-Menggenda-Technology-Co-L
 ### 로컬 모델, 멀티모달 및 휴대폰 기능
 
 <p align="center">
-  <a href="assets/readme/ko/local.webp"><img src="assets/readme/ko/local.webp" width="31%" alt="로컬 모델 GGUF 가져오기, 미러 선택 및 저장소 관리"></a>
-  <a href="assets/readme/ko/media.webp"><img src="assets/readme/ko/media.webp" width="31%" alt="이미지·음악·비디오 멀티모달 제공업체 설정"></a>
-  <a href="assets/readme/ko/skills.webp"><img src="assets/readme/ko/skills.webp" width="31%" alt="Siri 단축어, 시스템 권한 수준 및 로컬 AI 스킬"></a>
+  <a href="assets/readme/en/local.webp"><img src="assets/readme/en/local.webp" width="31%" alt="로컬 모델 GGUF 가져오기, 미러 선택 및 저장소 관리"></a>
+  <a href="assets/readme/en/media.webp"><img src="assets/readme/en/media.webp" width="31%" alt="이미지·음악·비디오 멀티모달 제공업체 설정"></a>
+  <a href="assets/readme/en/skills.webp"><img src="assets/readme/en/skills.webp" width="31%" alt="Siri 단축어, 시스템 권한 수준 및 로컬 AI 스킬"></a>
 </p>
 
 **로컬 모델**에서 GGUF 파일을 가져오거나 다운로드를 관리하며, 모델 선택 전 기기 메모리 안내를 확인할 수 있습니다. **멀티모달**에서는 이미지·음악·비디오 제공업체를 각각 설정할 수 있습니다. **휴대폰 기능 및 AI 스킬**에서 Siri 단축어, 시스템 권한, `SKILL.md`를 관리하거나 워크스페이스를 읽기 전용으로 제한할 수 있습니다.
@@ -193,7 +193,7 @@ dsh plugin --profile web add https://github.com/Xiamen-Menggenda-Technology-Co-L
 ## Liquid Glass, 플러그인 및 공유 카드
 
 <p align="center">
-  <a href="assets/readme/ko/looks.webp"><img src="assets/readme/ko/looks.webp" width="100%" alt="Liquid Glass 공유 카드, 테마·블러 옵션 및 플러그인 허브"></a>
+  <a href="assets/readme/en/looks.webp"><img src="assets/readme/en/looks.webp" width="100%" alt="Liquid Glass 공유 카드, 테마·블러 옵션 및 플러그인 허브"></a>
 </p>
 
 **테마 및 Liquid Glass**에서 색상, 블러 강도, 앱 아이콘을 바꾸거나 [플러그인 허브](https://github.com/mionio233-collab/dsh-go-plugins)에서 유리 재질, 사고 애니메이션, 데스크톱 펫을 추가할 수 있습니다. 대화를 공유하려면 워크벤치에서 **공유 카드 만들기**를 눌러 포함할 턴 수와 질문·통계 표시 여부를 고른 뒤 저장하거나 공유하세요.
@@ -202,10 +202,10 @@ dsh plugin --profile web add https://github.com/Xiamen-Menggenda-Technology-Co-L
 <summary><b>테마, 아이콘, 플러그인 및 공유 카드 실기기 화면 보기</b></summary>
 
 <p align="center">
-  <a href="assets/readme/ko/theme.webp"><img src="assets/readme/ko/theme.webp" width="23%" alt="외관, 강조 색상 및 앱 아이콘 설정"></a>
-  <a href="assets/readme/ko/appearance.webp"><img src="assets/readme/ko/appearance.webp" width="23%" alt="테마 플러그인, 블러 강도 및 Slim Mode"></a>
-  <a href="assets/readme/ko/plugins.webp"><img src="assets/readme/ko/plugins.webp" width="23%" alt="플러그인 허브"></a>
-  <a href="assets/readme/ko/share.webp"><img src="assets/readme/ko/share.webp" width="23%" alt="스냅샷 카드 공유 미리보기"></a>
+  <a href="assets/readme/en/theme.webp"><img src="assets/readme/en/theme.webp" width="23%" alt="외관, 강조 색상 및 앱 아이콘 설정"></a>
+  <a href="assets/readme/en/appearance.webp"><img src="assets/readme/en/appearance.webp" width="23%" alt="테마 플러그인, 블러 강도 및 Slim Mode"></a>
+  <a href="assets/readme/en/plugins.webp"><img src="assets/readme/en/plugins.webp" width="23%" alt="플러그인 허브"></a>
+  <a href="assets/readme/en/share.webp"><img src="assets/readme/en/share.webp" width="23%" alt="스냅샷 카드 공유 미리보기"></a>
 </p>
 
 </details>
