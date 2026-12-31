@@ -393,19 +393,40 @@ public struct LocalSandboxToolEngine: Sendable {
             }
             do {
                 let urlStr = (args["url"] as? String) ?? ""
-                guard let url = URL(string: urlStr), (url.scheme == "https" || url.scheme == "http") else {
-                    return ("error: invalid URL", nil, false)
+                guard let initialURL = URL(string: urlStr), (initialURL.scheme == "https" || initialURL.scheme == "http") else {
+                    return ("error: invalid URL (\(urlStr))", nil, false)
                 }
-                var req = URLRequest(url: url)
-                req.timeoutInterval = 15
-                let (data, resp) = try await BoundedHTTP.read(req, limit: 512 * 1024)
+                func fetchPage(_ targetURL: URL) async throws -> (Data, HTTPURLResponse) {
+                    var req = URLRequest(url: targetURL)
+                    req.timeoutInterval = 12
+                    req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
+                    req.setValue("zh-CN,zh;q=0.9,en;q=0.8", forHTTPHeaderField: "Accept-Language")
+                    return try await BoundedHTTP.read(req, limit: 512 * 1024, ephemeral: true)
+                }
+                let (data, resp): (Data, HTTPURLResponse)
+                do {
+                    (data, resp) = try await fetchPage(initialURL)
+                } catch let urlErr as URLError where urlErr.code == .appTransportSecurityRequiresSecureConnection && initialURL.scheme?.lowercased() == "http" {
+                    // Auto-upgrade http:// links to https:// when iOS ATS blocks cleartext HTTP
+                    var comps = URLComponents(url: initialURL, resolvingAgainstBaseURL: false)
+                    comps?.scheme = "https"
+                    guard let httpsURL = comps?.url else { throw urlErr }
+                    (data, resp) = try await fetchPage(httpsURL)
+                }
                 let code = resp.statusCode
-                let rawBody = String(data: data.prefix(48_000), encoding: .utf8) ?? "(binary \(data.count) B)"
+                // Decode up to 240 KB BEFORE stripping <head>/<script>/<style> so modern pages' real article body survives.
+                let rawBody = String(data: data.prefix(240_000), encoding: .utf8)
+                    ?? String(decoding: data.prefix(240_000), as: UTF8.self)
                 let trimmedLower = rawBody.prefix(512).lowercased()
-                let cleaned = (trimmedLower.contains("<html") || trimmedLower.contains("<!doctype"))
+                let cleaned = (trimmedLower.contains("<html") || trimmedLower.contains("<!doctype") || trimmedLower.contains("<body") || trimmedLower.contains("<head"))
                     ? Self.stripMarkupTags(rawBody)
                     : rawBody
-                return ("HTTP \(code)\n\(String(cleaned.prefix(12_000)))", nil, (200..<300).contains(code))
+                let finalURLNote = (resp.url?.absoluteString != initialURL.absoluteString && resp.url != nil)
+                    ? " (\(resp.url!.absoluteString))"
+                    : ""
+                return ("HTTP \(code)\(finalURLNote)\n\(String(cleaned.prefix(10_000)))", nil, (200..<300).contains(code))
+            } catch let urlErr as URLError {
+                return ("error: 网络请求失败 [URLError \(urlErr.code.rawValue)] \(urlErr.localizedDescription)", nil, false)
             } catch {
                 return ("error: \(error.localizedDescription)", nil, false)
             }
@@ -414,7 +435,18 @@ public struct LocalSandboxToolEngine: Sendable {
             guard permission != .readOnly else {
                 return ("error: ReadOnly mode blocks network search.", nil, false)
             }
-            let query = ((args["query"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let query: String = {
+                for key in ["query", "q", "keywords", "keyword", "search_query", "text"] {
+                    if let s = args[key] as? String {
+                        let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty { return trimmed }
+                    }
+                }
+                if let list = args["queries"] as? [String], let first = list.first {
+                    return first.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                return ""
+            }()
             guard !query.isEmpty else {
                 return ("error: query is required", nil, false)
             }
@@ -492,51 +524,362 @@ public struct LocalSandboxToolEngine: Sendable {
     }
 
     private func executeWebSearch(query: String, limit: Int) async -> (output: String, deliveredFile: DeliveredFile?, succeeded: Bool) {
-        let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
-        let bingEndpoints = [
-            "https://cn.bing.com/search?q=\(encoded)&format=rss",
-            "https://www.bing.com/search?q=\(encoded)&format=rss",
-        ]
-        for endpoint in bingEndpoints {
-            guard let url = URL(string: endpoint) else { continue }
+        let mobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+        let hasCJK = query.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) || (0x3400...0x4DBF).contains($0.value) }
+        var diagnostics: [String] = []
+
+        func formatResults(_ items: [WebSearchResultItem], source: String) -> String {
+            let formatted = items.enumerated().map { idx, item in
+                var block = "\(idx + 1). \(item.title)\n   URL: \(item.link)"
+                if !item.snippet.isEmpty {
+                    block += "\n   摘要: \(item.snippet)"
+                }
+                return block
+            }.joined(separator: "\n\n")
+            return "Web search results for \"\(query)\" (via \(source)):\n\n\(formatted)"
+        }
+
+        func buildURL(base: String, items: [URLQueryItem]) -> URL? {
+            var comps = URLComponents(string: base)
+            comps?.queryItems = items
+            return comps?.url
+        }
+
+        func simplifyQuery(_ raw: String) -> String {
+            var q = raw
+            q = q.replacingOccurrences(of: #"\b(?:OR|AND)\b"#, with: " ", options: .regularExpression)
+            q = q.replacingOccurrences(of: "\"", with: " ")
+            q = q.replacingOccurrences(of: "“", with: " ").replacingOccurrences(of: "”", with: " ")
+            q = q.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            return q.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        func describeError(_ err: Error) -> String {
+            if let u = err as? URLError {
+                if u.code == .cancelled { return "触发验证码重定向" }
+                return "\(u.localizedDescription)[\(u.code.rawValue)]"
+            }
+            return err.localizedDescription
+        }
+
+        func fetchSogouMobile(searchText: String, label: String = "Sogou") async -> [WebSearchResultItem] {
+            guard let url = buildURL(base: "https://m.sogou.com/web/searchList.jsp", items: [URLQueryItem(name: "keyword", value: searchText)]) else { return [] }
             var req = URLRequest(url: url)
-            req.timeoutInterval = 12
-            req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
-            if let (data, resp) = try? await BoundedHTTP.read(req, limit: 384 * 1024),
-               (200..<300).contains(resp.statusCode) {
+            req.timeoutInterval = 8
+            req.setValue(mobileUA, forHTTPHeaderField: "User-Agent")
+            req.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
+            do {
+                let (data, resp) = try await BoundedHTTP.read(req, limit: 640 * 1024, ephemeral: true)
+                if resp.statusCode == 302 || (resp.url?.path.lowercased().contains("captcha") == true) {
+                    diagnostics.append("\(label):触发IP频控验证码")
+                    return []
+                }
+                guard (200..<300).contains(resp.statusCode) else {
+                    diagnostics.append("\(label):HTTP \(resp.statusCode)")
+                    return []
+                }
+                let html = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+                let items = Self.parseSogouMobileHTML(html, limit: limit)
+                if items.isEmpty { diagnostics.append("\(label):0条") }
+                return items
+            } catch {
+                diagnostics.append("\(label):\(describeError(error))")
+                return []
+            }
+        }
+
+        func fetch360Mobile(searchText: String) async -> [WebSearchResultItem] {
+            guard let url = buildURL(base: "https://m.so.com/s", items: [URLQueryItem(name: "q", value: searchText)]) else { return [] }
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 6
+            req.setValue(mobileUA, forHTTPHeaderField: "User-Agent")
+            req.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
+            do {
+                let (data, resp) = try await BoundedHTTP.read(req, limit: 640 * 1024, ephemeral: true)
+                guard (200..<300).contains(resp.statusCode) else {
+                    diagnostics.append("360:HTTP \(resp.statusCode)")
+                    return []
+                }
+                if let finalHost = resp.url?.host?.lowercased(), finalHost.contains("captcha") {
+                    diagnostics.append("360:验证码页")
+                    return []
+                }
+                let html = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+                let items = Self.parse360MobileHTML(html, limit: limit)
+                if items.isEmpty { diagnostics.append("360:0条") }
+                return items
+            } catch {
+                diagnostics.append("360:\(describeError(error))")
+                return []
+            }
+        }
+
+        func fetchBingRSS(host: String, searchText: String) async -> [WebSearchResultItem] {
+            guard let url = buildURL(base: "https://\(host)/search", items: [
+                URLQueryItem(name: "q", value: searchText),
+                URLQueryItem(name: "format", value: "rss"),
+            ]) else { return [] }
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 3.5
+            req.setValue(mobileUA, forHTTPHeaderField: "User-Agent")
+            do {
+                let (data, resp) = try await BoundedHTTP.read(req, limit: 384 * 1024, ephemeral: true)
+                guard (200..<300).contains(resp.statusCode) else {
+                    diagnostics.append("\(host):HTTP \(resp.statusCode)")
+                    return []
+                }
                 let items = Self.parseRSSSearchItems(from: data, limit: limit)
-                if !items.isEmpty {
-                    let formatted = items.enumerated().map { idx, item in
-                        var block = "\(idx + 1). \(item.title)\n   URL: \(item.link)"
-                        if !item.snippet.isEmpty {
-                            block += "\n   摘要: \(item.snippet)"
-                        }
-                        return block
-                    }.joined(separator: "\n\n")
-                    return ("Web search results for \"\(query)\":\n\n\(formatted)", nil, true)
-                }
+                if items.isEmpty { diagnostics.append("\(host):0条") }
+                return items
+            } catch {
+                diagnostics.append("\(host):\(describeError(error))")
+                return []
             }
         }
 
-        // Fallback: DuckDuckGo HTML Lite
-        if let ddgURL = URL(string: "https://html.duckduckgo.com/html/?q=\(encoded)") {
-            var req = URLRequest(url: ddgURL)
-            req.timeoutInterval = 12
-            req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
-            if let (data, resp) = try? await BoundedHTTP.read(req, limit: 384 * 1024),
-               (200..<300).contains(resp.statusCode),
-               let html = String(data: data, encoding: .utf8) {
+        func fetchDuckDuckGo(searchText: String) async -> [WebSearchResultItem] {
+            guard let url = buildURL(base: "https://html.duckduckgo.com/html/", items: [URLQueryItem(name: "q", value: searchText)]) else { return [] }
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 3.5
+            req.setValue(mobileUA, forHTTPHeaderField: "User-Agent")
+            do {
+                let (data, resp) = try await BoundedHTTP.read(req, limit: 384 * 1024, ephemeral: true)
+                guard (200..<300).contains(resp.statusCode) else {
+                    diagnostics.append("DDG:HTTP \(resp.statusCode)")
+                    return []
+                }
+                let html = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
                 let items = Self.parseDuckDuckGoHTML(html, limit: limit)
-                if !items.isEmpty {
-                    let formatted = items.enumerated().map { idx, item in
-                        "\(idx + 1). \(item.title)\n   URL: \(item.link)" + (item.snippet.isEmpty ? "" : "\n   摘要: \(item.snippet)")
-                    }.joined(separator: "\n\n")
-                    return ("Web search results for \"\(query)\":\n\n\(formatted)", nil, true)
-                }
+                if items.isEmpty { diagnostics.append("DDG:0条") }
+                return items
+            } catch {
+                diagnostics.append("DDG:\(describeError(error))")
+                return []
             }
         }
 
-        return ("No web search results returned for \"\(query)\". Try refining keywords or answering from existing knowledge.", nil, false)
+        let simplified = simplifyQuery(query)
+        let hasComplexSyntax = (simplified != query && !simplified.isEmpty)
+
+        // Sogou Mobile (ephemeral no-cookie) is the most reliable China-reachable HTTPS engine without CAPTCHA walls;
+        // try it first for CJK queries, and keep it as a fast fallback for non-CJK queries when Bing/DDG are unreachable.
+        if hasCJK {
+            let sogouItems = await fetchSogouMobile(searchText: query)
+            if !sogouItems.isEmpty { return (formatResults(sogouItems, source: "Sogou Search"), nil, true) }
+
+            if hasComplexSyntax {
+                let relaxedSogou = await fetchSogouMobile(searchText: simplified, label: "Sogou(简化词)")
+                if !relaxedSogou.isEmpty { return (formatResults(relaxedSogou, source: "Sogou Search"), nil, true) }
+            }
+
+            let cnBing = await fetchBingRSS(host: "cn.bing.com", searchText: hasComplexSyntax ? simplified : query)
+            if !cnBing.isEmpty { return (formatResults(cnBing, source: "Bing CN"), nil, true) }
+
+            let soItems = await fetch360Mobile(searchText: hasComplexSyntax ? simplified : query)
+            if !soItems.isEmpty { return (formatResults(soItems, source: "360 Search"), nil, true) }
+
+            let globalBing = await fetchBingRSS(host: "www.bing.com", searchText: hasComplexSyntax ? simplified : query)
+            if !globalBing.isEmpty { return (formatResults(globalBing, source: "Bing"), nil, true) }
+        } else {
+            let globalBing = await fetchBingRSS(host: "www.bing.com", searchText: query)
+            if !globalBing.isEmpty { return (formatResults(globalBing, source: "Bing"), nil, true) }
+
+            let cnBing = await fetchBingRSS(host: "cn.bing.com", searchText: query)
+            if !cnBing.isEmpty { return (formatResults(cnBing, source: "Bing CN"), nil, true) }
+
+            let sogouItems = await fetchSogouMobile(searchText: hasComplexSyntax ? simplified : query)
+            if !sogouItems.isEmpty { return (formatResults(sogouItems, source: "Sogou Search"), nil, true) }
+
+            let ddgItems = await fetchDuckDuckGo(searchText: query)
+            if !ddgItems.isEmpty { return (formatResults(ddgItems, source: "DuckDuckGo"), nil, true) }
+        }
+
+        let diagNote = diagnostics.isEmpty ? "" : " (\(diagnostics.joined(separator: "; ")))"
+        return ("No web search results returned for \"\(query)\"\(diagNote). Try refining keywords or answering from existing knowledge.", nil, false)
+    }
+
+    public static func parse360MobileHTML(_ html: String, limit: Int = 8) -> [WebSearchResultItem] {
+        guard let cardSplitRegex = try? NSRegularExpression(
+            pattern: #"<div[^>]*class="[^"]*g-card[^"]*res-list[^"]*""#,
+            options: [.caseInsensitive]
+        ),
+        let titleRegex = try? NSRegularExpression(
+            pattern: #"<h3[^>]*class="[^"]*res-title[^"]*"[^>]*>([\s\S]*?)</h3>"#,
+            options: [.caseInsensitive]
+        ),
+        let jumpHrefRegex = try? NSRegularExpression(
+            pattern: #"href="([^"]*m\.so\.com/jump\?[^"]+)""#,
+            options: [.caseInsensitive]
+        ),
+        let pcurlRegex = try? NSRegularExpression(
+            pattern: #"data-pcurl="([^"]+)""#,
+            options: [.caseInsensitive]
+        ),
+        let summaryRegex = try? NSRegularExpression(
+            pattern: #"<(?:p|div)[^>]*class="[^"]*summary[^"]*"[^>]*>([\s\S]*?)</(?:p|div)>"#,
+            options: [.caseInsensitive]
+        ) else { return [] }
+
+        let ns = html as NSString
+        let matches = cardSplitRegex.matches(in: html, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return [] }
+
+        var results: [WebSearchResultItem] = []
+        var seenLinks = Set<String>()
+        for idx in 0..<matches.count {
+            let start = matches[idx].range.location
+            let end = (idx + 1 < matches.count) ? matches[idx + 1].range.location : ns.length
+            let slice = ns.substring(with: NSRange(location: start, length: min(end - start, 12_000)))
+            let sliceNS = slice as NSString
+            let sliceRange = NSRange(location: 0, length: sliceNS.length)
+
+            guard let titleMatch = titleRegex.firstMatch(in: slice, range: sliceRange),
+                  titleMatch.numberOfRanges >= 2 else { continue }
+            let title = stripInlineSearchMarkup(sliceNS.substring(with: titleMatch.range(at: 1)))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if title.isEmpty || title.contains("猜您关注") || title.contains("相关推荐") || title.contains("大家还在搜") || title.contains("其他人还在搜") {
+                continue
+            }
+
+            var resolvedLink = ""
+            if let hrefMatch = jumpHrefRegex.firstMatch(in: slice, range: sliceRange),
+               hrefMatch.numberOfRanges >= 2 {
+                let rawJump = decodeBasicEntities(sliceNS.substring(with: hrefMatch.range(at: 1)))
+                if let comps = URLComponents(string: rawJump),
+                   let u = comps.queryItems?.first(where: { $0.name == "u" })?.value {
+                    resolvedLink = u
+                }
+            }
+            if resolvedLink.isEmpty,
+               let pcMatch = pcurlRegex.firstMatch(in: slice, range: sliceRange),
+               pcMatch.numberOfRanges >= 2 {
+                resolvedLink = decodeBasicEntities(sliceNS.substring(with: pcMatch.range(at: 1)))
+            }
+            guard resolvedLink.hasPrefix("http://") || resolvedLink.hasPrefix("https://"),
+                  !resolvedLink.contains("m.so.com/s?"),
+                  !resolvedLink.contains("ai.so.com/search/") else { continue }
+
+            var snippet = ""
+            if let sumMatch = summaryRegex.firstMatch(in: slice, range: sliceRange),
+               sumMatch.numberOfRanges >= 2 {
+                snippet = stripInlineSearchMarkup(sliceNS.substring(with: sumMatch.range(at: 1)))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+
+            if seenLinks.insert(resolvedLink).inserted {
+                results.append(WebSearchResultItem(title: title, link: resolvedLink, snippet: String(snippet.prefix(280))))
+                if results.count >= limit { break }
+            }
+        }
+        return results
+    }
+
+    public static func parseSogouMobileHTML(_ html: String, limit: Int = 8) -> [WebSearchResultItem] {
+        // Support BOTH Sogou mobile card layouts:
+        // 1) `<a href="..."><h3 ...>...</h3></a>` (standard web cards)
+        // 2) `<h3 ...><a href="...">...</a></h3>` (enterprise / VR cards)
+        guard let anchorWrapsH3 = try? NSRegularExpression(
+            pattern: #"<a[^>]*href="([^"]+)"[^>]*>(?:(?!</a\b)[\s\S]){0,260}?<h3[^>]*>([\s\S]*?)</h3>(?:(?!</a\b)[\s\S]){0,160}?</a>"#,
+            options: [.caseInsensitive]
+        ),
+        let h3WrapsAnchor = try? NSRegularExpression(
+            pattern: #"<h3[^>]*>(?:(?!</h3\b)[\s\S]){0,260}?<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)</a>(?:(?!</h3\b)[\s\S]){0,160}?</h3>"#,
+            options: [.caseInsensitive]
+        ),
+        let embeddedURLRegex = try? NSRegularExpression(
+            pattern: #"(?:[?&]|&amp;)(?:url|pcurl)=(https?%3A%2F%2F[^&"' ]+)"#,
+            options: [.caseInsensitive]
+        ) else { return [] }
+
+        let ns = html as NSString
+        let fullRange = NSRange(location: 0, length: ns.length)
+        var candidates: [(location: Int, end: Int, rawHref: String, rawTitle: String)] = []
+
+        for m in anchorWrapsH3.matches(in: html, range: fullRange) where m.numberOfRanges >= 3 {
+            candidates.append((
+                m.range.location,
+                m.range.location + m.range.length,
+                ns.substring(with: m.range(at: 1)),
+                ns.substring(with: m.range(at: 2))
+            ))
+        }
+        for m in h3WrapsAnchor.matches(in: html, range: fullRange) where m.numberOfRanges >= 3 {
+            candidates.append((
+                m.range.location,
+                m.range.location + m.range.length,
+                ns.substring(with: m.range(at: 1)),
+                ns.substring(with: m.range(at: 2))
+            ))
+        }
+        candidates.sort { $0.location < $1.location }
+
+        var results: [WebSearchResultItem] = []
+        var seenLinks = Set<String>()
+
+        for (idx, item) in candidates.enumerated() {
+            let rawHref = decodeBasicEntities(item.rawHref)
+            let title = stripInlineSearchMarkup(item.rawTitle)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty,
+                  !title.hasSuffix("- 搜狗图片"),
+                  !title.contains("大家还在搜"),
+                  !title.contains("相关搜索"),
+                  !title.contains("猜您关注") else { continue }
+
+            var resolvedLink = ""
+            if let m = embeddedURLRegex.firstMatch(in: rawHref, range: NSRange(location: 0, length: (rawHref as NSString).length)),
+               m.numberOfRanges >= 2 {
+                let encoded = (rawHref as NSString).substring(with: m.range(at: 1))
+                resolvedLink = encoded.removingPercentEncoding ?? encoded
+            } else if let comps = URLComponents(string: rawHref.hasPrefix("http") ? rawHref : "https://m.sogou.com/\(rawHref)"),
+                      let target = comps.queryItems?.first(where: { $0.name == "url" || $0.name == "pcurl" })?.value {
+                resolvedLink = target
+            } else if rawHref.hasPrefix("http://") || rawHref.hasPrefix("https://") {
+                resolvedLink = rawHref
+            }
+            guard resolvedLink.hasPrefix("http://") || resolvedLink.hasPrefix("https://"),
+                  !resolvedLink.contains("pic.sogou.com"),
+                  !resolvedLink.contains("m.sogou.com/web/searchList") else { continue }
+
+            let nextCardStart = (idx + 1 < candidates.count) ? candidates[idx + 1].location : ns.length
+            let tailLen = min(1400, max(0, nextCardStart - item.end))
+            var snippet = ""
+            if tailLen > 0 {
+                let tail = ns.substring(with: NSRange(location: item.end, length: tailLen))
+                // Remove any incomplete trailing `<...` tag before stripping markup so `<div class=...` never leaks into snippets!
+                let cleaned = stripInlineSearchMarkup(tail)
+                    .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if cleaned.count > 12 {
+                    snippet = String(cleaned.prefix(240))
+                }
+            }
+
+            if seenLinks.insert(resolvedLink).inserted {
+                results.append(WebSearchResultItem(title: title, link: resolvedLink, snippet: snippet))
+                if results.count >= limit { break }
+            }
+        }
+        return results
+    }
+
+    private static func stripInlineSearchMarkup(_ text: String) -> String {
+        let withoutInline = text.replacingOccurrences(
+            of: #"</?(?:em|b|strong|i|span|mark)(?:\s[^>]*)?>"#,
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+        )
+        return stripMarkupTags(withoutInline)
+    }
+
+    private static func decodeBasicEntities(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&nbsp;", with: " ")
     }
 
     public struct WebSearchResultItem: Equatable, Sendable {
@@ -653,17 +996,25 @@ public struct LocalSandboxToolEngine: Sendable {
         return String(data: data, encoding: .isoLatin1)
     }
 
-    private static func stripMarkupTags(_ raw: String) -> String {
+    public static func stripMarkupTags(_ raw: String) -> String {
         var s = raw
-        s = s.replacingOccurrences(of: #"(?is)<(style|script)[^>]*>[\s\S]*?</\1>"#, with: "", options: .regularExpression)
-        s = s.replacingOccurrences(of: #"(?i)</(p|div|tr|li|h[1-6]|w:p|br\s*/?)>"#, with: "\n", options: .regularExpression)
+        // Strip comments, scripts, styles, noscript, and inline SVGs (including unclosed truncated trailing <script>/<style>)
+        s = s.replacingOccurrences(of: #"<!--[\s\S]*?-->"#, with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?is)<(style|script|noscript|svg)[^>]*>[\s\S]*?</\1>"#, with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?is)<(style|script|noscript|svg)[^>]*>[\s\S]*$"#, with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?i)</?(?:p|div|tr|li|h[1-6]|section|article|header|footer|w:p|br\s*/?)(?:\s[^>]*)?>"#, with: "\n", options: .regularExpression)
         s = s.replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression)
+        // Strip incomplete truncated trailing HTML tag (e.g. `<div class="text__sa...`) so raw tags never leak
+        s = s.replacingOccurrences(of: #"<[^>]*$"#, with: "", options: .regularExpression)
         s = s.replacingOccurrences(of: "&nbsp;", with: " ")
             .replacingOccurrences(of: "&amp;", with: "&")
             .replacingOccurrences(of: "&lt;", with: "<")
             .replacingOccurrences(of: "&gt;", with: ">")
             .replacingOccurrences(of: "&quot;", with: "\"")
-        s = s.replacingOccurrences(of: #"[ \t]{2,}"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "&#39;", with: "'")
+        // Collapse horizontal whitespace AND whitespace-padded blank lines (`\n \n \n`) cleanly
+        s = s.replacingOccurrences(of: #"[ \t\r]+"#, with: " ", options: .regularExpression)
+        s = s.replacingOccurrences(of: #" *\n *"#, with: "\n", options: .regularExpression)
         s = s.replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -1486,12 +1837,45 @@ public final class BoundedHTTP: NSObject, URLSessionTaskDelegate {
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                            newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        completionHandler(request.url.map(Self.allowed) == true ? request : nil)
+        guard let targetURL = request.url, Self.allowed(targetURL) else {
+            completionHandler(nil)
+            return
+        }
+        // Refuse silent redirects into search-engine CAPTCHA walls (e.g. http://qcaptcha.so.com/, m.sogou.com/captcha/, wappass.baidu.com)
+        let host = (targetURL.host ?? "").lowercased()
+        let path = targetURL.path.lowercased()
+        if host.contains("captcha") || host.contains("wappass.") || path.contains("captcha") || path.contains("antispider") {
+            completionHandler(nil)
+            return
+        }
+        // Auto-upgrade http:// redirect targets to https:// so iOS ATS never blocks same-site downgrades
+        if targetURL.scheme?.lowercased() == "http",
+           var comps = URLComponents(url: targetURL, resolvingAgainstBaseURL: false) {
+            comps.scheme = "https"
+            if let upgraded = comps.url {
+                var next = request
+                next.url = upgraded
+                completionHandler(next)
+                return
+            }
+        }
+        completionHandler(request)
     }
 
-    public static func read(_ request: URLRequest, limit: Int, image: Bool = false) async throws -> (Data, HTTPURLResponse) {
+    private static let ephemeralSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.httpShouldSetCookies = false
+        cfg.httpCookieAcceptPolicy = .never
+        cfg.waitsForConnectivity = false
+        cfg.timeoutIntervalForRequest = 15
+        cfg.timeoutIntervalForResource = 30
+        return URLSession(configuration: cfg)
+    }()
+
+    public static func read(_ request: URLRequest, limit: Int, image: Bool = false, ephemeral: Bool = false) async throws -> (Data, HTTPURLResponse) {
         guard let url = request.url, allowed(url) else { throw URLError(.unsupportedURL) }
-        let (bytes, response) = try await URLSession.shared.bytes(for: request, delegate: BoundedHTTP())
+        let session = ephemeral ? ephemeralSession : URLSession.shared
+        let (bytes, response) = try await session.bytes(for: request, delegate: BoundedHTTP())
         defer { bytes.task.cancel() }
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         if image {

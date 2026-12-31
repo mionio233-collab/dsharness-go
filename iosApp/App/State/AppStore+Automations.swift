@@ -131,8 +131,14 @@ extension AppStore {
         var delivered: [DeliveredFile] = []
 
         do {
-            for _ in 0..<12 {
+            let maxAutoRounds = 10
+            let maxAutoToolCalls = 20
+            for roundIdx in 0..<(maxAutoRounds + 1) {
                 if Task.isCancelled { throw CancellationError() }
+                let isFinalSynthesis = !extraTurns.isEmpty && (roundIdx == maxAutoRounds || toolRecords.count >= maxAutoToolCalls)
+                if isFinalSynthesis {
+                    extraTurns.append(.user(content: "已达到工具检索上限，请立即基于以上资料直接输出完整报告，不要再调用工具。"))
+                }
                 var roundText = ""
                 var roundReasoning = ""
                 var roundTools: [ToolCallPayload] = []
@@ -142,7 +148,7 @@ extension AppStore {
                     apiKey: key,
                     messages: [ChatMessage(role: .user, content: task.prompt)],
                     extraToolTurns: extraTurns,
-                    toolsJSONData: toolsPayloadData,
+                    toolsJSONData: isFinalSynthesis ? nil : toolsPayloadData,
                     systemPrompt: sysParts.joined(separator: "\n\n"),
                     effort: .medium,
                     fastBoost: false
@@ -154,22 +160,27 @@ extension AppStore {
                     if !delta.toolCalls.isEmpty { roundTools = delta.toolCalls }
                 }
                 collected += roundText
-                if roundTools.isEmpty { break }
+                if roundTools.isEmpty || isFinalSynthesis { break }
 
                 extraTurns.append(.assistant(content: roundText, reasoning: roundReasoning.isEmpty ? nil : roundReasoning, toolCalls: roundTools))
                 for call in roundTools {
                     if Task.isCancelled { throw CancellationError() }
                     let t0 = Date()
-                    let res = await executeAgentTool(
-                        call: call,
-                        permission: .auto,
-                        automation: true,
-                        allowWrite: task.allowWrite,
-                        allowNetwork: task.allowNetwork,
-                        allowImage: canWriteImages,
-                        convId: conv.id,
-                        workspaceTarget: .explicit(task.workspaceFolderId)
-                    )
+                    let res: (output: String, deliveredFile: DeliveredFile?, deliveredPlaces: [PlaceCardItem], succeeded: Bool)
+                    if toolRecords.count >= maxAutoToolCalls {
+                        res = ("已达到最大工具调用上限，请基于已有资料直接输出完整报告。", nil, [], true)
+                    } else {
+                        res = await executeAgentTool(
+                            call: call,
+                            permission: .auto,
+                            automation: true,
+                            allowWrite: task.allowWrite,
+                            allowNetwork: task.allowNetwork,
+                            allowImage: canWriteImages,
+                            convId: conv.id,
+                            workspaceTarget: .explicit(task.workspaceFolderId)
+                        )
+                    }
                     toolRecords.append(ToolCallRecord(id: call.id, name: call.name, arguments: call.arguments, output: res.output, succeeded: res.succeeded, durationMs: Int(Date().timeIntervalSince(t0) * 1000)))
                     if let f = res.deliveredFile { delivered.append(f) }
                     extraTurns.append(.toolResult(toolCallId: call.id, name: call.name, content: res.output))

@@ -862,6 +862,44 @@ extension AppStore {
                 isHighRisk: false
             )
 
+        case "web_search":
+            let query: String = {
+                for key in ["query", "q", "keywords", "keyword", "search_query", "text"] {
+                    if let s = args[key] as? String, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                }
+                if let list = args["queries"] as? [String], let first = list.first {
+                    return first.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                return ""
+            }()
+            return LocalToolApprovalRequest(
+                toolName: toolName,
+                title: t("请求联网搜索"),
+                summary: "本机 Agent 请求联网检索公开网页信息，是否允许？",
+                detail: query,
+                targetPath: nil,
+                workspaceName: nil,
+                kind: .network,
+                isHighRisk: false
+            )
+
+        case "search_places":
+            let query = ((args["query"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let loc = ((args["location"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let detailText = loc.isEmpty ? query : "\(loc) · \(query)"
+            return LocalToolApprovalRequest(
+                toolName: toolName,
+                title: t("请求检索地点"),
+                summary: "本机 Agent 请求检索地点与位置信息，是否允许？",
+                detail: detailText,
+                targetPath: nil,
+                workspaceName: nil,
+                kind: .network,
+                isHighRisk: false
+            )
+
         case "http_get":
             let url = ((args["url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             return LocalToolApprovalRequest(
@@ -1227,7 +1265,11 @@ extension AppStore {
         let systemPrompt: String
         let allowWrite = !liveVoiceMode && convTaskMode != .chat && convPermissionMode != .readOnly
         let allowNetwork = liveVoiceMode ? false : (convPermissionMode != .readOnly)
-        let allowPlaceSearchForTurn = !liveVoiceMode && allowNetwork && LivePlaceQueryDetector.shouldEnablePlaceSearchTool(for: text)
+        // In interactive chats (even in ReadOnly mode), keep web_search/place/workspace tools discoverable so
+        // requesting them triggers the interactive permission approval card instead of silently failing.
+        let allowWriteForSchema = !liveVoiceMode && convTaskMode != .chat
+        let allowNetworkForSchema = !liveVoiceMode
+        let allowPlaceSearchForTurn = !liveVoiceMode && LivePlaceQueryDetector.shouldEnablePlaceSearchTool(for: text)
         let toolsPayloadData: Data?
         let effectiveEffort: ReasoningEffort
         let effectiveFastBoost: Bool
@@ -1282,16 +1324,16 @@ extension AppStore {
             systemPrompt = sysParts.joined(separator: "\n\n")
             toolsPayloadData = LocalSandboxToolEngine.toolsSchemaData(
                 taskMode: convTaskMode,
-                allowWrite: allowWrite,
-                allowNetwork: allowNetwork,
+                allowWrite: allowWriteForSchema,
+                allowNetwork: allowNetworkForSchema,
                 allowImage: multimodalSettings.image.isConfigured,
                 allowMusic: multimodalSettings.music.isConfigured,
                 allowVideo: multimodalSettings.video.isConfigured,
-                allowSystemActions: systemToolsEnabled && convPermissionMode != .readOnly,
+                allowSystemActions: systemToolsEnabled,
                 hasBoundWorkspace: bound != nil,
-                allowOfficeDocuments: allowWrite,
+                allowOfficeDocuments: allowWriteForSchema,
                 allowPlaceSearch: allowPlaceSearchForTurn,
-                allowWebSearch: allowNetwork
+                allowWebSearch: allowNetworkForSchema
             )
             effectiveEffort = reasoningEffort
             effectiveFastBoost = fastBoost
@@ -1316,12 +1358,26 @@ extension AppStore {
                 var turnToolRecords: [ToolCallRecord] = []
                 let effectiveSystemPrompt = systemPrompt
 
-                // Multi-turn Agent Tool-Calling Loop (up to 16 rounds)
+                // Multi-turn Agent Tool-Calling Loop (up to 12 tool rounds / 24 total tool calls + 1 guaranteed no-tools final synthesis round
+                // so thorough agents NEVER silently terminate with empty content after exhausting their tool budget!)
+                let maxToolRounds = 12
+                let maxTotalToolCalls = 24
                 var recordedLiveTTFT = false
                 var placeSearchCallsInTurn = 0
                 var didContinuationRetry = false
-                for _ in 0..<16 {
+                for roundIdx in 0..<(maxToolRounds + 1) {
                     if Task.isCancelled { break }
+                    let isFinalSynthesisRound = !extraTurns.isEmpty && (roundIdx == maxToolRounds || turnToolRecords.count >= maxTotalToolCalls)
+                    if isFinalSynthesisRound {
+                        let elapsed = max(1, Int(Date().timeIntervalSince(startDate)))
+                        setTimeline(
+                            ExecutionTimelineSnapshot(phase: .streaming, statusLabel: "正在汇总检索结果并生成回答 · \(elapsed)s", elapsedSeconds: elapsed, stepCount: turnToolRecords.count, activeSteps: turnToolRecords),
+                            for: convId
+                        )
+                        extraTurns.append(.user(content: "已收集到足够资料并达到本轮工具检索上限。请立即基于以上已获取的全部信息，直接向用户输出完整、详实、结构清晰的最终回答，不要再调用任何工具。"))
+                    }
+                    let roundToolsPayloadData: Data? = isFinalSynthesisRound ? nil : toolsPayloadData
+
                     var roundContent = ""
                     var roundReasoning = ""
                     var roundTools: [ToolCallPayload] = []
@@ -1394,7 +1450,7 @@ extension AppStore {
                                 apiKey: apiKey,
                                 messages: history,
                                 extraToolTurns: extraTurns,
-                                toolsJSONData: toolsPayloadData,
+                                toolsJSONData: roundToolsPayloadData,
                                 systemPrompt: effectiveSystemPrompt,
                                 effort: effectiveEffort,
                                 fastBoost: effectiveFastBoost,
@@ -1487,11 +1543,11 @@ extension AppStore {
                         continue
                     }
 
-                    if Task.isCancelled || activeStreamTokensByConv[convId] != streamToken || roundTools.isEmpty {
+                    if Task.isCancelled || activeStreamTokensByConv[convId] != streamToken || roundTools.isEmpty || isFinalSynthesisRound {
                         break
                     }
 
-                    // Append assistant tool_calls turn and execute each requested tool
+                    // Append assistant tool_calls turn and execute each requested tool (capping total tool calls per turn cleanly)
                     extraTurns.append(.assistant(content: roundContent, reasoning: roundReasoning.isEmpty ? nil : roundReasoning, toolCalls: roundTools))
 
                     for call in roundTools {
@@ -1505,7 +1561,16 @@ extension AppStore {
 
                         let normalizedCallName = call.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                         let result: (output: String, deliveredFile: DeliveredFile?, deliveredPlaces: [PlaceCardItem], succeeded: Bool)
-                        if normalizedCallName == "search_places" && !allowPlaceSearchForTurn {
+                        if turnToolRecords.count >= maxTotalToolCalls {
+                            // Keep OpenAI/Anthropic wire protocol 100% valid by returning a toolResult for every toolCallId,
+                            // while stopping runaway 100+ tool-call loops so the next iteration immediately synthesizes the answer.
+                            result = (
+                                "已达到本轮最大工具调用次数上限（\(maxTotalToolCalls) 次），请停止检索并立即基于已获取信息输出完整回答。",
+                                nil,
+                                [],
+                                true
+                            )
+                        } else if normalizedCallName == "search_places" && !allowPlaceSearchForTurn {
                             result = (
                                 "error: 当前对话未开启或已明确禁止调用地图工具，请改用 web_search 联网搜索或直接回答，不要再次调用 search_places。",
                                 nil,
@@ -1539,8 +1604,8 @@ extension AppStore {
                         let rec = ToolCallRecord(
                             id: call.id,
                             name: call.name,
-                            arguments: String(call.arguments.prefix(180)),
-                            output: String(result.output.prefix(320)),
+                            arguments: String(call.arguments.prefix(500)),
+                            output: String(result.output.prefix(result.succeeded ? 600 : 1200)),
                             succeeded: result.succeeded,
                             durationMs: durationMs
                         )
@@ -1626,6 +1691,14 @@ extension AppStore {
                     for f in turnDeliveredFiles where !msg.deliveredFiles.contains(where: { $0.name == f.name }) {
                         msg.deliveredFiles.append(f)
                     }
+                    // Never leave a completely blank assistant message silently marked completed after a turn
+                    if msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        && msg.deliveredFiles.isEmpty
+                        && msg.deliveredPlaces.isEmpty
+                        && msg.errorBanner == nil {
+                        msg.errorBanner = "模型已完成检索/思考但未返回正文内容，请点击重试重新生成。"
+                        msg.isInterrupted = true
+                    }
                 }
                 setTimeline(
                     ExecutionTimelineSnapshot(phase: .completed, statusLabel: "已完成", elapsedSeconds: Int(duration), stepCount: turnToolRecords.count, activeSteps: turnToolRecords),
@@ -1641,14 +1714,20 @@ extension AppStore {
                     return
                 }
                 let duration = Date().timeIntervalSince(startDate)
+                let detailedErr: String = {
+                    if let u = error as? URLError {
+                        return "\(u.localizedDescription) (URLError \(u.code.rawValue))"
+                    }
+                    return error.localizedDescription
+                }()
                 updateAssistantMessage(convId: convId, messageId: assistantId) { msg in
-                    msg.errorBanner = error.localizedDescription
+                    msg.errorBanner = detailedErr
                     msg.durationSeconds = duration
                     msg.isInterrupted = true
                 }
                 setTimeline(ExecutionTimelineSnapshot(phase: .failed, statusLabel: "请求失败"), for: convId)
                 if isAppInBackground {
-                    postBackgroundChatNotification(convId: convId, title: "回复请求失败", body: error.localizedDescription)
+                    postBackgroundChatNotification(convId: convId, title: "回复请求失败", body: detailedErr)
                 }
             }
 
@@ -1745,25 +1824,48 @@ extension AppStore {
     ) async -> (output: String, deliveredFile: DeliveredFile?, deliveredPlaces: [PlaceCardItem], succeeded: Bool) {
         let targetConvId = convId ?? activeConversation.id
         let normalizedTool = call.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if sandboxEngine.isBlockedByReadOnly(toolName: normalizedTool, permission: permission) {
-            return ("error: 当前权限模式为「只读」，已拦截 \(call.name)。", nil, [], false)
-        }
-        if !allowWrite && LocalSandboxToolEngine.workspaceMutatingToolNames.contains(normalizedTool) {
-            return ("error: 当前任务未开启文件写入权限。", nil, [], false)
-        }
-        if !allowNetwork && ["http_get", "web_search", "search_places"].contains(normalizedTool) {
-            return ("error: 当前任务未开启联网权限。", nil, [], false)
-        }
-        if sandboxEngine.requiresUserApproval(toolName: normalizedTool, permission: permission) {
-            guard !automation else { return ("error: 自动化任务无法执行需人工审批的操作", nil, [], false) }
-            let approved = await requestLocalToolApproval(
-                toolName: normalizedTool,
-                arguments: call.arguments,
-                convId: targetConvId,
-                workspaceTarget: workspaceTarget
-            )
-            guard approved else {
-                return ("error: 用户拒绝执行工具 \(call.name)。", nil, [], false)
+        let isNetworkTool = ["http_get", "web_search", "search_places"].contains(normalizedTool)
+        let isMutatingTool = LocalSandboxToolEngine.workspaceMutatingToolNames.contains(normalizedTool)
+
+        var effectiveExecPermission = permission
+        if automation {
+            // Unattended background automations MUST fail closed strictly without interactive UI prompts.
+            if sandboxEngine.isBlockedByReadOnly(toolName: normalizedTool, permission: permission)
+                || (permission == .readOnly && isNetworkTool) {
+                return ("error: 当前权限模式为「只读」，已拦截 \(call.name)。", nil, [], false)
+            }
+            if !allowWrite && isMutatingTool {
+                return ("error: 当前任务未开启文件写入权限。", nil, [], false)
+            }
+            if !allowNetwork && isNetworkTool {
+                return ("error: 当前任务未开启联网权限。", nil, [], false)
+            }
+            if sandboxEngine.requiresUserApproval(toolName: normalizedTool, permission: permission) {
+                return ("error: 自动化任务无法执行需人工审批的操作", nil, [], false)
+            }
+        } else {
+            // Interactive user chat: re-read live permissionMode so tapping "允许并切为自动" immediately unlocks
+            // subsequent tool calls in the same turn, and ALWAYS prompt the user instead of hard-failing in ReadOnly!
+            let liveMode = permissionMode
+            effectiveExecPermission = liveMode
+            let blockedByReadOnly = (liveMode == .readOnly)
+                && (sandboxEngine.isBlockedByReadOnly(toolName: normalizedTool, permission: .readOnly) || isNetworkTool)
+            let blockedByWriteFlag = (!allowWrite && liveMode == .readOnly && isMutatingTool)
+            let blockedByNetFlag = (!allowNetwork && liveMode == .readOnly && isNetworkTool)
+            let needsAskApproval = sandboxEngine.requiresUserApproval(toolName: normalizedTool, permission: liveMode)
+
+            if blockedByReadOnly || blockedByWriteFlag || blockedByNetFlag || needsAskApproval {
+                let approved = await requestLocalToolApproval(
+                    toolName: normalizedTool,
+                    arguments: call.arguments,
+                    convId: targetConvId,
+                    workspaceTarget: workspaceTarget
+                )
+                guard approved else {
+                    return ("error: 用户拒绝执行工具 \(call.name)。", nil, [], false)
+                }
+                // User explicitly granted this invocation (or switched mode to Auto); allow LocalSandboxToolEngine to execute it.
+                effectiveExecPermission = (permissionMode == .readOnly) ? .auto : permissionMode
             }
         }
 
@@ -1836,7 +1938,7 @@ extension AppStore {
         default:
             let res = await withBoundWorkspaceRootAsync(target: workspaceTarget) { root in
                 let engine = LocalSandboxToolEngine(workspaceRoot: root)
-                return await engine.executeTool(name: call.name, argumentsJSON: call.arguments, permission: permission)
+                return await engine.executeTool(name: call.name, argumentsJSON: call.arguments, permission: effectiveExecPermission)
             }
             return (res.output, res.deliveredFile, [], res.succeeded)
         }

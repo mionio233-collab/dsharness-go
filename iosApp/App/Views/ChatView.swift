@@ -34,15 +34,9 @@ struct ChatView: View {
     @State var showCameraPicker = false
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
     @State var showDocImporter = false
-    @State private var isNearBottom = true
+    @State private var showScrollToBottomButton = false
     @State private var scrollPosition = ScrollPosition(edge: .top)
-    @State private var scrollMetrics = ChatScrollMetrics.empty
-    @State var isAutoFollowEnabled = true
-    @State private var isUserInteractingWithScroll = false
-    @State private var needsInitialScrollSync = false
-    @State private var lastTopClampVisibleMinY: CGFloat? = nil
-    @State private var lastAutoScrollAt: Date = .distantPast
-    @State private var pendingAutoScrollTask: Task<Void, Never>?
+    @State private var scrollTracker = ChatScrollTracker()
     @State private var lastHapticConversationId: String? = nil
     @State var isComposerMathPreviewCollapsed = false
     @State var showComposerMathQuickBar = false
@@ -59,25 +53,48 @@ struct ChatView: View {
         case transcribing(autoSend: Bool)
     }
 
-    private struct ChatScrollMetrics: Equatable {
+    /// Non-Observable reference box holding scroll tracking bookkeeping so 120Hz scrolling
+    /// NEVER mutates `@State` or invalidates `ChatView.body`.
+    @MainActor
+    final class ChatScrollTracker {
+        var isAutoFollowEnabled = true
+        var isUserInteractingWithScroll = false
+        var needsInitialScrollSync = false
+        var lastTopClampFlag = false
+        var lastAutoScrollAt: Date = .distantPast
+        var pendingAutoScrollTask: Task<Void, Never>?
+        var settleUntil: Date = .distantPast
+        var settleConvId: String = ""
+        var settleTask: Task<Void, Never>?
+        var latestState = ChatScrollEdgeState.empty
+    }
+
+    /// Minimal Equatable projection from `ScrollGeometry` that intentionally OMITS per-pixel
+    /// `visibleMinY`/`visibleMaxY` during normal scrollable motion, reducing `onScrollGeometryChange`
+    /// action invocations from 120/sec down to ~0/sec while scrolling long replies!
+    struct ChatScrollEdgeState: Equatable {
+        let conversationId: String
         let contentHeight: CGFloat
         let visibleHeight: CGFloat
-        let visibleMinY: CGFloat
-        let visibleMaxY: CGFloat
+        let canScroll: Bool
+        let isNearBottom: Bool
+        let needsAutoFollow: Bool
+        let needsTopClamp: Bool
 
-        static let empty = ChatScrollMetrics(contentHeight: 0, visibleHeight: 0, visibleMinY: 0, visibleMaxY: 0)
+        static let empty = ChatScrollEdgeState(
+            conversationId: "",
+            contentHeight: 0,
+            visibleHeight: 0,
+            canScroll: false,
+            isNearBottom: true,
+            needsAutoFollow: false,
+            needsTopClamp: false
+        )
+    }
 
-        var canScroll: Bool {
-            contentHeight - visibleHeight > 8
-        }
-
-        var distanceFromBottom: CGFloat {
-            max(0, contentHeight - visibleMaxY)
-        }
-
-        var isNearBottom: Bool {
-            !canScroll || distanceFromBottom <= 84
-        }
+    var isAutoFollowEnabled: Bool {
+        get { scrollTracker.isAutoFollowEnabled }
+        nonmutating set { scrollTracker.isAutoFollowEnabled = newValue }
     }
 
     /// Per-conversation composer text backed directly by `AppStore.composerStatesByConv[activeConversation.id]`.
@@ -94,28 +111,29 @@ struct ChatView: View {
 
     private func scheduleStreamingScrollToBottom() {
         let now = Date()
-        let elapsed = now.timeIntervalSince(lastAutoScrollAt)
+        let elapsed = now.timeIntervalSince(scrollTracker.lastAutoScrollAt)
         if elapsed >= 0.085 {
-            pendingAutoScrollTask?.cancel()
-            pendingAutoScrollTask = nil
-            lastAutoScrollAt = now
+            scrollTracker.pendingAutoScrollTask?.cancel()
+            scrollTracker.pendingAutoScrollTask = nil
+            scrollTracker.lastAutoScrollAt = now
             var tx = Transaction()
             tx.disablesAnimations = true
             withTransaction(tx) {
                 scrollPosition.scrollTo(edge: .bottom)
             }
-        } else if pendingAutoScrollTask == nil {
+        } else if scrollTracker.pendingAutoScrollTask == nil {
             let delayMs = max(20, Int(((0.09 - elapsed) * 1000).rounded()))
-            pendingAutoScrollTask = Task { @MainActor in
+            let tracker = scrollTracker
+            tracker.pendingAutoScrollTask = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(delayMs))
-                pendingAutoScrollTask = nil
+                tracker.pendingAutoScrollTask = nil
                 guard !Task.isCancelled,
                       store.isCurrentlyStreaming,
-                      isAutoFollowEnabled,
-                      !isUserInteractingWithScroll,
-                      scrollMetrics.canScroll,
-                      scrollMetrics.distanceFromBottom > 2 else { return }
-                lastAutoScrollAt = Date()
+                      tracker.isAutoFollowEnabled,
+                      !tracker.isUserInteractingWithScroll,
+                      tracker.latestState.canScroll,
+                      tracker.latestState.needsAutoFollow else { return }
+                tracker.lastAutoScrollAt = Date()
                 var tx = Transaction()
                 tx.disablesAnimations = true
                 withTransaction(tx) {
@@ -234,175 +252,21 @@ struct ChatView: View {
                             }
                         }
                 } else {
+                    let isStreamingNow = store.isCurrentlyStreaming
+                    let currentConvId = conversation.id
+                    let tracker = scrollTracker
                     ScrollViewReader { proxy in
                         ScrollView {
-                            LazyVStack(spacing: 16) {
-                                let hasFloatingWorkspacePill = store.isDesktopMode || store.taskMode != .chat
-                                Color.clear
-                                    .frame(height: hasFloatingWorkspacePill ? 48 : 8)
-
-                                if store.isDesktopMode && store.activeRemoteHasMore {
-                                    Button {
-                                        Task { await store.loadOlderRemoteMessages() }
-                                    } label: {
-                                        HStack(spacing: 6) {
-                                            if store.isLoadingOlderRemoteHistory {
-                                                ProgressView().controlSize(.mini)
-                                            } else {
-                                                Image(systemName: "clock.arrow.circlepath").font(.caption)
-                                            }
-                                            Text(store.isLoadingOlderRemoteHistory ? store.t("正在加载更早消息…") : store.t("加载更早消息"))
-                                                .font(.caption.weight(.medium))
-                                        }
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 7)
-                                        .dshGlassCapsule(theme: store.visualTheme, intensity: store.glassIntensity)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .disabled(store.isLoadingOlderRemoteHistory)
-                                }
-
-                                // Remote Todo Progress Panel (collapsible, matching Android ChatDetail)
-                                if conversation.isRemote && !store.remoteTodos.isEmpty {
-                                    remoteTodoPanel(accentColor: accentColor)
-                                }
-
-                                if store.isLoadingRemoteHistory && conversation.messages.isEmpty {
-                                    VStack(spacing: 12) {
-                                        ProgressView()
-                                        Text(store.t("正在同步电脑端会话记录…"))
-                                            .font(.subheadline)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.top, 120)
-                                } else if store.isDesktopMode, let err = store.remoteHistoryError, conversation.messages.isEmpty {
-                                    VStack(spacing: 12) {
-                                        Image(systemName: "exclamationmark.triangle.fill")
-                                            .font(.title2)
-                                            .foregroundStyle(.orange)
-                                        Text(store.t("拉取电脑端会话失败"))
-                                            .font(.headline)
-                                        Text(err)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                            .multilineTextAlignment(.center)
-                                        if let sid = store.activeRemoteSessionId {
-                                            Button {
-                                                Task {
-                                                    await store.loadRemoteSessionHistory(sessionId: sid, silent: false)
-                                                    await store.loadRemoteSessionExtras(sessionId: sid)
-                                                }
-                                            } label: {
-                                                Label(store.t("重新拉取"), systemImage: "arrow.clockwise")
-                                                    .font(.subheadline.weight(.semibold))
-                                                    .padding(.horizontal, 18)
-                                                    .padding(.vertical, 9)
-                                            }
-                                            .buttonStyle(.borderedProminent)
-                                            .tint(Color(hex: 0x10B981))
-                                        }
-                                    }
-                                    .padding(20)
-                                    .dshGlassCard(cornerRadius: 20, theme: store.visualTheme, intensity: store.glassIntensity)
-                                    .padding(.top, 90)
-                                } else if conversation.messages.isEmpty {
-                                    ChatComposerDockScope {
-                                        emptyHeroSection(accentColor: accentColor)
+                            Group {
+                                if conversation.messages.count <= 16 {
+                                    VStack(spacing: 16) {
+                                        chatScrollContent(conversation: conversation, accent: accent, accentColor: accentColor)
                                     }
                                 } else {
-                                    let messages = conversation.messages
-                                    let lastAssistantId = messages.last(where: { $0.role == .assistant })?.id
-                                    let lastUserId = messages.last(where: { $0.role == .user })?.id
-                                    let actionBarIds: Set<String> = {
-                                        var ids = Set<String>()
-                                        ids.reserveCapacity(messages.count / 2 + 1)
-                                        for idx in messages.indices where ChatMessageActionBarPolicy.shouldShowActionBar(
-                                            messages: messages,
-                                            at: idx,
-                                            isCurrentlyStreaming: store.isCurrentlyStreaming
-                                        ) {
-                                            ids.insert(messages[idx].id)
-                                        }
-                                        return ids
-                                    }()
-                                    ForEach(messages) { message in
-                                        let showActionBar = actionBarIds.contains(message.id)
-                                        ChatMessageRow(
-                                            message: message,
-                                            isLatestAssistant: message.id == lastAssistantId,
-                                            isLatestUser: message.id == lastUserId,
-                                            isActivelyStreaming: store.isCurrentlyStreaming && message.id == lastAssistantId,
-                                            shouldShowActionBar: showActionBar,
-                                            isSpeaking: speechSpeaker.speakingMessageId == message.id,
-                                            language: store.languagePreference,
-                                            theme: store.visualTheme,
-                                            intensity: store.glassIntensity,
-                                            accent: accent,
-                                            thinkingPlugin: store.activeThinkingStatus,
-                                            boundWorkspaceName: store.activeBoundWorkspace?.name,
-                                            onOpenFile: { store.openDeliveredFile($0) },
-                                            onOpenLink: { store.activeBrowserURL = $0 },
-                                            onSaveImageToWorkspace: { data, name in
-                                                if let saved = store.saveImageDataToBoundWorkspace(data, suggestedName: name) {
-                                                    let targetLabel = store.activeBoundWorkspace?.name ?? store.t("默认沙箱工作区")
-                                                    store.showToast(String(format: store.t("已保存到「%@」：%@"), "\(targetLabel)", "\(saved)"))
-                                                    return saved
-                                                }
-                                                store.showToast(store.t("保存到工作区失败，请检查目录权限"))
-                                                return nil
-                                            },
-                                            onShowToast: { store.showToast($0) },
-                                            onInstallPluginFile: { file in
-                                                if let u = file.resolvedLocalURL,
-                                                   let raw = try? String(contentsOf: u, encoding: .utf8) {
-                                                    do { try store.installPluginJSON(raw) }
-                                                    catch { store.showToast(String(format: store.t("安装失败：%@"), "\(error.localizedDescription)")) }
-                                                }
-                                            },
-                                            onShare: { store.activeShareConversation = conversation },
-                                            onReplay: { store.activeReplayConversation = conversation },
-                                            onFeedback: { store.setMessageFeedback(messageId: message.id, feedback: $0) },
-                                            onRegenerate: { store.regenerateLastResponse() },
-                                            onToggleSpeak: {
-                                                speechSpeaker.toggleSpeak(
-                                                    messageId: message.id,
-                                                    markdown: message.content,
-                                                    locale: store.resolvedSpeechLocale
-                                                )
-                                            },
-                                            onModifyResponse: { style in
-                                                speechSpeaker.stop()
-                                                store.enqueueOrSend(style.instruction(in: store.languagePreference))
-                                            },
-                                            onFollowUpTap: { prompt in
-                                                speechSpeaker.stop()
-                                                store.enqueueOrSend(prompt)
-                                            },
-                                            onEdit: {
-                                                DshKeyboardDismiss.suppressBriefly()
-                                                store.beginEditingMessage(message)
-                                                composerFocused = true
-                                            }
-                                        )
-                                        .id(message.id)
-                                    }
-                                    if store.isCurrentlyStreaming && conversation.messages.last?.role != .assistant {
-                                        DshSeekingStatusView(
-                                            startedAt: conversation.messages.last?.createdAt ?? Date(),
-                                            language: store.languagePreference,
-                                            accentColor: accentColor,
-                                            thinkingPlugin: store.activeThinkingStatus
-                                        )
-                                        .id("SEEKING_TAIL_PENDING")
+                                    LazyVStack(spacing: 16) {
+                                        chatScrollContent(conversation: conversation, accent: accent, accentColor: accentColor)
                                     }
                                 }
-
-                                Color.clear
-                                    .frame(height: 1)
-                                    .padding(.top, conversation.messages.isEmpty ? 140 : 168)
-                                    .id("BOTTOM_ANCHOR")
                             }
                             .padding(.horizontal, 16)
                         }
@@ -410,47 +274,79 @@ struct ChatView: View {
                         .scrollDismissesKeyboard(.interactively)
                         .onScrollPhaseChange { oldPhase, newPhase in
                             let interacting = (newPhase == .interacting || newPhase == .tracking)
-                            isUserInteractingWithScroll = interacting
+                            scrollTracker.isUserInteractingWithScroll = interacting
+                            if interacting {
+                                scrollTracker.settleUntil = .distantPast
+                                scrollTracker.settleTask?.cancel()
+                                scrollTracker.settleTask = nil
+                            }
                             if (oldPhase == .interacting || oldPhase == .decelerating), newPhase == .idle {
-                                if scrollMetrics.canScroll {
-                                    isAutoFollowEnabled = scrollMetrics.isNearBottom
+                                if scrollTracker.latestState.canScroll {
+                                    scrollTracker.isAutoFollowEnabled = scrollTracker.latestState.isNearBottom
                                 } else {
-                                    isAutoFollowEnabled = true
+                                    scrollTracker.isAutoFollowEnabled = true
                                 }
-                            } else if interacting && scrollMetrics.canScroll && !scrollMetrics.isNearBottom {
-                                isAutoFollowEnabled = false
+                            } else if interacting && scrollTracker.latestState.canScroll && !scrollTracker.latestState.isNearBottom {
+                                scrollTracker.isAutoFollowEnabled = false
                             }
                         }
-                        .onScrollGeometryChange(for: ChatScrollMetrics.self) { geo in
-                            ChatScrollMetrics(
-                                contentHeight: geo.contentSize.height.rounded(),
-                                visibleHeight: max(1, geo.visibleRect.height).rounded(),
-                                visibleMinY: geo.visibleRect.minY.rounded(),
-                                visibleMaxY: geo.visibleRect.maxY.rounded()
+                        .onScrollGeometryChange(for: ChatScrollEdgeState.self) { geo in
+                            let contentH = geo.contentSize.height.rounded()
+                            let visibleH = max(1, geo.visibleRect.height).rounded()
+                            let canScroll = (contentH - visibleH) > 8
+                            let distBottom = max(0, contentH - geo.visibleRect.maxY)
+                            let nearBottom = !canScroll || distBottom <= 84
+                            let needsFollow = canScroll && distBottom > 2
+                            let needsClamp = !canScroll && abs(geo.visibleRect.minY) > 4
+                            // Track fine-grained contentHeight during streaming or initial settle window;
+                            // during steady 120Hz scrolling it stays 0 so geometry refinements fire 0 callbacks.
+                            let trackedContentH: CGFloat = (isStreamingNow || Date() < tracker.settleUntil) ? contentH : 0
+                            return ChatScrollEdgeState(
+                                conversationId: currentConvId,
+                                contentHeight: trackedContentH,
+                                visibleHeight: visibleH,
+                                canScroll: canScroll,
+                                isNearBottom: nearBottom,
+                                needsAutoFollow: needsFollow,
+                                needsTopClamp: needsClamp
                             )
-                        } action: { oldMetrics, newMetrics in
-                            scrollMetrics = newMetrics
-                            let near = newMetrics.isNearBottom
-                            if isNearBottom != near {
-                                isNearBottom = near
+                        } action: { oldState, newState in
+                            scrollTracker.latestState = newState
+                            let shouldShowBtn = newState.canScroll && !newState.isNearBottom
+                            if showScrollToBottomButton != shouldShowBtn {
+                                showScrollToBottomButton = shouldShowBtn
                             }
 
                             // 1. Handle initial open / conversation switch cleanly AFTER real geometry is measured:
-                            //    - Long conversation (`canScroll`): jump straight to bottom
+                            //    - Long conversation (`canScroll`): jump straight to BOTTOM_ANCHOR + settle-window re-pins
                             //    - Short / brand-new conversation (`!canScroll`): stay cleanly pinned to top (zero blank void!)
-                            if needsInitialScrollSync && newMetrics.visibleHeight > 120 {
-                                needsInitialScrollSync = false
-                                if newMetrics.canScroll {
+                            if scrollTracker.needsInitialScrollSync && newState.visibleHeight > 120 {
+                                scrollTracker.needsInitialScrollSync = false
+                                if newState.canScroll {
+                                    let convId = conversation.id
+                                    scrollTracker.settleUntil = Date().addingTimeInterval(1.0)
+                                    scrollTracker.settleConvId = convId
+                                    scrollTracker.settleTask?.cancel()
                                     var tx = Transaction()
                                     tx.disablesAnimations = true
                                     withTransaction(tx) {
-                                        if conversation.messages.count > 4 {
-                                            proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
-                                        } else {
-                                            scrollPosition.scrollTo(edge: .bottom)
+                                        proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+                                    }
+                                    scrollTracker.settleTask = Task { @MainActor in
+                                        for deltaMs in [60, 120, 220, 400] {
+                                            try? await Task.sleep(for: .milliseconds(deltaMs))
+                                            guard !Task.isCancelled,
+                                                  tracker.settleConvId == convId,
+                                                  !tracker.isUserInteractingWithScroll,
+                                                  Date() < tracker.settleUntil.addingTimeInterval(0.1) else { return }
+                                            var rtx = Transaction()
+                                            rtx.disablesAnimations = true
+                                            withTransaction(rtx) {
+                                                proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+                                            }
                                         }
                                     }
-                                } else if abs(newMetrics.visibleMinY) > 3 {
+                                } else if newState.needsTopClamp {
                                     var tx = Transaction()
                                     tx.disablesAnimations = true
                                     withTransaction(tx) {
@@ -460,42 +356,56 @@ struct ChatView: View {
                                 return
                             }
 
+                            // 1b. During initial settle window, re-pin immediately if async layout (tables/math) changes height
+                            if Date() < scrollTracker.settleUntil
+                                && scrollTracker.settleConvId == conversation.id
+                                && !scrollTracker.isUserInteractingWithScroll
+                                && newState.canScroll
+                                && newState.contentHeight != oldState.contentHeight {
+                                var tx = Transaction()
+                                tx.disablesAnimations = true
+                                withTransaction(tx) {
+                                    proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+                                }
+                                return
+                            }
+
                             // 2. Short-conversation top-pinning guard (prevents Image 1 top blank gap during keyboard dismissal!)
-                            if !newMetrics.canScroll {
-                                if !isUserInteractingWithScroll && abs(newMetrics.visibleMinY) > 4 {
-                                    if lastTopClampVisibleMinY != newMetrics.visibleMinY {
-                                        lastTopClampVisibleMinY = newMetrics.visibleMinY
+                            if !newState.canScroll {
+                                if !scrollTracker.isUserInteractingWithScroll && newState.needsTopClamp {
+                                    if !scrollTracker.lastTopClampFlag {
+                                        scrollTracker.lastTopClampFlag = true
                                         var tx = Transaction()
                                         tx.disablesAnimations = true
                                         withTransaction(tx) {
                                             scrollPosition.scrollTo(edge: .top)
                                         }
                                     }
-                                } else if abs(newMetrics.visibleMinY) <= 4 {
-                                    lastTopClampVisibleMinY = nil
+                                } else if !newState.needsTopClamp {
+                                    scrollTracker.lastTopClampFlag = false
                                 }
                                 return
                             }
-                            lastTopClampVisibleMinY = nil
+                            scrollTracker.lastTopClampFlag = false
 
                             // 3. Smooth, layout-synchronized streaming auto-follow (only after real contentHeight growth!)
                             if store.isCurrentlyStreaming
-                                && isAutoFollowEnabled
-                                && !isUserInteractingWithScroll
-                                && newMetrics.contentHeight > oldMetrics.contentHeight
-                                && newMetrics.distanceFromBottom > 2 {
+                                && scrollTracker.isAutoFollowEnabled
+                                && !scrollTracker.isUserInteractingWithScroll
+                                && newState.contentHeight > oldState.contentHeight
+                                && newState.needsAutoFollow {
                                 scheduleStreamingScrollToBottom()
                             }
                         }
                         .onAppear {
-                            isAutoFollowEnabled = true
-                            isUserInteractingWithScroll = false
-                            lastTopClampVisibleMinY = nil
+                            scrollTracker.isAutoFollowEnabled = true
+                            scrollTracker.isUserInteractingWithScroll = false
+                            scrollTracker.lastTopClampFlag = false
                             // Only sync to bottom for existing conversations; a freshly sent 1st turn stays flush at top!
                             if conversation.messages.count > 2 {
-                                needsInitialScrollSync = true
+                                scrollTracker.needsInitialScrollSync = true
                             } else {
-                                needsInitialScrollSync = false
+                                scrollTracker.needsInitialScrollSync = false
                                 var tx = Transaction()
                                 tx.disablesAnimations = true
                                 withTransaction(tx) {
@@ -504,17 +414,25 @@ struct ChatView: View {
                             }
                         }
                         .onChange(of: conversation.id) { _, _ in
-                            pendingAutoScrollTask?.cancel()
-                            pendingAutoScrollTask = nil
-                            isAutoFollowEnabled = true
-                            isUserInteractingWithScroll = false
-                            lastTopClampVisibleMinY = nil
+                            scrollTracker.pendingAutoScrollTask?.cancel()
+                            scrollTracker.pendingAutoScrollTask = nil
+                            scrollTracker.settleTask?.cancel()
+                            scrollTracker.settleTask = nil
+                            scrollTracker.settleUntil = .distantPast
+                            scrollTracker.settleConvId = ""
+                            scrollTracker.isAutoFollowEnabled = true
+                            scrollTracker.isUserInteractingWithScroll = false
+                            scrollTracker.lastTopClampFlag = false
+                            if showScrollToBottomButton { showScrollToBottomButton = false }
                             if !conversation.messages.isEmpty {
-                                needsInitialScrollSync = true
+                                scrollTracker.needsInitialScrollSync = true
                             }
                         }
                         .onChange(of: conversation.messages.count) { oldCount, newCount in
-                            if newCount > oldCount && isAutoFollowEnabled && !isUserInteractingWithScroll && scrollMetrics.canScroll {
+                            if newCount > oldCount
+                                && scrollTracker.isAutoFollowEnabled
+                                && !scrollTracker.isUserInteractingWithScroll
+                                && scrollTracker.latestState.canScroll {
                                 withAnimation(.easeOut(duration: 0.22)) {
                                     scrollPosition.scrollTo(edge: .bottom)
                                 }
@@ -530,7 +448,7 @@ struct ChatView: View {
                                     theme: store.visualTheme,
                                     dark: dark,
                                     onJumpToMessage: { msgId in
-                                        isAutoFollowEnabled = false
+                                        scrollTracker.isAutoFollowEnabled = false
                                         withAnimation(.snappy(duration: 0.30)) {
                                             proxy.scrollTo(msgId, anchor: UnitPoint(x: 0.5, y: 0.10))
                                         }
@@ -539,12 +457,12 @@ struct ChatView: View {
                             }
                         }
                         .overlay(alignment: .bottom) {
-                            if !isNearBottom && scrollMetrics.canScroll && !conversation.messages.isEmpty {
+                            if showScrollToBottomButton && !conversation.messages.isEmpty {
                                 DshGlassCircleButton(systemImage: "chevron.down", theme: store.visualTheme, size: 40) {
-                                    isAutoFollowEnabled = true
+                                    scrollTracker.isAutoFollowEnabled = true
                                     withAnimation(DswGlassTokens.lensTravelSpring.swiftUIAnimation) {
                                         scrollPosition.scrollTo(edge: .bottom)
-                                        isNearBottom = true
+                                        showScrollToBottomButton = false
                                     }
                                 }
                                 .padding(.bottom, 114)
@@ -968,8 +886,12 @@ struct ChatView: View {
         .onDisappear {
             speechSpeaker.stop()
             dictationFinishTask?.cancel()
-            pendingAutoScrollTask?.cancel()
-            pendingAutoScrollTask = nil
+            scrollTracker.pendingAutoScrollTask?.cancel()
+            scrollTracker.pendingAutoScrollTask = nil
+            scrollTracker.settleTask?.cancel()
+            scrollTracker.settleTask = nil
+            scrollTracker.settleUntil = .distantPast
+            scrollTracker.settleConvId = ""
             if dictationPhase != .idle {
                 voiceRecorder.cancelRecording()
                 dictationPhase = .idle
@@ -1268,6 +1190,180 @@ struct ChatView: View {
                 refreshStarterPrompts(avoidPrevious: true)
             }
         }
+    }
+
+    @ViewBuilder
+    private func chatScrollContent(
+        conversation: ChatConversation,
+        accent: DshAccent,
+        accentColor: Color
+    ) -> some View {
+        let hasFloatingWorkspacePill = store.isDesktopMode || store.taskMode != .chat
+        Color.clear
+            .frame(height: hasFloatingWorkspacePill ? 48 : 8)
+
+        if store.isDesktopMode && store.activeRemoteHasMore {
+            Button {
+                Task { await store.loadOlderRemoteMessages() }
+            } label: {
+                HStack(spacing: 6) {
+                    if store.isLoadingOlderRemoteHistory {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "clock.arrow.circlepath").font(.caption)
+                    }
+                    Text(store.isLoadingOlderRemoteHistory ? store.t("正在加载更早消息…") : store.t("加载更早消息"))
+                        .font(.caption.weight(.medium))
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .dshGlassCapsule(theme: store.visualTheme, intensity: store.glassIntensity)
+            }
+            .buttonStyle(.plain)
+            .disabled(store.isLoadingOlderRemoteHistory)
+        }
+
+        // Remote Todo Progress Panel (collapsible, matching Android ChatDetail)
+        if conversation.isRemote && !store.remoteTodos.isEmpty {
+            remoteTodoPanel(accentColor: accentColor)
+        }
+
+        if store.isLoadingRemoteHistory && conversation.messages.isEmpty {
+            VStack(spacing: 12) {
+                ProgressView()
+                Text(store.t("正在同步电脑端会话记录…"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 120)
+        } else if store.isDesktopMode, let err = store.remoteHistoryError, conversation.messages.isEmpty {
+            VStack(spacing: 12) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.title2)
+                    .foregroundStyle(.orange)
+                Text(store.t("拉取电脑端会话失败"))
+                    .font(.headline)
+                Text(err)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                if let sid = store.activeRemoteSessionId {
+                    Button {
+                        Task {
+                            await store.loadRemoteSessionHistory(sessionId: sid, silent: false)
+                            await store.loadRemoteSessionExtras(sessionId: sid)
+                        }
+                    } label: {
+                        Label(store.t("重新拉取"), systemImage: "arrow.clockwise")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 9)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(hex: 0x10B981))
+                }
+            }
+            .padding(20)
+            .dshGlassCard(cornerRadius: 20, theme: store.visualTheme, intensity: store.glassIntensity)
+            .padding(.top, 90)
+        } else if conversation.messages.isEmpty {
+            ChatComposerDockScope {
+                emptyHeroSection(accentColor: accentColor)
+            }
+        } else {
+            let messages = conversation.messages
+            let lastAssistantId = messages.last(where: { $0.role == .assistant })?.id
+            let lastUserId = messages.last(where: { $0.role == .user })?.id
+            let actionBarIds: Set<String> = {
+                var ids = Set<String>()
+                ids.reserveCapacity(messages.count / 2 + 1)
+                for idx in messages.indices where ChatMessageActionBarPolicy.shouldShowActionBar(
+                    messages: messages,
+                    at: idx,
+                    isCurrentlyStreaming: store.isCurrentlyStreaming
+                ) {
+                    ids.insert(messages[idx].id)
+                }
+                return ids
+            }()
+            ForEach(messages) { message in
+                let showActionBar = actionBarIds.contains(message.id)
+                ChatMessageRow(
+                    message: message,
+                    isLatestAssistant: message.id == lastAssistantId,
+                    isLatestUser: message.id == lastUserId,
+                    isActivelyStreaming: store.isCurrentlyStreaming && message.id == lastAssistantId,
+                    shouldShowActionBar: showActionBar,
+                    isSpeaking: speechSpeaker.speakingMessageId == message.id,
+                    language: store.languagePreference,
+                    theme: store.visualTheme,
+                    intensity: store.glassIntensity,
+                    accent: accent,
+                    thinkingPlugin: store.activeThinkingStatus,
+                    boundWorkspaceName: store.activeBoundWorkspace?.name,
+                    onOpenFile: { store.openDeliveredFile($0) },
+                    onOpenLink: { store.activeBrowserURL = $0 },
+                    onSaveImageToWorkspace: { data, name in
+                        if let saved = store.saveImageDataToBoundWorkspace(data, suggestedName: name) {
+                            let targetLabel = store.activeBoundWorkspace?.name ?? store.t("默认沙箱工作区")
+                            store.showToast(String(format: store.t("已保存到「%@」：%@"), "\(targetLabel)", "\(saved)"))
+                            return saved
+                        }
+                        store.showToast(store.t("保存到工作区失败，请检查目录权限"))
+                        return nil
+                    },
+                    onShowToast: { store.showToast($0) },
+                    onInstallPluginFile: { file in
+                        if let u = file.resolvedLocalURL,
+                           let raw = try? String(contentsOf: u, encoding: .utf8) {
+                            do { try store.installPluginJSON(raw) }
+                            catch { store.showToast(String(format: store.t("安装失败：%@"), "\(error.localizedDescription)")) }
+                        }
+                    },
+                    onShare: { store.activeShareConversation = conversation },
+                    onReplay: { store.activeReplayConversation = conversation },
+                    onFeedback: { store.setMessageFeedback(messageId: message.id, feedback: $0) },
+                    onRegenerate: { store.regenerateLastResponse() },
+                    onToggleSpeak: {
+                        speechSpeaker.toggleSpeak(
+                            messageId: message.id,
+                            markdown: message.content,
+                            locale: store.resolvedSpeechLocale
+                        )
+                    },
+                    onModifyResponse: { style in
+                        speechSpeaker.stop()
+                        store.enqueueOrSend(style.instruction(in: store.languagePreference))
+                    },
+                    onFollowUpTap: { prompt in
+                        speechSpeaker.stop()
+                        store.enqueueOrSend(prompt)
+                    },
+                    onEdit: {
+                        DshKeyboardDismiss.suppressBriefly()
+                        store.beginEditingMessage(message)
+                        composerFocused = true
+                    }
+                )
+                .id(message.id)
+            }
+            if store.isCurrentlyStreaming && conversation.messages.last?.role != .assistant {
+                DshSeekingStatusView(
+                    startedAt: conversation.messages.last?.createdAt ?? Date(),
+                    language: store.languagePreference,
+                    accentColor: accentColor,
+                    thinkingPlugin: store.activeThinkingStatus
+                )
+                .id("SEEKING_TAIL_PENDING")
+            }
+        }
+
+        Color.clear
+            .frame(height: 1)
+            .padding(.top, conversation.messages.isEmpty ? 140 : 168)
+            .id("BOTTOM_ANCHOR")
     }
 
 }

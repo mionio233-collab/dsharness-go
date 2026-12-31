@@ -2657,6 +2657,56 @@ extension DSHarnessCoreTests {
         #expect(parsed[0].link == "https://example.com/zhihouzi")
         #expect(parsed[0].snippet == "一家位于厦门的 AI 创新公司。")
 
+        // 4b. 360 Mobile & Sogou Mobile Chinese search HTML parsers extract real URLs and snippets
+        let sample360 = """
+        <div class="g-card res-list og" data-pcurl="https://www.qcc.com/firm/123.html">
+          <a class="alink" href="https://m.so.com/jump?u=https%3A%2F%2Fwww.qcc.com%2Ffirm%2F123.html&amp;from=m.so.com">
+            <h3 class="res-title"><em>厦门纸猴子</em>科技有限公司 企查查</h3>
+            <p class="g-main summary"><b>厦门纸猴子</b>科技有限公司成立于2025-12-24，法定代表人谢佳鹏。</p>
+          </a>
+        </div>
+        <div class="g-card res-list">
+          <h3 class="res-title">厦门纸猴子_猜您关注</h3>
+        </div>
+        """
+        let parsed360 = LocalSandboxToolEngine.parse360MobileHTML(sample360, limit: 5)
+        #expect(parsed360.count == 1)
+        #expect(parsed360[0].title == "厦门纸猴子科技有限公司 企查查")
+        #expect(parsed360[0].link == "https://www.qcc.com/firm/123.html")
+        #expect(parsed360[0].snippet.contains("法定代表人谢佳鹏"))
+
+        let sampleSogou = """
+        <h3 class="vr-tit"><a class="resultLink" href="./id=abc/keyword=%22%E5%8E%A6%E9%97%A8%22/tc?pcurl=https%3A%2F%2Fwww.qcc.com%2Ffirm%2F999.html&amp;wml=1"><em>厦门纸猴子科技有限公司</em> - 企查查</a></h3>
+        <div class="summary">法定代表人谢佳鹏，注册资本10万元。<div class="text__saText_545b
+        <a href="./id=1/tc?url=https%3A%2F%2Fnews.qq.com%2Fa%2F20260917&amp;wml=1">
+          <h3><span>财金周刊 | <em>厦门纸猴子</em>创始人专访</span></h3>
+        </a><div>位于厦门软件园三期的AIGC团队坚持打造精品内容。</div>
+        """
+        let parsedSogou = LocalSandboxToolEngine.parseSogouMobileHTML(sampleSogou, limit: 5)
+        #expect(parsedSogou.count == 2)
+        #expect(parsedSogou[0].title == "厦门纸猴子科技有限公司 - 企查查")
+        #expect(parsedSogou[0].link == "https://www.qcc.com/firm/999.html")
+        #expect(!parsedSogou[0].snippet.contains("<div"))
+        #expect(parsedSogou[1].title == "财金周刊 | 厦门纸猴子创始人专访")
+        #expect(parsedSogou[1].link == "https://news.qq.com/a/20260917")
+        #expect(parsedSogou[1].snippet.contains("厦门软件园三期"))
+
+        // 4c. stripMarkupTags removes comments, unclosed truncated scripts, and whitespace-padded blank lines
+        let noisyHTML = """
+        <html><head><style>body{color:red}</style></head>
+        <body><!-- hidden --><div>   </div><div>   </div><div>   </div>
+        <p>厦门纸猴子科技有限公司成立于2025年。</p>
+        <div> </div><div> </div><div> </div>
+        <p>法定代表人：谢佳鹏</p>
+        <script>window.articleConfig = {"truncated": true
+        """
+        let cleanedHTML = LocalSandboxToolEngine.stripMarkupTags(noisyHTML)
+        #expect(cleanedHTML.contains("厦门纸猴子科技有限公司成立于2025年。"))
+        #expect(cleanedHTML.contains("法定代表人：谢佳鹏"))
+        #expect(!cleanedHTML.contains("window.articleConfig"))
+        #expect(!cleanedHTML.contains("\n \n"))
+        #expect(!cleanedHTML.contains("\n\n\n"))
+
         // 5. Transient network drop classification for background/screen-lock recovery
         #expect(OpenAIChatClient.isTransientNetworkDrop(URLError(.networkConnectionLost)))
         #expect(OpenAIChatClient.isTransientNetworkDrop(URLError(.timedOut)))

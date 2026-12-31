@@ -452,6 +452,9 @@ struct DshPlusActionSheet: View {
                             subtitle: store.t("终端、实时时间线、内置浏览器与插件"),
                             action: onOpenWorkbench
                         )
+                        if !store.isDesktopMode {
+                            plusPermissionModeSection(dark: dark, accent: accent)
+                        }
                     } else {
                         // Task Mode Sheet: 绑定任务文件夹 + 电脑(仅登录后展示) + 自动执行(Labs Switch) + 手机能力 + 工作台
                         if !store.isDesktopMode {
@@ -475,43 +478,9 @@ struct DshPlusActionSheet: View {
                             )
                         }
 
-                        HStack(spacing: 14) {
-                            Image(systemName: "person.badge.shield.checkmark")
-                                .font(.system(size: 19, weight: .regular))
-                                .foregroundStyle(.primary.opacity(0.84))
-                                .frame(width: 28)
-
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text(store.t("工作区自动执行"))
-                                        .font(.body.weight(.medium))
-                                        .foregroundStyle(.primary)
-                                    Text("Labs")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2)
-                                        .background(Capsule().fill(Color.primary.opacity(dark ? 0.14 : 0.08)))
-                                }
-                                Text(store.t("工作区内文件与网络自动执行"))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(2)
-                            }
-
-                            Spacer()
-
-                            Toggle("", isOn: Binding(
-                                get: { store.permissionMode == .auto || store.permissionMode == .fullAccess },
-                                set: { enabled in
-                                    store.setPermissionMode(enabled ? .auto : .ask)
-                                }
-                            ))
-                            .labelsHidden()
-                            .tint(accent)
+                        if !store.isDesktopMode {
+                            plusPermissionModeSection(dark: dark, accent: accent)
                         }
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 12)
 
                         plusCleanRow(
                             icon: "clock",
@@ -574,6 +543,57 @@ struct DshPlusActionSheet: View {
             )
         }
         .buttonStyle(.plain)
+    }
+
+    private func plusPermissionModeSection(dark: Bool, accent: Color) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Image(systemName: store.permissionMode == .readOnly ? "lock.shield.fill" : "checkmark.shield.fill")
+                    .font(.system(size: 18, weight: .regular))
+                    .foregroundStyle(store.permissionMode == .readOnly ? Color.orange : accent)
+                    .frame(width: 28)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(store.t("权限模式"))
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(.primary)
+                    Text(store.t(store.permissionMode.subtitleZh))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: 6) {
+                ForEach(LocalPermissionMode.allCases) { mode in
+                    let isSelected = store.permissionMode == mode
+                    let tint: Color = mode == .readOnly ? .orange : (mode == .fullAccess ? .green : accent)
+                    Button {
+                        #if canImport(UIKit)
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        #endif
+                        store.setPermissionMode(mode)
+                    } label: {
+                        Text(store.t(mode.labelZh))
+                            .font(.caption.weight(isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? .white : .primary.opacity(0.84))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .padding(.horizontal, 4)
+                            .background(
+                                Capsule()
+                                    .fill(isSelected ? tint : Color.primary.opacity(dark ? 0.09 : 0.055))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
     }
 
     private func plusCleanRow(icon: String, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
@@ -879,6 +899,8 @@ struct DshChatTopEdgeBlurModifier<Header: View>: ViewModifier {
         // - Keeps dark scrolled text silhouettes softly blurred behind status bar & header controls
         // - Zero heavy white fog veil (whisper-light 22% top mist fading to 0% before the workspace pill)
         // - Feathers cleanly to 0% by y=126pt so text directly behind the floating workspace pill stays razor-sharp!
+        // Single-pass optical top-edge blur (halves CoreAnimation live backdrop blur GPU cost at 120Hz
+        // compared to stacking two masked Materials) with smooth feathering before the floating workspace pill.
         let baseTint: Color = isDark ? Color(hex: 0x070C17) : Color.white
         ZStack {
             Rectangle()
@@ -887,9 +909,9 @@ struct DshChatTopEdgeBlurModifier<Header: View>: ViewModifier {
                     LinearGradient(
                         stops: [
                             .init(color: .black, location: 0.00),
-                            .init(color: .black, location: 0.54),
-                            .init(color: .black.opacity(0.45), location: 0.78),
-                            .init(color: .clear, location: 0.98),
+                            .init(color: .black.opacity(0.92), location: 0.56),
+                            .init(color: .black.opacity(0.42), location: 0.80),
+                            .init(color: .clear, location: 0.99),
                         ],
                         startPoint: .top,
                         endPoint: .bottom
@@ -897,9 +919,9 @@ struct DshChatTopEdgeBlurModifier<Header: View>: ViewModifier {
                 )
             LinearGradient(
                 stops: [
-                    .init(color: baseTint.opacity(isDark ? 0.28 : 0.22), location: 0.00),
-                    .init(color: baseTint.opacity(isDark ? 0.12 : 0.08), location: 0.55),
-                    .init(color: .clear, location: 0.78),
+                    .init(color: baseTint.opacity(isDark ? 0.68 : 0.72), location: 0.00),
+                    .init(color: baseTint.opacity(isDark ? 0.38 : 0.40), location: 0.56),
+                    .init(color: .clear, location: 0.88),
                 ],
                 startPoint: .top,
                 endPoint: .bottom

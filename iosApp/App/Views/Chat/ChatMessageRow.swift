@@ -239,26 +239,17 @@ struct ChatMessageRow: View {
                     }
                 }
 
-                // 2. Real Tool Call Result Cards
+                // 2. Real Tool Call Result Cards (collapsible summary + expandable full arguments/output/error trace)
                 if !message.toolCalls.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(message.toolCalls) { tool in
-                            HStack(spacing: 8) {
-                                Image(systemName: tool.succeeded ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(tool.succeeded ? .green : .red)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(tool.name).font(.caption.monospaced().weight(.semibold))
-                                    Text(tool.output).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
-                                }
-                                Spacer()
-                                Text("\(tool.durationMs)ms").font(.system(size: 10, design: .monospaced)).foregroundStyle(.tertiary)
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .dshGlassCard(cornerRadius: 12, theme: theme, intensity: intensity)
-                        }
-                    }
+                    ToolCallTraceSection(
+                        toolCalls: message.toolCalls,
+                        isActivelyStreaming: isActivelyStreaming,
+                        language: language,
+                        theme: theme,
+                        intensity: intensity,
+                        dark: dark,
+                        onShowToast: onShowToast
+                    )
                 }
 
                 // 3. Dedicated Error Glass Card (separates failures from assistant prose!)
@@ -584,6 +575,186 @@ struct ChatMessageRow: View {
         case .csv: return "tablecells"
         case .text, .binary: return "doc.text"
         }
+    }
+}
+
+/// Collapsible, 100%-traceable tool call list for assistant messages.
+/// - Auto-collapses long research runs (>3 tools) behind a concise status bar so answers stay front-and-center.
+/// - Any failed tool call is highlighted with a red badge; tapping any row expands full arguments, full output/error trace, and a one-tap copy button.
+private struct ToolCallTraceSection: View {
+    let toolCalls: [ToolCallRecord]
+    let isActivelyStreaming: Bool
+    let language: AppLanguagePreference
+    let theme: AppVisualTheme
+    let intensity: GlassIntensityPreference
+    let dark: Bool
+    var onShowToast: ((String) -> Void)? = nil
+
+    @State private var isListExpanded = false
+    @State private var expandedToolIds: Set<String> = []
+
+    var body: some View {
+        let failCount = toolCalls.filter { !$0.succeeded }.count
+        let shouldCollapseList = toolCalls.count > 3 && !isListExpanded
+        let visibleCalls: [ToolCallRecord] = {
+            if !shouldCollapseList { return toolCalls }
+            if isActivelyStreaming { return Array(toolCalls.suffix(2)) }
+            return toolCalls.filter { !$0.succeeded }.prefix(2).map { $0 }
+        }()
+
+        VStack(alignment: .leading, spacing: 6) {
+            if toolCalls.count > 3 {
+                Button {
+                    withAnimation(.snappy(duration: 0.22)) {
+                        isListExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: failCount > 0 ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(failCount > 0 ? Color.orange : Color.green)
+                        Text(summaryLabel(total: toolCalls.count, failed: failCount))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 6)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(isListExpanded ? 90 : 0))
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 8)
+                    .dshGlassCard(cornerRadius: 12, theme: theme, intensity: intensity)
+                }
+                .buttonStyle(.plain)
+            }
+
+            ForEach(visibleCalls) { tool in
+                let isExpanded = expandedToolIds.contains(tool.id)
+                VStack(alignment: .leading, spacing: 8) {
+                    Button {
+                        withAnimation(.snappy(duration: 0.20)) {
+                            if isExpanded {
+                                expandedToolIds.remove(tool.id)
+                            } else {
+                                expandedToolIds.insert(tool.id)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: tool.succeeded ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(tool.succeeded ? .green : .red)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(tool.name)
+                                        .font(.caption.monospaced().weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    if let argPreview = compactArgPreview(tool.arguments) {
+                                        Text(argPreview)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                    }
+                                }
+                                Text(tool.output)
+                                    .font(.caption2)
+                                    .foregroundStyle(tool.succeeded ? Color.secondary : Color.red.opacity(0.9))
+                                    .lineLimit(isExpanded ? nil : 2)
+                                    .multilineTextAlignment(.leading)
+                            }
+                            Spacer(minLength: 4)
+                            HStack(spacing: 4) {
+                                Text("\(tool.durationMs)ms")
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(.tertiary)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(.tertiary)
+                                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if isExpanded {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if !tool.arguments.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                Text(L10n.t("参数", lang: language))
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                Text(tool.arguments)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(.primary.opacity(0.86))
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(8)
+                                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(dark ? Color.white.opacity(0.06) : Color.black.opacity(0.035)))
+                            }
+                            Text(tool.succeeded ? L10n.t("返回详情", lang: language) : L10n.t("报错详情", lang: language))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(tool.succeeded ? Color.secondary : Color.red)
+                            Text(tool.output)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(tool.succeeded ? Color.primary.opacity(0.86) : Color.red.opacity(0.92))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(8)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(tool.succeeded
+                                              ? (dark ? Color.white.opacity(0.06) : Color.black.opacity(0.035))
+                                              : Color.red.opacity(dark ? 0.14 : 0.07))
+                                )
+                            HStack {
+                                Spacer()
+                                Button {
+                                    #if canImport(UIKit)
+                                    let trace = """
+                                    [Tool Trace] \(tool.name) | \(tool.succeeded ? "OK" : "FAILED") | \(tool.durationMs)ms
+                                    Arguments: \(tool.arguments)
+                                    Output: \(tool.output)
+                                    """
+                                    UIPasteboard.general.string = trace
+                                    #endif
+                                    onShowToast?(L10n.t("已复制诊断信息", lang: language))
+                                } label: {
+                                    Label(L10n.t("复制诊断", lang: language), systemImage: "doc.on.doc")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .transition(.opacity)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .dshGlassCard(cornerRadius: 12, theme: theme, intensity: intensity, tint: tool.succeeded ? nil : .red)
+            }
+        }
+    }
+
+    private func summaryLabel(total: Int, failed: Int) -> String {
+        if failed > 0 {
+            return "已调用 \(total) 个工具（\(failed) 项异常，点此展开排查）"
+        }
+        return "已调用 \(total) 个工具（全部成功，点此展开详情）"
+    }
+
+    private func compactArgPreview(_ argsJSON: String) -> String? {
+        guard let data = argsJSON.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        for key in ["query", "q", "url", "path", "filename", "command"] {
+            if let s = obj[key] as? String, !s.isEmpty {
+                return s
+            }
+        }
+        return nil
     }
 }
 

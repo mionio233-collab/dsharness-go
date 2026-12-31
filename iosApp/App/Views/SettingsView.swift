@@ -227,6 +227,39 @@ struct SettingsView: View {
                     // 3. 能力与自动化
                     sectionLabel(store.t("能力与自动化"))
                     VStack(spacing: 0) {
+                        HStack(spacing: 12) {
+                            Image(systemName: store.permissionMode == .readOnly ? "lock.shield.fill" : "checkmark.shield.fill")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 34, height: 34)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .fill(store.permissionMode == .readOnly ? Color.orange.gradient : accentColor.gradient)
+                                )
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(store.t("工作区权限"))
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                Text(store.t(store.permissionMode.subtitleZh))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                            Spacer(minLength: 6)
+                            Picker("", selection: Binding(get: { store.permissionMode }, set: { store.setPermissionMode($0) })) {
+                                ForEach(LocalPermissionMode.allCases) { mode in
+                                    Text(store.t(mode.labelZh)).tag(mode)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                            .tint(store.permissionMode == .readOnly ? .orange : accentColor)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+
+                        Divider().padding(.leading, 56)
+
                         NavigationLink {
                             SystemCapabilitiesView().environment(store)
                         } label: {

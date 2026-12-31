@@ -58,6 +58,7 @@
 		C0316FCAEEAA71563979D414 /* Marketplace in Resources */ = {isa = PBXBuildFile; fileRef = 876F6C2B427BDDF9191AF37A /* Marketplace */; };
 		C006114C7876390DDB75658E /* Voice in Resources */ = {isa = PBXBuildFile; fileRef = 6FF1B563928A322894FD0DB4 /* Voice */; };
 		FE8394FEC81511C0575448E4 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 3B73B60AC50CCC39A2B22D63 /* PrivacyInfo.xcprivacy */; };
+		E9045E92C2907E0EBC5C9ED0 /* onnxruntime.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0773C04BFEAF91CDE36B67BE /* onnxruntime.xcframework */; };
 		4A3961A013489F0288A98F66 /* DSHarnessCore in Frameworks */ = {isa = PBXBuildFile; productRef = 450B595400A012E735759AF1 /* DSHarnessCore */; };
 		EB1F4037AE7546E2F6E046CF /* DSHarnessCore in Frameworks */ = {isa = PBXBuildFile; productRef = 0137FC9D562059F2197BA519 /* DSHarnessCore */; };
 /* End PBXBuildFile section */
@@ -145,6 +146,9 @@
 		876F6C2B427BDDF9191AF37A /* Marketplace */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "App/Resources/Marketplace"; sourceTree = "<group>"; };
 		6FF1B563928A322894FD0DB4 /* Voice */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "App/Resources/Voice"; sourceTree = "<group>"; };
 		3B73B60AC50CCC39A2B22D63 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = "App/PrivacyInfo.xcprivacy"; sourceTree = "<group>"; };
+		3B821C343174A21E50DBB9A3 /* sherpa-onnx.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = "Frameworks/sherpa-onnx.xcframework"; sourceTree = "<group>"; };
+		0773C04BFEAF91CDE36B67BE /* onnxruntime.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = "Frameworks/onnxruntime.xcframework"; sourceTree = "<group>"; };
+		1BA261BD79B103524D594462 /* OmniVoice.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = "Frameworks/OmniVoice.xcframework"; sourceTree = "<group>"; };
 		EF33442361C3CEF13348C519 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "App/Info.plist"; sourceTree = "<group>"; };
 		912DB327688A92C701198402 /* DSHarnessGo.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "App/DSHarnessGo.entitlements"; sourceTree = "<group>"; };
 		DA0E50B50BB8FF7C79EA4FFA /* DSHarnessGo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DSHarnessGo.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -158,7 +162,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				4A3961A013489F0288A98F66 /* DSHarnessCore in Frameworks */,
-
+				E9045E92C2907E0EBC5C9ED0 /* onnxruntime.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -194,7 +198,9 @@
 		2D17C89EB2C5B87E8B0EC3B6 /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
-
+				3B821C343174A21E50DBB9A3 /* sherpa-onnx.xcframework */,
+				0773C04BFEAF91CDE36B67BE /* onnxruntime.xcframework */,
+				1BA261BD79B103524D594462 /* OmniVoice.xcframework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -486,7 +492,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "";
+			shellScript = "if [ \"$PLATFORM_NAME\" = \"iphoneos\" ]; then\n  DEST=\"$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH\"\n  mkdir -p \"$DEST\"\n  if [ -d \"$PROJECT_DIR/Frameworks/OmniVoice.xcframework/ios-arm64/OmniVoice.framework\" ]; then rm -rf \"$DEST/OmniVoice.framework\" && ditto \"$PROJECT_DIR/Frameworks/OmniVoice.xcframework/ios-arm64/OmniVoice.framework\" \"$DEST/OmniVoice.framework\" && rm -rf \"$DEST/OmniVoice.framework/Headers\" \"$DEST/OmniVoice.framework/PrivateHeaders\" \"$DEST/OmniVoice.framework/Modules\" && if [ -n \"$EXPANDED_CODE_SIGN_IDENTITY\" ] && [ \"$CODE_SIGNING_ALLOWED\" != \"NO\" ]; then codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" --preserve-metadata=identifier,entitlements --timestamp=none \"$DEST/OmniVoice.framework\"; fi; fi\nfi\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -560,12 +566,36 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 10305;
+				CURRENT_PROJECT_VERSION = 10310;
 				DEVELOPMENT_TEAM = X942FW8YX4;
 				ENABLE_TESTABILITY = YES;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/Frameworks",
+				);
+				"FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks",
+					"$(PROJECT_DIR)/Frameworks/sherpa-onnx.xcframework/ios-arm64",
+					"$(PROJECT_DIR)/Frameworks/OmniVoice.xcframework/ios-arm64",
+				);
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					Metal,
+					"-framework",
+					MetalKit,
+					"-framework",
+					CoreAudio,
+					"-framework",
+					AudioToolbox,
+					"-framework",
+					SherpaOnnxC,
+					"-framework",
+					OmniVoice,
 				);
 				GENERATE_INFOPLIST_FILE = NO;
 				CODE_SIGN_ENTITLEMENTS = App/DSHarnessGo.entitlements;
@@ -606,11 +636,35 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 10305;
+				CURRENT_PROJECT_VERSION = 10310;
 				DEVELOPMENT_TEAM = X942FW8YX4;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/Frameworks",
+				);
+				"FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks",
+					"$(PROJECT_DIR)/Frameworks/sherpa-onnx.xcframework/ios-arm64",
+					"$(PROJECT_DIR)/Frameworks/OmniVoice.xcframework/ios-arm64",
+				);
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					Metal,
+					"-framework",
+					MetalKit,
+					"-framework",
+					CoreAudio,
+					"-framework",
+					AudioToolbox,
+					"-framework",
+					SherpaOnnxC,
+					"-framework",
+					OmniVoice,
 				);
 				GENERATE_INFOPLIST_FILE = NO;
 				CODE_SIGN_ENTITLEMENTS = App/DSHarnessGo.entitlements;
@@ -651,11 +705,35 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 10305;
+				CURRENT_PROJECT_VERSION = 10310;
 				DEVELOPMENT_TEAM = X942FW8YX4;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/Frameworks",
+				);
+				"FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks",
+					"$(PROJECT_DIR)/Frameworks/sherpa-onnx.xcframework/ios-arm64",
+					"$(PROJECT_DIR)/Frameworks/OmniVoice.xcframework/ios-arm64",
+				);
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					Metal,
+					"-framework",
+					MetalKit,
+					"-framework",
+					CoreAudio,
+					"-framework",
+					AudioToolbox,
+					"-framework",
+					SherpaOnnxC,
+					"-framework",
+					OmniVoice,
 				);
 				GENERATE_INFOPLIST_FILE = NO;
 				CODE_SIGN_ENTITLEMENTS = App/DSHarnessGo.entitlements;
@@ -703,6 +781,30 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/Frameworks",
 				);
+				"FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks",
+					"$(PROJECT_DIR)/Frameworks/sherpa-onnx.xcframework/ios-arm64",
+					"$(PROJECT_DIR)/Frameworks/OmniVoice.xcframework/ios-arm64",
+				);
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					Metal,
+					"-framework",
+					MetalKit,
+					"-framework",
+					CoreAudio,
+					"-framework",
+					AudioToolbox,
+					"-framework",
+					SherpaOnnxC,
+					"-framework",
+					OmniVoice,
+				);
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MARKETING_VERSION = 1.3.2;
@@ -726,6 +828,30 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/Frameworks",
 				);
+				"FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks",
+					"$(PROJECT_DIR)/Frameworks/sherpa-onnx.xcframework/ios-arm64",
+					"$(PROJECT_DIR)/Frameworks/OmniVoice.xcframework/ios-arm64",
+				);
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					Metal,
+					"-framework",
+					MetalKit,
+					"-framework",
+					CoreAudio,
+					"-framework",
+					AudioToolbox,
+					"-framework",
+					SherpaOnnxC,
+					"-framework",
+					OmniVoice,
+				);
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MARKETING_VERSION = 1.3.2;
@@ -748,6 +874,30 @@
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/Frameworks",
+				);
+				"FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks",
+					"$(PROJECT_DIR)/Frameworks/sherpa-onnx.xcframework/ios-arm64",
+					"$(PROJECT_DIR)/Frameworks/OmniVoice.xcframework/ios-arm64",
+				);
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"-lc++",
+					"-framework",
+					Accelerate,
+					"-framework",
+					Metal,
+					"-framework",
+					MetalKit,
+					"-framework",
+					CoreAudio,
+					"-framework",
+					AudioToolbox,
+					"-framework",
+					SherpaOnnxC,
+					"-framework",
+					OmniVoice,
 				);
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;

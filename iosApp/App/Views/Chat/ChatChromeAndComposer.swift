@@ -220,6 +220,26 @@ extension ChatView {
                                 showTaskFolderPicker = true
                             }
                         }
+                        if !isDesktop {
+                            Menu {
+                                ForEach(LocalPermissionMode.allCases) { mode in
+                                    Button {
+                                        store.setPermissionMode(mode)
+                                    } label: {
+                                        if store.permissionMode == mode {
+                                            Label(store.t(mode.labelZh), systemImage: "checkmark")
+                                        } else {
+                                            Text(store.t(mode.labelZh))
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Label(
+                                    "\(store.t("权限模式")) · \(store.t(store.permissionMode.labelZh))",
+                                    systemImage: store.permissionMode == .readOnly ? "lock.shield" : "checkmark.shield"
+                                )
+                            }
+                        }
                         Divider()
                         Button(store.t("账号与设置"), systemImage: "person.crop.circle") {
                             if showModelPopover { showModelPopover = false }

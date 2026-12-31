@@ -1013,9 +1013,9 @@ struct LocalToolApprovalCard: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    Text(store.t("询问模式 · 需你授权后继续"))
+                    Text(store.permissionMode == .readOnly ? store.t("只读模式 · 需你授权后继续") : store.t("询问模式 · 需你授权后继续"))
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(store.permissionMode == .readOnly ? Color.orange : .secondary)
                 }
 
                 Spacer(minLength: 6)
@@ -1117,6 +1117,31 @@ struct LocalToolApprovalCard: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10.5)
                         .background(Capsule().fill(badgeTint))
+                }
+                .buttonStyle(.plain)
+            }
+
+            if (store.permissionMode == .readOnly || store.permissionMode == .ask) && !request.isHighRisk {
+                Button {
+                    #if canImport(UIKit)
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    #endif
+                    store.setPermissionMode(.auto)
+                    store.resolveLocalApproval(approved: true)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.shield.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(store.t("允许并切为自动"))
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(accent)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8.5)
+                    .background(
+                        Capsule()
+                            .fill(accent.opacity(dark ? 0.16 : 0.10))
+                    )
                 }
                 .buttonStyle(.plain)
             }

@@ -920,7 +920,7 @@ final class AppStore {
     }
 
     var currentBuildNumber: String {
-        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "10305"
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "10310"
     }
 
     var deviceMemoryGB: Int {

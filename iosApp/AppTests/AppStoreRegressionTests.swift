@@ -1658,6 +1658,124 @@ extension AppStoreRegressionTests {
         )
         XCTAssertNotNil(darkImage?.cgImage)
     }
+
+    @MainActor
+    func testReadOnlyInteractiveChatPromptsApprovalInsteadOfHardFail() async throws {
+        let store = makeIsolatedStore()
+        store.setPermissionMode(.readOnly)
+        store.createNewConversation()
+        let convId = store.activeConversation.id
+        store.selectConversation(convId)
+
+        let call = ToolCallPayload(id: "call_ro_ws", name: "web_search", arguments: #"{"query":"厦门纸猴子"}"#)
+        let task = Task {
+            await store.executeAgentTool(
+                call: call,
+                permission: .readOnly,
+                automation: false,
+                allowWrite: false,
+                allowNetwork: false,
+                allowImage: false,
+                convId: convId,
+                workspaceTarget: .explicit(nil)
+            )
+        }
+
+        // Wait until the interactive approval card surfaces
+        let deadline = Date().addingTimeInterval(2.0)
+        while store.pendingLocalApprovalsByConv[convId] == nil && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        let req = try XCTUnwrap(store.pendingLocalApprovalsByConv[convId], "ReadOnly interactive web_search MUST prompt user approval instead of hard-failing")
+        XCTAssertEqual(req.toolName, "web_search")
+        XCTAssertEqual(req.detail, "厦门纸猴子")
+        XCTAssertEqual(req.kind, .network)
+
+        // Denying resolves cleanly without hanging
+        store.resolveLocalApproval(approved: false, for: convId)
+        let denied = await task.value
+        XCTAssertFalse(denied.succeeded)
+        XCTAssertTrue(denied.output.contains("用户拒绝"))
+
+        // Unattended automation in ReadOnly MUST still fail closed immediately without prompting
+        let autoRes = await store.executeAgentTool(
+            call: call,
+            permission: .readOnly,
+            automation: true,
+            allowWrite: false,
+            allowNetwork: false,
+            allowImage: false,
+            convId: convId,
+            workspaceTarget: .explicit(nil)
+        )
+        XCTAssertFalse(autoRes.succeeded)
+        XCTAssertNil(store.pendingLocalApprovalsByConv[convId])
+    }
+
+    @MainActor
+    func testRunawayToolLoopTriggersGuaranteedNoToolsFinalSynthesis() async throws {
+        let sawNoToolsFinalRound = OSAllocatedUnfairLock(initialState: false)
+        let server = try LocalRawChatMockServer { attempt, body in
+            let hasTools = body.contains("\"tools\"")
+            if hasTools {
+                // Simulate a runaway research model emitting 8 parallel local list_files tool calls per round
+                // until the app enforces its tool budget and invokes the guaranteed no-tools synthesis round!
+                var callsJSON: [String] = []
+                for idx in 0..<8 {
+                    callsJSON.append(#"{"index":\#(idx),"id":"call_\#(attempt)_\#(idx)","type":"function","function":{"name":"list_files","arguments":"{\"path\":\"\"}"}}"#)
+                }
+                let sse = """
+                data: {"id":"runaway-\(attempt)","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[\(callsJSON.joined(separator: ","))]},"finish_reason":"tool_calls"}]}
+
+                data: [DONE]
+
+                """
+                return .sse(sse)
+            }
+            sawNoToolsFinalRound.withLock { $0 = true }
+            let finalSSE = """
+            data: {"id":"synth","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"最终汇总报告：已完成全部资料整理。"},"finish_reason":null}]}
+
+            data: {"id":"synth","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+            data: [DONE]
+
+            """
+            return .sse(finalSSE)
+        }
+        try await server.start()
+        defer { server.stop() }
+
+        let store = makeIsolatedStore()
+        store.setPermissionMode(.auto)
+        let provider = ApiProviderProfile(
+            id: "mock-synth",
+            name: "MockSynth",
+            baseURL: "http://127.0.0.1:\(server.port)/v1",
+            models: ["mock-ultra"],
+            selectedModel: "mock-ultra"
+        )
+        store.providers = [provider]
+        store.activeProviderId = provider.id
+        XCTAssertTrue(store.saveApiKey("sk-synth", for: provider.id))
+
+        store.createNewConversation()
+        let convId = store.activeConversation.id
+        store.selectConversation(convId)
+        store.setTaskMode(.smart)
+        store.sendMessage("详细调查厦门纸猴子这家公司", conversationId: convId)
+
+        let deadline = Date().addingTimeInterval(8.0)
+        while store.isConversationStreaming(convId) && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+
+        XCTAssertTrue(sawNoToolsFinalRound.withLock { $0 }, "Exhausting the tool budget MUST trigger a final no-tools synthesis call instead of ending blank!")
+        let assistant = store.conversations.first(where: { $0.id == convId })?.messages.last
+        XCTAssertEqual(assistant?.content, "最终汇总报告：已完成全部资料整理。")
+        XCTAssertNil(assistant?.errorBanner)
+        XCTAssertEqual(assistant?.isInterrupted, false)
+    }
 }
 
 private final class LocalRawChatMockServer: @unchecked Sendable {
