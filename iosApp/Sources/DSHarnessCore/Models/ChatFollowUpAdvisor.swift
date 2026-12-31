@@ -848,7 +848,7 @@ public enum LiveVoiceSentenceChunker {
 /// Rejects residual loudspeaker bleed that matches what the assistant is currently saying,
 /// while triggering instant interruption (<200ms) the moment the user speaks new words.
 public enum LiveVoiceBargeInFilter {
-    private static let instantInterruptKeywords: Set<String> = [
+    fileprivate static let instantInterruptKeywords: Set<String> = [
         "停", "等", "喂", "别", "换", "先", "打断", "停下", "等等", "不对", "不是", "好了", "够了", "闭嘴",
         "算了", "不用", "行了", "那个", "我想", "请问", "嗯", "别说", "暂停", "打住", "哈喽", "你好",
         "stop", "wait", "hey", "hold", "pause", "no", "cancel", "quiet", "excuse", "hello", "sorry",
@@ -856,7 +856,16 @@ public enum LiveVoiceBargeInFilter {
     ]
 
     public static func normalizedSpeechTokens(_ text: String) -> String {
-        String(text.lowercased().filter { $0.isLetter || $0.isNumber })
+        let stripped = text.contains("<|")
+            ? text.replacingOccurrences(of: #"<\|[^|]*\|>"#, with: "", options: .regularExpression)
+            : text
+        return String(stripped.lowercased().filter { $0.isLetter || $0.isNumber })
+    }
+
+    /// 仅过滤语音识别的空结果和静音时常见的孤立冠词，保留单字口令。
+    public static func hasRecognizedSpeech(_ text: String) -> Bool {
+        let tokens = normalizedSpeechTokens(text)
+        return !tokens.isEmpty && tokens != "the"
     }
 
     /// Removes a leading stretch of the user's transcript that is really loudspeaker echo of what the assistant
@@ -894,7 +903,8 @@ public enum LiveVoiceBargeInFilter {
         let rest = String(chars[restStart...])
             .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "，,。.！!？?、；;：:…")))
         // Keep the original if what remains is too short to be a real request (avoid eating the user's words)
-        return normalizedSpeechTokens(rest).count >= 2 ? rest : trimmed
+        let remainder = normalizedSpeechTokens(rest)
+        return remainder.count >= 2 || instantInterruptKeywords.contains(remainder) ? rest : trimmed
     }
 
     /// Returns `true` if `userPartial` is genuine human barge-in speech rather than loudspeaker echo of `assistantSpoken`.
@@ -902,8 +912,9 @@ public enum LiveVoiceBargeInFilter {
         userPartial: String,
         assistantSpoken: String
     ) -> Bool {
-        let userNorm = normalizedSpeechTokens(userPartial)
-        guard !userNorm.isEmpty else { return false }
+        let newWords = stripLeadingEcho(userText: userPartial, assistantSpoken: assistantSpoken)
+        guard hasRecognizedSpeech(newWords) else { return false }
+        let userNorm = normalizedSpeechTokens(newWords)
 
         let assistantNorm = normalizedSpeechTokens(assistantSpoken)
         let recentAssistant = assistantNorm.count > 80 ? String(assistantNorm.suffix(80)) : assistantNorm
@@ -995,25 +1006,22 @@ public enum LiveVoiceASRFusion {
     /// True only when the transcript contains at least one real letter or digit (ignoring SenseVoice
     /// `<|...|>` control tokens, whitespace, and bare punctuation like `"."`, `"。"`, `"..."`, `"?"`).
     public static func hasMeaningfulSpeechContent(_ raw: String) -> Bool {
-        let stripped = raw.replacingOccurrences(of: #"<\|[^|]*\|>"#, with: "", options: .regularExpression)
-        for scalar in stripped.unicodeScalars {
-            if CharacterSet.letters.contains(scalar) || CharacterSet.decimalDigits.contains(scalar) {
-                return true
-            }
-        }
-        return false
+        !LiveVoiceBargeInFilter.normalizedSpeechTokens(raw).isEmpty
     }
 
     public static func selectBestTranscript(
         senseVoiceText: String?,
         senseVoiceLanguage: LiveDetectedLanguage?,
         appleText: String?,
-        appleLocaleIdentifier: String
+        appleLocaleIdentifier: String,
+        appleReportedNoSpeech: Bool = false
     ) -> FusedTranscript? {
-        let rawSV = (senseVoiceText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let rawAP = (appleText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let sv = hasMeaningfulSpeechContent(rawSV) ? rawSV : ""
-        let ap = hasMeaningfulSpeechContent(rawAP) ? rawAP : ""
+        func candidate(_ text: String?) -> String {
+            let value = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return LiveVoiceBargeInFilter.hasRecognizedSpeech(value) ? value : ""
+        }
+        let sv = candidate(senseVoiceText)
+        let ap = candidate(appleText)
 
         if sv.isEmpty && ap.isEmpty {
             return nil
@@ -1023,12 +1031,18 @@ public enum LiveVoiceASRFusion {
 
         // If SenseVoice produced nothing (e.g. very soft utterance), trust Apple Neural ASR if substantive
         if sv.isEmpty {
-            guard ap.count >= 2 else { return nil }
             let detected = LiveSpeechLanguageDetector.detect(text: ap)
             return FusedTranscript(text: ap, language: detected, source: "apple_fallback")
         }
 
         let svLang = senseVoiceLanguage ?? LiveSpeechLanguageDetector.detect(text: sv)
+
+        // 只有 Apple 明确判定无语音时，才抑制另一引擎单独产生的短碎片。离线场景不依赖 Apple。
+        if appleReportedNoSpeech && ap.isEmpty {
+            let tokens = LiveVoiceBargeInFilter.normalizedSpeechTokens(sv)
+            let shortWord = tokens.count <= 2 || (tokens.count <= 4 && tokens.allSatisfy(\.isASCII))
+            if shortWord && !LiveVoiceBargeInFilter.instantInterruptKeywords.contains(tokens) { return nil }
+        }
 
         // If user switched to a foreign language (e.g. Japanese / Korean / pure English while Apple ASR is zh-CN),
         // ALWAYS trust SenseVoice's multilingual recognition so mid-conversation language switching works seamlessly!
@@ -1041,7 +1055,7 @@ public enum LiveVoiceASRFusion {
         if !ap.isEmpty {
             let svTokens = LiveVoiceBargeInFilter.normalizedSpeechTokens(sv)
             let apTokens = LiveVoiceBargeInFilter.normalizedSpeechTokens(ap)
-            let minExpected = max(1, Int(floor(Double(svTokens.count) * 0.55)))
+            let minExpected = max(1, Int(ceil(Double(svTokens.count) * 0.75)))
             if apTokens.count >= minExpected {
                 return FusedTranscript(text: ap, language: svLang, source: "apple_neural")
             }

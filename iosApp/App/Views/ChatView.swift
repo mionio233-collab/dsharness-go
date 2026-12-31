@@ -66,7 +66,17 @@ struct ChatView: View {
         var settleUntil: Date = .distantPast
         var settleConvId: String = ""
         var settleTask: Task<Void, Never>?
+        var pendingTurnId: String?
         var latestState = ChatScrollEdgeState.empty
+
+        func cancelScrollSync() {
+            pendingTurnId = nil
+            needsInitialScrollSync = false
+            settleTask?.cancel()
+            settleTask = nil
+            settleUntil = .distantPast
+            settleConvId = ""
+        }
     }
 
     /// Minimal Equatable projection from `ScrollGeometry` that intentionally OMITS per-pixel
@@ -140,6 +150,22 @@ struct ChatView: View {
                     scrollPosition.scrollTo(edge: .bottom)
                 }
             }
+        }
+    }
+
+    private func jumpToTurn(_ id: String, using proxy: ScrollViewProxy) {
+        let tracker = scrollTracker
+        tracker.cancelScrollSync()
+        tracker.isAutoFollowEnabled = false
+        tracker.pendingTurnId = id
+        let anchor = UnitPoint(x: 0.5, y: 0.10)
+        withAnimation(.snappy(duration: 0.30), completionCriteria: .removed) {
+            proxy.scrollTo(id, anchor: anchor)
+        } completion: {
+            // 长会话先按估算行高滚动。动画结束后，按实测高度校准仍有效的目标。
+            guard tracker.pendingTurnId == id else { return }
+            tracker.pendingTurnId = nil
+            proxy.scrollTo(id, anchor: anchor)
         }
     }
 
@@ -276,9 +302,7 @@ struct ChatView: View {
                             let interacting = (newPhase == .interacting || newPhase == .tracking)
                             scrollTracker.isUserInteractingWithScroll = interacting
                             if interacting {
-                                scrollTracker.settleUntil = .distantPast
-                                scrollTracker.settleTask?.cancel()
-                                scrollTracker.settleTask = nil
+                                scrollTracker.cancelScrollSync()
                             }
                             if (oldPhase == .interacting || oldPhase == .decelerating), newPhase == .idle {
                                 if scrollTracker.latestState.canScroll {
@@ -413,13 +437,11 @@ struct ChatView: View {
                                 }
                             }
                         }
+                        .onDisappear { scrollTracker.cancelScrollSync() }
                         .onChange(of: conversation.id) { _, _ in
                             scrollTracker.pendingAutoScrollTask?.cancel()
                             scrollTracker.pendingAutoScrollTask = nil
-                            scrollTracker.settleTask?.cancel()
-                            scrollTracker.settleTask = nil
-                            scrollTracker.settleUntil = .distantPast
-                            scrollTracker.settleConvId = ""
+                            scrollTracker.cancelScrollSync()
                             scrollTracker.isAutoFollowEnabled = true
                             scrollTracker.isUserInteractingWithScroll = false
                             scrollTracker.lastTopClampFlag = false
@@ -447,18 +469,14 @@ struct ChatView: View {
                                     accentColor: accentColor,
                                     theme: store.visualTheme,
                                     dark: dark,
-                                    onJumpToMessage: { msgId in
-                                        scrollTracker.isAutoFollowEnabled = false
-                                        withAnimation(.snappy(duration: 0.30)) {
-                                            proxy.scrollTo(msgId, anchor: UnitPoint(x: 0.5, y: 0.10))
-                                        }
-                                    }
+                                    onJumpToMessage: { jumpToTurn($0, using: proxy) }
                                 )
                             }
                         }
                         .overlay(alignment: .bottom) {
                             if showScrollToBottomButton && !conversation.messages.isEmpty {
                                 DshGlassCircleButton(systemImage: "chevron.down", theme: store.visualTheme, size: 40) {
+                                    scrollTracker.pendingTurnId = nil
                                     scrollTracker.isAutoFollowEnabled = true
                                     withAnimation(DswGlassTokens.lensTravelSpring.swiftUIAnimation) {
                                         scrollPosition.scrollTo(edge: .bottom)
@@ -888,10 +906,6 @@ struct ChatView: View {
             dictationFinishTask?.cancel()
             scrollTracker.pendingAutoScrollTask?.cancel()
             scrollTracker.pendingAutoScrollTask = nil
-            scrollTracker.settleTask?.cancel()
-            scrollTracker.settleTask = nil
-            scrollTracker.settleUntil = .distantPast
-            scrollTracker.settleConvId = ""
             if dictationPhase != .idle {
                 voiceRecorder.cancelRecording()
                 dictationPhase = .idle

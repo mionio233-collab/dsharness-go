@@ -413,18 +413,8 @@ public struct LocalSandboxToolEngine: Sendable {
                     guard let httpsURL = comps?.url else { throw urlErr }
                     (data, resp) = try await fetchPage(httpsURL)
                 }
-                let code = resp.statusCode
-                // Decode up to 240 KB BEFORE stripping <head>/<script>/<style> so modern pages' real article body survives.
-                let rawBody = String(data: data.prefix(240_000), encoding: .utf8)
-                    ?? String(decoding: data.prefix(240_000), as: UTF8.self)
-                let trimmedLower = rawBody.prefix(512).lowercased()
-                let cleaned = (trimmedLower.contains("<html") || trimmedLower.contains("<!doctype") || trimmedLower.contains("<body") || trimmedLower.contains("<head"))
-                    ? Self.stripMarkupTags(rawBody)
-                    : rawBody
-                let finalURLNote = (resp.url?.absoluteString != initialURL.absoluteString && resp.url != nil)
-                    ? " (\(resp.url!.absoluteString))"
-                    : ""
-                return ("HTTP \(code)\(finalURLNote)\n\(String(cleaned.prefix(10_000)))", nil, (200..<300).contains(code))
+                let result = Self.httpGetResult(data, response: resp, initialURL: initialURL)
+                return (result.output, nil, result.succeeded)
             } catch let urlErr as URLError {
                 return ("error: 网络请求失败 [URLError \(urlErr.code.rawValue)] \(urlErr.localizedDescription)", nil, false)
             } catch {
@@ -523,10 +513,28 @@ public struct LocalSandboxToolEngine: Sendable {
         return "[Binary file: \(file.lastPathComponent), extension: .\(ext.isEmpty ? "bin" : ext), size: \(sizeStr)]"
     }
 
+    static func httpGetResult(_ data: Data, response: HTTPURLResponse, initialURL: URL) -> (output: String, succeeded: Bool) {
+        // BoundedHTTP 已限制读取量，先清理脚本等标记，再按正文字符数截断。
+        let raw = String(decoding: data, as: UTF8.self)
+        let prefix = raw.prefix(512).lowercased()
+        let isHTML = response.mimeType == "text/html" || response.mimeType == "application/xhtml+xml"
+            || prefix.contains("<html") || prefix.contains("<!doctype") || prefix.contains("<body")
+            || prefix.contains("<head") || prefix.drop(while: { $0.isWhitespace }).hasPrefix("<!--")
+        let body = isHTML ? stripMarkupTags(raw) : raw
+        let finalURLNote = response.url.map { $0 == initialURL ? "" : " (\($0.absoluteString))" } ?? ""
+        let status = "HTTP \(response.statusCode)\(finalURLNote)"
+        let success = (200..<300).contains(response.statusCode)
+        if success && isHTML && body.isEmpty {
+            return ("error: \(status) 未提取到可读正文", false)
+        }
+        return ("\(status)\n\(body.prefix(10_000))", success)
+    }
+
     private func executeWebSearch(query: String, limit: Int) async -> (output: String, deliveredFile: DeliveredFile?, succeeded: Bool) {
         let mobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
         let hasCJK = query.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) || (0x3400...0x4DBF).contains($0.value) }
         var diagnostics: [String] = []
+        var cancelled = false
 
         func formatResults(_ items: [WebSearchResultItem], source: String) -> String {
             let formatted = items.enumerated().map { idx, item in
@@ -540,6 +548,7 @@ public struct LocalSandboxToolEngine: Sendable {
         }
 
         func buildURL(base: String, items: [URLQueryItem]) -> URL? {
+            guard !cancelled, !Task.isCancelled else { return nil }
             var comps = URLComponents(string: base)
             comps?.queryItems = items
             return comps?.url
@@ -554,12 +563,14 @@ public struct LocalSandboxToolEngine: Sendable {
             return q.trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
-        func describeError(_ err: Error) -> String {
-            if let u = err as? URLError {
-                if u.code == .cancelled { return "触发验证码重定向" }
-                return "\(u.localizedDescription)[\(u.code.rawValue)]"
+        func recordFailure(_ err: Error, source: String) {
+            if err is CancellationError || (err as? URLError)?.code == .cancelled {
+                cancelled = true
+            } else if let u = err as? URLError {
+                diagnostics.append("\(source):\(u.localizedDescription)[\(u.code.rawValue)]")
+            } else {
+                diagnostics.append("\(source):\(err.localizedDescription)")
             }
-            return err.localizedDescription
         }
 
         func fetchSogouMobile(searchText: String, label: String = "Sogou") async -> [WebSearchResultItem] {
@@ -570,8 +581,10 @@ public struct LocalSandboxToolEngine: Sendable {
             req.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
             do {
                 let (data, resp) = try await BoundedHTTP.read(req, limit: 640 * 1024, ephemeral: true)
-                if resp.statusCode == 302 || (resp.url?.path.lowercased().contains("captcha") == true) {
-                    diagnostics.append("\(label):触发IP频控验证码")
+                let redirect = resp.value(forHTTPHeaderField: "Location").flatMap { URL(string: $0, relativeTo: url) }
+                if resp.url.map(BoundedHTTP.isCaptchaURL) == true
+                    || ((300..<400).contains(resp.statusCode) && redirect.map(BoundedHTTP.isCaptchaURL) == true) {
+                    diagnostics.append("\(label):验证码页")
                     return []
                 }
                 guard (200..<300).contains(resp.statusCode) else {
@@ -583,7 +596,7 @@ public struct LocalSandboxToolEngine: Sendable {
                 if items.isEmpty { diagnostics.append("\(label):0条") }
                 return items
             } catch {
-                diagnostics.append("\(label):\(describeError(error))")
+                recordFailure(error, source: label)
                 return []
             }
         }
@@ -609,7 +622,7 @@ public struct LocalSandboxToolEngine: Sendable {
                 if items.isEmpty { diagnostics.append("360:0条") }
                 return items
             } catch {
-                diagnostics.append("360:\(describeError(error))")
+                recordFailure(error, source: "360")
                 return []
             }
         }
@@ -632,7 +645,7 @@ public struct LocalSandboxToolEngine: Sendable {
                 if items.isEmpty { diagnostics.append("\(host):0条") }
                 return items
             } catch {
-                diagnostics.append("\(host):\(describeError(error))")
+                recordFailure(error, source: host)
                 return []
             }
         }
@@ -653,7 +666,7 @@ public struct LocalSandboxToolEngine: Sendable {
                 if items.isEmpty { diagnostics.append("DDG:0条") }
                 return items
             } catch {
-                diagnostics.append("DDG:\(describeError(error))")
+                recordFailure(error, source: "DDG")
                 return []
             }
         }
@@ -694,6 +707,7 @@ public struct LocalSandboxToolEngine: Sendable {
             if !ddgItems.isEmpty { return (formatResults(ddgItems, source: "DuckDuckGo"), nil, true) }
         }
 
+        if cancelled || Task.isCancelled { return ("error: 网络搜索已取消", nil, false) }
         let diagNote = diagnostics.isEmpty ? "" : " (\(diagnostics.joined(separator: "; ")))"
         return ("No web search results returned for \"\(query)\"\(diagNote). Try refining keywords or answering from existing knowledge.", nil, false)
     }
@@ -998,10 +1012,9 @@ public struct LocalSandboxToolEngine: Sendable {
 
     public static func stripMarkupTags(_ raw: String) -> String {
         var s = raw
-        // Strip comments, scripts, styles, noscript, and inline SVGs (including unclosed truncated trailing <script>/<style>)
-        s = s.replacingOccurrences(of: #"<!--[\s\S]*?-->"#, with: "", options: .regularExpression)
-        s = s.replacingOccurrences(of: #"(?is)<(style|script|noscript|svg)[^>]*>[\s\S]*?</\1>"#, with: "", options: .regularExpression)
-        s = s.replacingOccurrences(of: #"(?is)<(style|script|noscript|svg)[^>]*>[\s\S]*$"#, with: "", options: .regularExpression)
+        // 顺序匹配，避免脚本中的注释起始符或自闭合 SVG 吞掉后面的正文。
+        let hiddenBlocks = #"(?is)<!--.*?(?:-->|\z)|<svg\b[^>]*?/\s*>|<(style|script|noscript|svg)\b[^>]*>.*?(?:</\1\s*>|\z)"#
+        s = s.replacingOccurrences(of: hiddenBlocks, with: "", options: .regularExpression)
         s = s.replacingOccurrences(of: #"(?i)</?(?:p|div|tr|li|h[1-6]|section|article|header|footer|w:p|br\s*/?)(?:\s[^>]*)?>"#, with: "\n", options: .regularExpression)
         s = s.replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression)
         // Strip incomplete truncated trailing HTML tag (e.g. `<div class="text__sa...`) so raw tags never leak
@@ -1835,6 +1848,12 @@ public final class BoundedHTTP: NSObject, URLSessionTaskDelegate {
         return true
     }
 
+    static func isCaptchaURL(_ url: URL) -> Bool {
+        let host = (url.host ?? "").lowercased()
+        let path = url.path.lowercased()
+        return host.contains("captcha") || host.contains("wappass.") || path.contains("captcha") || path.contains("antispider")
+    }
+
     public func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                            newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         guard let targetURL = request.url, Self.allowed(targetURL) else {
@@ -1842,9 +1861,7 @@ public final class BoundedHTTP: NSObject, URLSessionTaskDelegate {
             return
         }
         // Refuse silent redirects into search-engine CAPTCHA walls (e.g. http://qcaptcha.so.com/, m.sogou.com/captcha/, wappass.baidu.com)
-        let host = (targetURL.host ?? "").lowercased()
-        let path = targetURL.path.lowercased()
-        if host.contains("captcha") || host.contains("wappass.") || path.contains("captcha") || path.contains("antispider") {
+        if Self.isCaptchaURL(targetURL) {
             completionHandler(nil)
             return
         }

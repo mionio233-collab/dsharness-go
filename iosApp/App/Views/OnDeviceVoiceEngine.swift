@@ -1505,8 +1505,8 @@ final class OnDeviceSenseVoiceRecognizer: @unchecked Sendable {
                     return
                 }
                 let upperEvent = rawEvent.uppercased()
-                if (upperEvent.contains("BGM") || upperEvent.contains("NOSPEECH") || upperEvent.contains("APPLAUSE"))
-                    && cleaned.count <= 2 {
+                if upperEvent.contains("NOSPEECH") || upperEvent.contains("APPLAUSE")
+                    || upperEvent.contains("BGM") && !upperEvent.contains("SPEECH") {
                     continuation.resume(returning: nil)
                     return
                 }

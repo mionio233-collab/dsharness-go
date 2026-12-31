@@ -1013,7 +1013,9 @@ struct LocalToolApprovalCard: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    Text(store.permissionMode == .readOnly ? store.t("只读模式 · 需你授权后继续") : store.t("询问模式 · 需你授权后继续"))
+                    Text(store.permissionMode == .readOnly ? store.t("只读模式 · 需你授权后继续")
+                         : store.permissionMode == .auto ? store.t("高风险操作 · 需你授权后继续")
+                         : store.t("询问模式 · 需你授权后继续"))
                         .font(.caption2)
                         .foregroundStyle(store.permissionMode == .readOnly ? Color.orange : .secondary)
                 }

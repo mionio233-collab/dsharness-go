@@ -118,7 +118,7 @@ public enum LocalPermissionMode: String, Codable, Sendable, CaseIterable, Identi
     public var subtitleZh: String {
         switch self {
         case .readOnly: return "仅允许只读查询，拦截文件写入、删除与外部请求"
-        case .ask: return "写入/删除文件或外部请求前弹出本机审批确认"
+        case .ask: return "写入、删除或访问网页前询问，搜索和地点查询除外"
         case .auto: return "工作区内文件与网络自动执行，高危删除仍提示"
         case .fullAccess: return "允许全部工作区、网络、多模态与系统能力免确认执行"
         }

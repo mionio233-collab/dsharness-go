@@ -1269,12 +1269,9 @@ extension AppStore {
         )
 
         let systemPrompt: String
-        let allowWrite = !liveVoiceMode && convTaskMode != .chat && convPermissionMode != .readOnly
-        let allowNetwork = liveVoiceMode ? false : (convPermissionMode != .readOnly)
-        // In interactive chats (even in ReadOnly mode), keep web_search/place/workspace tools discoverable so
-        // requesting them triggers the interactive permission approval card instead of silently failing.
-        let allowWriteForSchema = !liveVoiceMode && convTaskMode != .chat
-        let allowNetworkForSchema = !liveVoiceMode
+        // 任务范围固定，范围内的操作再按执行时的权限决定是否审批。
+        let allowWrite = !liveVoiceMode && convTaskMode != .chat
+        let allowNetwork = !liveVoiceMode
         let allowPlaceSearchForTurn = !liveVoiceMode && LivePlaceQueryDetector.shouldEnablePlaceSearchTool(for: text)
         let toolsPayloadData: Data?
         let effectiveEffort: ReasoningEffort
@@ -1330,16 +1327,16 @@ extension AppStore {
             systemPrompt = sysParts.joined(separator: "\n\n")
             toolsPayloadData = LocalSandboxToolEngine.toolsSchemaData(
                 taskMode: convTaskMode,
-                allowWrite: allowWriteForSchema,
-                allowNetwork: allowNetworkForSchema,
+                allowWrite: allowWrite,
+                allowNetwork: allowNetwork,
                 allowImage: multimodalSettings.image.isConfigured,
                 allowMusic: multimodalSettings.music.isConfigured,
                 allowVideo: multimodalSettings.video.isConfigured,
                 allowSystemActions: systemToolsEnabled,
                 hasBoundWorkspace: bound != nil,
-                allowOfficeDocuments: allowWriteForSchema,
+                allowOfficeDocuments: allowWrite,
                 allowPlaceSearch: allowPlaceSearchForTurn,
-                allowWebSearch: allowNetworkForSchema
+                allowWebSearch: allowNetwork
             )
             effectiveEffort = reasoningEffort
             effectiveFastBoost = fastBoost
@@ -1371,6 +1368,7 @@ extension AppStore {
                 var recordedLiveTTFT = false
                 var placeSearchCallsInTurn = 0
                 var didContinuationRetry = false
+                var hasFinalText = false
                 for roundIdx in 0..<(maxToolRounds + 1) {
                     if Task.isCancelled { break }
                     let isFinalSynthesisRound = !extraTurns.isEmpty && (roundIdx == maxToolRounds || turnToolRecords.count >= maxTotalToolCalls)
@@ -1549,7 +1547,9 @@ extension AppStore {
                         continue
                     }
 
-                    if Task.isCancelled || activeStreamTokensByConv[convId] != streamToken || roundTools.isEmpty || isFinalSynthesisRound {
+                    if Task.isCancelled || activeStreamTokensByConv[convId] != streamToken { break }
+                    if liveVoiceMode || roundTools.isEmpty || isFinalSynthesisRound {
+                        hasFinalText = !roundContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         break
                     }
 
@@ -1571,10 +1571,10 @@ extension AppStore {
                             // Keep OpenAI/Anthropic wire protocol 100% valid by returning a toolResult for every toolCallId,
                             // while stopping runaway 100+ tool-call loops so the next iteration immediately synthesizes the answer.
                             result = (
-                                "已达到本轮最大工具调用次数上限（\(maxTotalToolCalls) 次），请停止检索并立即基于已获取信息输出完整回答。",
+                                "error: 已达到本轮最大工具调用次数上限（\(maxTotalToolCalls) 次），未执行该操作。请立即基于已获取信息输出完整回答。",
                                 nil,
                                 [],
-                                true
+                                false
                             )
                         } else if normalizedCallName == "search_places" && !allowPlaceSearchForTurn {
                             result = (
@@ -1649,43 +1649,39 @@ extension AppStore {
                     existingDeliveredNames: Set(turnDeliveredFiles.map(\.name)),
                     convId: convId,
                     boundFolderId: convBoundFolderId,
-                    permission: convPermissionMode
+                    permission: allowWrite ? permissionMode : .readOnly
                 )
-                let wantsWorkspaceImageSave = allowWrite && (convTaskMode != .chat || convBoundFolderId != nil)
-                var finalSaveImagesToWorkspace = wantsWorkspaceImageSave
-                if !liveVoiceMode && wantsWorkspaceImageSave {
+                var finalSaveImagesToWorkspace = allowWrite && permissionMode != .readOnly
+                if finalSaveImagesToWorkspace && permissionMode == .ask {
                     let mdImages = LocalDeliveryExtractor.extractMarkdownImageURLs(from: finalAssistantContent)
                     if !mdImages.isEmpty {
-                        if convPermissionMode == .readOnly {
-                            finalSaveImagesToWorkspace = false
-                        } else if convPermissionMode == .ask {
-                            let wsName = boundWorkspaceDisplay(for: convBoundFolderId)?.name ?? t("默认沙箱工作区")
-                            let req = LocalToolApprovalRequest(
-                                toolName: "write_file",
-                                title: t("请求保存图片到本地工作区"),
-                                summary: "检测到回复包含 \(mdImages.count) 张图片，是否允许写入工作区？",
-                                detail: mdImages.prefix(3).map { $0.alt.isEmpty ? "图片文件" : $0.alt }.joined(separator: "、"),
-                                targetPath: "\(mdImages.count) 张图片",
-                                workspaceName: wsName,
-                                kind: .saveMedia,
-                                isHighRisk: false
-                            )
-                            finalSaveImagesToWorkspace = await presentLocalApprovalRequest(req, for: convId)
-                            if !finalSaveImagesToWorkspace {
-                                showToast(t("已拒绝写入图片到工作区"))
-                            }
+                        let wsName = boundWorkspaceDisplay(for: convBoundFolderId)?.name ?? t("默认沙箱工作区")
+                        let req = LocalToolApprovalRequest(
+                            toolName: "write_file",
+                            title: t("请求保存图片到本地工作区"),
+                            summary: "检测到回复包含 \(mdImages.count) 张图片，是否允许写入工作区？",
+                            detail: mdImages.prefix(3).map { $0.alt.isEmpty ? "图片文件" : $0.alt }.joined(separator: "、"),
+                            targetPath: "\(mdImages.count) 张图片",
+                            workspaceName: wsName,
+                            kind: .saveMedia,
+                            isHighRisk: false
+                        )
+                        finalSaveImagesToWorkspace = await presentLocalApprovalRequest(req, for: convId)
+                        if !finalSaveImagesToWorkspace {
+                            showToast(t("已拒绝写入图片到工作区"))
                         }
                     }
                 }
                 let markdownImageFiles: [DeliveredFile] = liveVoiceMode ? [] : await persistMarkdownImagesToWorkspace(
                     markdown: finalAssistantContent,
-                    allowRemoteImages: convPermissionMode != .readOnly,
+                    allowRemoteImages: allowNetwork && permissionMode != .readOnly,
                     saveToBoundWorkspace: finalSaveImagesToWorkspace,
                     workspaceTarget: .explicit(convBoundFolderId)
                 )
                 guard !Task.isCancelled, activeStreamTokensByConv[convId] == streamToken else {
                     return
                 }
+                var missingResult = false
                 updateAssistantMessage(convId: convId, messageId: assistantId) { msg in
                     msg.durationSeconds = duration
                     for f in extractedFiles where !msg.deliveredFiles.contains(where: { $0.name == f.name }) {
@@ -1697,15 +1693,9 @@ extension AppStore {
                     for f in turnDeliveredFiles where !msg.deliveredFiles.contains(where: { $0.name == f.name }) {
                         msg.deliveredFiles.append(f)
                     }
-                    // Never leave a completely blank assistant message silently marked completed after a turn
-                    if msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        && msg.deliveredFiles.isEmpty
-                        && msg.deliveredPlaces.isEmpty
-                        && msg.errorBanner == nil {
-                        msg.errorBanner = "模型已完成检索/思考但未返回正文内容，请点击重试重新生成。"
-                        msg.isInterrupted = true
-                    }
+                    missingResult = !hasFinalText && msg.deliveredFiles.isEmpty && msg.deliveredPlaces.isEmpty && msg.weatherCard == nil
                 }
+                if missingResult { throw emptyReplyError }
                 setTimeline(
                     ExecutionTimelineSnapshot(phase: .completed, statusLabel: "已完成", elapsedSeconds: Int(duration), stepCount: turnToolRecords.count, activeSteps: turnToolRecords),
                     for: convId
@@ -1756,6 +1746,10 @@ extension AppStore {
                 sendMessage(next.text, conversationId: convId, attachmentsOverride: next.attachments, formulasOverride: next.attachedFormulas)
             }
         }
+    }
+
+    var emptyReplyError: NSError {
+        NSError(domain: "DSHChat", code: 1, userInfo: [NSLocalizedDescriptionKey: t("模型未返回正文或可用结果，请重试。")])
     }
 
     private func extractDeliverablesRespectingPermission(
@@ -1833,18 +1827,18 @@ extension AppStore {
         let isNetworkTool = ["http_get", "web_search", "search_places"].contains(normalizedTool)
         let isMutatingTool = LocalSandboxToolEngine.workspaceMutatingToolNames.contains(normalizedTool)
 
+        if !allowWrite && isMutatingTool {
+            return ("error: 当前任务未开启文件写入权限。", nil, [], false)
+        }
+        if !allowNetwork && isNetworkTool {
+            return ("error: 当前任务未开启联网权限。", nil, [], false)
+        }
         var effectiveExecPermission = permission
         if automation {
             // Unattended background automations MUST fail closed strictly without interactive UI prompts.
             if sandboxEngine.isBlockedByReadOnly(toolName: normalizedTool, permission: permission)
                 || (permission == .readOnly && isNetworkTool) {
                 return ("error: 当前权限模式为「只读」，已拦截 \(call.name)。", nil, [], false)
-            }
-            if !allowWrite && isMutatingTool {
-                return ("error: 当前任务未开启文件写入权限。", nil, [], false)
-            }
-            if !allowNetwork && isNetworkTool {
-                return ("error: 当前任务未开启联网权限。", nil, [], false)
             }
             if sandboxEngine.requiresUserApproval(toolName: normalizedTool, permission: permission) {
                 return ("error: 自动化任务无法执行需人工审批的操作", nil, [], false)
@@ -1856,11 +1850,9 @@ extension AppStore {
             effectiveExecPermission = liveMode
             let blockedByReadOnly = (liveMode == .readOnly)
                 && (sandboxEngine.isBlockedByReadOnly(toolName: normalizedTool, permission: .readOnly) || isNetworkTool)
-            let blockedByWriteFlag = (!allowWrite && liveMode == .readOnly && isMutatingTool)
-            let blockedByNetFlag = (!allowNetwork && liveMode == .readOnly && isNetworkTool)
             let needsAskApproval = sandboxEngine.requiresUserApproval(toolName: normalizedTool, permission: liveMode)
 
-            if blockedByReadOnly || blockedByWriteFlag || blockedByNetFlag || needsAskApproval {
+            if blockedByReadOnly || needsAskApproval {
                 let approved = await requestLocalToolApproval(
                     toolName: normalizedTool,
                     arguments: call.arguments,

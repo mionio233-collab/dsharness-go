@@ -14,6 +14,7 @@
 ### 实时语音与两级防自打断
 
 - **音频会话与回声门控**：通讯音频路由 + 硬件 AEC/NS + 物理软降音比值校验（Android `130ms` 稳定窗口）+ SenseVoice 内容门控 + 播报尾音冷却（Android `420ms`）；iOS 静音截断 VAD 为 `0.52s`（句末标点 `0.34s`），与后台流式保活互斥。
+- iOS 的 SenseVoice 按实际发声帧计时，预录和尾静音不计入。底噪持续时结合转写稳定性和音量回落收尾。过滤纯标点与孤立的 “The”，保留“停”等打断词。正常恢复聆听时清除外放尾音，插话保留起始音频。
 - **原生语音诚实化**：iOS 干净仓库不含 `iosApp/Frameworks/*.xcframework/`，无本地框架时正常编译并回退系统语音；本地运行 [build_native_voice_ios.sh](../../iosApp/scripts/build_native_voice_ios.sh) 后自动启用真机 OmniVoice Metal / Sherpa-ONNX。
 
 ### 联网搜索、地点门控与天气地图

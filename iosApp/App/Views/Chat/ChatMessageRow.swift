@@ -659,11 +659,13 @@ private struct ToolCallTraceSection: View {
                                             .truncationMode(.middle)
                                     }
                                 }
-                                Text(tool.output)
-                                    .font(.caption2)
-                                    .foregroundStyle(tool.succeeded ? Color.secondary : Color.red.opacity(0.9))
-                                    .lineLimit(isExpanded ? nil : 2)
-                                    .multilineTextAlignment(.leading)
+                                if !isExpanded {
+                                    Text(tool.output)
+                                        .font(.caption2)
+                                        .foregroundStyle(tool.succeeded ? Color.secondary : Color.red.opacity(0.9))
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
+                                }
                             }
                             Spacer(minLength: 4)
                             HStack(spacing: 4) {
@@ -741,9 +743,15 @@ private struct ToolCallTraceSection: View {
 
     private func summaryLabel(total: Int, failed: Int) -> String {
         if failed > 0 {
-            return "已调用 \(total) 个工具（\(failed) 项异常，点此展开排查）"
+            let format = isListExpanded
+                ? L10n.t("已调用 %@ 个工具（%@ 项异常，点此收起）", lang: language)
+                : L10n.t("已调用 %@ 个工具（%@ 项异常，点此展开排查）", lang: language)
+            return String(format: format, String(total), String(failed))
         }
-        return "已调用 \(total) 个工具（全部成功，点此展开详情）"
+        let format = isListExpanded
+            ? L10n.t("已调用 %@ 个工具（全部成功，点此收起）", lang: language)
+            : L10n.t("已调用 %@ 个工具（全部成功，点此展开详情）", lang: language)
+        return String(format: format, String(total))
     }
 
     private func compactArgPreview(_ argsJSON: String) -> String? {

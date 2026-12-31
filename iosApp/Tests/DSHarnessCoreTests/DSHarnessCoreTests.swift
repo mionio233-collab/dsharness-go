@@ -6,6 +6,32 @@ import Testing
 @Suite("DSHarnessCore Protocol & Design Tests")
 struct DSHarnessCoreTests {
 
+    @Test("实时语音忽略空识别结果，保留短打断词和完整转写")
+    func liveSpeechCandidates() {
+        func fused(_ sv: String, _ apple: String, noSpeech: Bool = false) -> String? {
+            LiveVoiceASRFusion.selectBestTranscript(senseVoiceText: sv, senseVoiceLanguage: nil,
+                appleText: apple, appleLocaleIdentifier: "zh-CN", appleReportedNoSpeech: noSpeech)?.text
+        }
+        for noise in [".", "。", "…", "… ?!", "The.", "<|en|>The.", "<|zh|><|NEUTRAL|>."] {
+            #expect(fused(noise, "") == nil)
+            #expect(fused("", noise) == nil)
+            #expect(!LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: noise, assistantSpoken: ""))
+        }
+        #expect(fused("The.", "北京今天天气怎么样") == "北京今天天气怎么样")
+        #expect(fused("北京今天天气怎么样", "北京今天天气") == "北京今天天气怎么样")
+        #expect(fused("。", "停") == "停")
+        #expect(fused("Yeah.", "", noSpeech: true) == nil)
+        #expect(fused("下面。", "", noSpeech: true) == nil)
+        #expect(fused("等", "", noSpeech: true) == "等")
+        #expect(fused("下面。", "") == "下面。")
+        #expect(fused("Yeah.", "Yeah.") == "Yeah.")
+        #expect(fused("The weather", "") == "The weather")
+        #expect(LiveVoiceASRFusion.hasMeaningfulSpeechContent("The."))
+        #expect(LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: "停", assistantSpoken: "今天是晴天"))
+        #expect(LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: "今天是晴天，停", assistantSpoken: "今天是晴天"))
+        #expect(!LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: "晴天 The.", assistantSpoken: "今天是晴天"))
+    }
+
     @Test("OKLCH perceptual accents preserve contrast and retint cleanly")
     func oklchAccentsAndContrast() {
         #expect(DshAccent.presets.count == 6)
@@ -3008,5 +3034,37 @@ extension DSHarnessCoreTests {
         settings.engine = .fishAudio
         settings.modelId = "s1"
         #expect(settings.supportsInlineEmotionCues == false)
+    }
+}
+
+extension DSHarnessCoreTests {
+    @Test("http_get 先清理长注释、脚本和自闭合 SVG，再保留可读正文")
+    func httpGetHTMLBody() throws {
+        let url = try #require(URL(string: "https://example.com/article"))
+        let html = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/html"]))
+        let unknown = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+        let comment = "<!--" + String(repeating: "x", count: 650) + "-->"
+        let script = "<script>" + String(repeating: "x", count: 241_000)
+        let page = comment + "<html>\(script)</script><body><svg class=\"small\"/><article>中文正文</article></body></html>"
+        for response in [html, unknown] {
+            let result = LocalSandboxToolEngine.httpGetResult(Data(page.utf8), response: response, initialURL: url)
+            #expect(result.succeeded)
+            #expect(result.output == "HTTP 200\n中文正文")
+        }
+        let truncated = LocalSandboxToolEngine.httpGetResult(Data(script.utf8), response: html, initialURL: url)
+        #expect(!truncated.succeeded)
+        #expect(truncated.output.contains("未提取到可读正文"))
+    }
+
+    @Test("已取消的 web_search 不报告验证码，也不启动后续搜索")
+    func cancelledWebSearch() async {
+        let engine = LocalSandboxToolEngine(workspaceRoot: FileManager.default.temporaryDirectory)
+        let result = await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await engine.executeTool(name: "web_search", argumentsJSON: #"{"query":"example"}"#, permission: .auto)
+        }.value
+        #expect(!result.succeeded)
+        #expect(result.output.contains("已取消"))
+        #expect(!result.output.contains("验证码"))
     }
 }

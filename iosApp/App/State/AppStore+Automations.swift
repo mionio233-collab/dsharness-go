@@ -126,6 +126,7 @@ extension AppStore {
         }
 
         var collected = ""
+        var hasFinalText = false
         var extraTurns: [AgentWireMessage] = []
         var toolRecords: [ToolCallRecord] = []
         var delivered: [DeliveredFile] = []
@@ -160,7 +161,10 @@ extension AppStore {
                     if !delta.toolCalls.isEmpty { roundTools = delta.toolCalls }
                 }
                 collected += roundText
-                if roundTools.isEmpty || isFinalSynthesis { break }
+                if roundTools.isEmpty || isFinalSynthesis {
+                    hasFinalText = !roundText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    break
+                }
 
                 extraTurns.append(.assistant(content: roundText, reasoning: roundReasoning.isEmpty ? nil : roundReasoning, toolCalls: roundTools))
                 for call in roundTools {
@@ -168,7 +172,7 @@ extension AppStore {
                     let t0 = Date()
                     let res: (output: String, deliveredFile: DeliveredFile?, deliveredPlaces: [PlaceCardItem], succeeded: Bool)
                     if toolRecords.count >= maxAutoToolCalls {
-                        res = ("已达到最大工具调用上限，请基于已有资料直接输出完整报告。", nil, [], true)
+                        res = ("error: 已达到最大工具调用上限，未执行该操作。请基于已有资料直接输出完整报告。", nil, [], false)
                     } else {
                         res = await executeAgentTool(
                             call: call,
@@ -193,17 +197,21 @@ extension AppStore {
                 }
                 delivered.append(contentsOf: extracted)
             }
+            let failure = !hasFinalText && delivered.isEmpty ? emptyReplyError : nil
             if let cIdx = conversations.firstIndex(where: { $0.id == conv.id }) {
                 conversations[cIdx].messages.append(ChatMessage(
                     role: .assistant,
-                    content: collected.isEmpty ? "执行成功" : collected,
+                    content: collected,
                     modelLabel: ModelNameFormatter.displayTitle(for: task.model),
+                    errorBanner: failure?.localizedDescription,
                     deliveredFiles: delivered,
-                    toolCalls: toolRecords
+                    toolCalls: toolRecords,
+                    isInterrupted: failure != nil
                 ))
                 persistConversation(conv.id)
             }
-            let preview = collected.isEmpty ? "执行成功" : collected
+            if let failure { throw failure }
+            let preview = hasFinalText ? collected : delivered.map(\.name).joined(separator: "、")
             finishAutomationRun(run.id, status: .succeeded, output: preview)
             postBackgroundChatNotification(convId: conv.id, title: "自动化「\(task.title)」已完成", body: String(preview.prefix(90)))
             showToast("自动化任务「\(task.title)」执行完成")

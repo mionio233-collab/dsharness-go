@@ -405,7 +405,7 @@ extension AppStore {
                       let comma = item.urlString.firstIndex(of: ",") {
                 let b64 = String(item.urlString[item.urlString.index(after: comma)...])
                 imageData = Data(base64Encoded: b64, options: .ignoreUnknownCharacters)
-            } else if allowRemoteImages, let remoteURL = URL(string: item.urlString),
+            } else if allowRemoteImages, permissionMode != .readOnly, let remoteURL = URL(string: item.urlString),
                       (remoteURL.scheme == "https" || remoteURL.scheme == "http") {
                 var req = URLRequest(url: remoteURL)
                 req.timeoutInterval = 30
@@ -422,7 +422,7 @@ extension AppStore {
 
             let ext = cacheURL.pathExtension.isEmpty ? "png" : cacheURL.pathExtension
             let workspaceName = "gen-\(Int(Date().timeIntervalSince1970))-\(index + 1).\(ext)"
-            if saveToBoundWorkspace {
+            if saveToBoundWorkspace && permissionMode != .readOnly {
                 let deliveredURL: URL? = withBoundWorkspaceRoot(target: workspaceTarget) { root in
                     let target = root.appendingPathComponent(workspaceName)
                     if (try? data.write(to: target, options: .atomic)) != nil {

@@ -1773,12 +1773,13 @@ extension AppStoreRegressionTests {
 
         let call = ToolCallPayload(id: "call_ro_ws", name: "web_search", arguments: #"{"query":"厦门纸猴子"}"#)
         let task = Task {
+            // 任务允许联网，当前只读模式要求用户授权。
             await store.executeAgentTool(
                 call: call,
                 permission: .readOnly,
                 automation: false,
                 allowWrite: false,
-                allowNetwork: false,
+                allowNetwork: true,
                 allowImage: false,
                 convId: convId,
                 workspaceTarget: .explicit(nil)
@@ -1817,15 +1818,100 @@ extension AppStoreRegressionTests {
     }
 
     @MainActor
+    func testTaskLimitsAndOneTimeWriteApproval() async throws {
+        let store = makeIsolatedStore()
+        store.createNewConversation(taskMode: .smart)
+        let convId = store.activeConversation.id
+        let write = ToolCallPayload(id: "file", name: "write_file", arguments: #"{"path":"scope.txt","content":"local"}"#)
+        let file = store.defaultSandboxDirectoryURL().appendingPathComponent("scope.txt")
+        store.setPermissionMode(.auto)
+        let denied = await store.executeAgentTool(
+            call: write, permission: .auto, allowWrite: false, allowNetwork: false,
+            allowImage: false, convId: convId, workspaceTarget: .explicit(nil)
+        )
+        XCTAssertFalse(denied.succeeded)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        let network = await store.executeAgentTool(
+            call: ToolCallPayload(id: "net", name: "http_get", arguments: "{}"),
+            permission: .auto, allowWrite: false, allowNetwork: false,
+            allowImage: false, convId: convId, workspaceTarget: .explicit(nil)
+        )
+        XCTAssertFalse(network.succeeded)
+        XCTAssertTrue(network.output.contains("联网权限"))
+
+        store.setPermissionMode(.readOnly)
+        for switchToAuto in [false, true] {
+            let task = Task {
+                await store.executeAgentTool(
+                    call: write, permission: .readOnly, allowWrite: true, allowNetwork: false,
+                    allowImage: false, convId: convId, workspaceTarget: .explicit(nil)
+                )
+            }
+            defer { task.cancel() }
+            let deadline = Date().addingTimeInterval(2)
+            while store.pendingLocalApprovalsByConv[convId] == nil && Date() < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let request = try XCTUnwrap(store.pendingLocalApprovalsByConv[convId])
+            XCTAssertEqual(request.toolName, "write_file")
+            if switchToAuto { store.setPermissionMode(.auto) }
+            store.resolveLocalApproval(approved: true, for: convId)
+            let result = await task.value
+            XCTAssertTrue(result.succeeded)
+            XCTAssertEqual(store.permissionMode, switchToAuto ? .auto : .readOnly)
+            XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "local")
+        }
+    }
+
+    @MainActor
+    func testReadOnlyBeforeDeliveryAndEmptyReplyStatus() async throws {
+        let server = try LocalRawChatMockServer { attempt, _ in
+            if attempt > 1 { return .sse("data: [DONE]\n\n") }
+            return .sse("""
+            data: {"choices":[{"index":0,"delta":{"content":"<!doctype html><html><head><title>scope</title></head><body>isolated delivery fixture</body></html>"},"finish_reason":null}]}
+
+            data: [DONE]
+
+            """)
+        }
+        try await server.start()
+        defer { server.stop() }
+        let store = makeIsolatedStore()
+        let provider = ApiProviderProfile(id: "mock-scope", name: "Mock", baseURL: "http://127.0.0.1:\(server.port)/v1", models: ["mock"], selectedModel: "mock")
+        store.providers = [provider]
+        store.activeProviderId = provider.id
+        XCTAssertTrue(store.saveApiKey("sk-mock", for: provider.id))
+        store.setPermissionMode(.auto)
+        for expectFile in [true, false] {
+            store.createNewConversation(taskMode: .smart)
+            let id = store.activeConversation.id
+            store.sendMessage("本地测试", conversationId: id)
+            if expectFile { store.setPermissionMode(.readOnly) }
+            let deadline = Date().addingTimeInterval(5)
+            while store.isConversationStreaming(id) && Date() < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let reply = try XCTUnwrap(store.activeConversation.messages.last)
+            if expectFile {
+                let file = try XCTUnwrap(reply.deliveredFiles.first)
+                XCTAssertFalse(FileManager.default.fileExists(atPath: store.defaultSandboxDirectoryURL().appendingPathComponent(file.name).path))
+            } else {
+                XCTAssertTrue(reply.isInterrupted)
+                XCTAssertNotNil(reply.errorBanner)
+                XCTAssertEqual(store.timeline.phase, .failed)
+            }
+        }
+    }
+
+    @MainActor
     func testRunawayToolLoopTriggersGuaranteedNoToolsFinalSynthesis() async throws {
         let sawNoToolsFinalRound = OSAllocatedUnfairLock(initialState: false)
         let server = try LocalRawChatMockServer { attempt, body in
             let hasTools = body.contains("\"tools\"")
             if hasTools {
-                // Simulate a runaway research model emitting 8 parallel local list_files tool calls per round
-                // until the app enforces its tool budget and invokes the guaranteed no-tools synthesis round!
+                // 每轮 9 次，在第三轮内跨过聊天 24 次、自动化 20 次的上限。
                 var callsJSON: [String] = []
-                for idx in 0..<8 {
+                for idx in 0..<9 {
                     callsJSON.append(#"{"index":\#(idx),"id":"call_\#(attempt)_\#(idx)","type":"function","function":{"name":"list_files","arguments":"{\"path\":\"\"}"}}"#)
                 }
                 let sse = """
@@ -1836,6 +1922,7 @@ extension AppStoreRegressionTests {
                 """
                 return .sse(sse)
             }
+            if body.contains("auto-empty-fixture") { return .sse("data: [DONE]\n\n") }
             sawNoToolsFinalRound.withLock { $0 = true }
             let finalSSE = """
             data: {"id":"synth","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"最终汇总报告：已完成全部资料整理。"},"finish_reason":null}]}
@@ -1879,6 +1966,21 @@ extension AppStoreRegressionTests {
         XCTAssertEqual(assistant?.content, "最终汇总报告：已完成全部资料整理。")
         XCTAssertNil(assistant?.errorBanner)
         XCTAssertEqual(assistant?.isInterrupted, false)
+        XCTAssertEqual(assistant?.toolCalls.count, 27)
+        XCTAssertEqual(assistant?.toolCalls.filter(\.succeeded).count, 24)
+
+        let task = AutomationTaskItem(
+            title: "离线测试", prompt: "auto-empty-fixture", providerId: provider.id, model: "mock-ultra",
+            schedule: .manual, allowWrite: false, allowNetwork: false
+        )
+        await store.runAutomationNow(task)
+        let run = try XCTUnwrap(store.automationRuns.first(where: { $0.taskId == task.id }))
+        XCTAssertEqual(run.status, .failed)
+        let reply = try XCTUnwrap(store.conversations.first(where: { $0.id == run.conversationId })?.messages.last)
+        XCTAssertEqual(reply.toolCalls.count, 27)
+        XCTAssertEqual(reply.toolCalls.filter(\.succeeded).count, 20)
+        XCTAssertTrue(reply.isInterrupted)
+        XCTAssertNotNil(reply.errorBanner)
     }
 }
 

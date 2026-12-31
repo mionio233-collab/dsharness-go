@@ -647,6 +647,7 @@ final class NativeVoiceRecorder {
     private var vpioConvergingUntil: Date = .distantPast
     private var lastPlaybackEndedAt: Date = .distantPast
     private var appleParallelTranscript: String = ""
+    private var appleReportedNoSpeech = false
     private var appleParallelLastChangedAt: Date = .distantPast
     private var appleParallelGen: UInt64 = 0
     private let requestBox = AudioTapRequestBox()
@@ -654,9 +655,10 @@ final class NativeVoiceRecorder {
     private var svNoiseFloor: Float = 0.0025
     private var svSpeechPeakRMS: Float = 0.0
     private var svSpeechActive = false
-    private var svOnsetCandidateAt: Date?
     private var svSpeechStartedAt: Date = .distantPast
     private var svLastVoiceAt: Date = .distantPast
+    private var svLastTextChangeAt: Date = .distantPast
+    private var svVoicedSeconds = 0.0
     private var svLastPartialDecodeAt: Date = .distantPast
     private var svPartialDecodeInFlight = false
     private var svFinalDecodeTask: Task<Void, Never>?
@@ -799,7 +801,8 @@ final class NativeVoiceRecorder {
         continuousLiveMode = continuousLive
         didRetryOnDeviceToggle = false
         lastSpeechAudioTime = .distantPast
-        resetSenseVoiceVADState(clearPreRoll: false)
+        // 恢复聆听时丢弃上一轮外放尾音，真正插话仍保留起始音频。
+        resetSenseVoiceVADState(clearPreRoll: continuousLive)
 
         // Fast-path A: SenseVoice 5-language offline ASR + Parallel Apple Neural ASR on warm AVAudioEngine (0ms switch!)
         if useSenseVoiceLiveASR,
@@ -1037,9 +1040,10 @@ final class NativeVoiceRecorder {
             svSessionGen &+= 1
             svSpeechActive = true
             svSpeechPeakRMS = max(svNoiseFloor * 3.0, 0.012)
-            svOnsetCandidateAt = nil
             svSpeechStartedAt = Date()
             svLastVoiceAt = Date()
+            svVoicedSeconds = 0.16 // 已通过插话内容确认
+            svLastTextChangeAt = Date()
             svLastPartialDecodeAt = .distantPast
             svPartialDecodeInFlight = false
             senseVoiceCollector.beginUtterance(includePreRoll: true)
@@ -1260,9 +1264,10 @@ final class NativeVoiceRecorder {
 
     private func resetSenseVoiceVADState(clearPreRoll: Bool) {
         svSessionGen &+= 1
+        svFinalDecodeTask = nil
         svSpeechActive = false
         svSpeechPeakRMS = 0.0
-        svOnsetCandidateAt = nil
+        svVoicedSeconds = 0
         svSpeechStartedAt = .distantPast
         svLastVoiceAt = .distantPast
         svLastPartialDecodeAt = .distantPast
@@ -1270,32 +1275,36 @@ final class NativeVoiceRecorder {
         senseVoiceCollector.reset(clearPreRoll: clearPreRoll)
     }
 
-    private func processSenseVoiceListeningFrame(rawRMS: Float) {
-        guard useSenseVoiceLiveASR, isRecording else { return }
+    private func processSenseVoiceListeningFrame(rawRMS: Float, frameDuration: Double) {
+        guard useSenseVoiceLiveASR, isRecording, svFinalDecodeTask == nil else { return }
         let now = Date()
+        guard now >= liveChimeEndsAt else { return }
+        // 首帧可能包含音频路由切换的瞬态声。先用它校准环境，起始音节仍在预录中。
+        if tapFramesReceived == 1 {
+            svNoiseFloor = min(max(rawRMS, 0.0008), 0.020)
+            return
+        }
 
         // Calibrated for real iPhone Pro far-field mic RMS (-50 dBFS onset) with peak-relative sustain gating:
         // once the user speaks, room fan/AC hum or faint exhale below 16% of speech peak NEVER resets silence!
         let onsetThreshold = max(0.0032, svNoiseFloor * 1.95)
-        let peakAdaptiveFloor = min(svSpeechPeakRMS * 0.16, 0.014)
+        let peakAdaptiveFloor = min(0.014, svSpeechPeakRMS * 0.16)
         let sustainThreshold = max(0.0028, svNoiseFloor * 1.65, peakAdaptiveFloor)
 
         if !svSpeechActive {
             if rawRMS >= onsetThreshold {
-                if svOnsetCandidateAt == nil {
-                    svOnsetCandidateAt = now
-                }
-                if now.timeIntervalSince(svOnsetCandidateAt ?? now) >= 0.050 {
+                svVoicedSeconds += frameDuration
+                if svVoicedSeconds >= 0.05 {
                     svSpeechActive = true
                     svSpeechPeakRMS = rawRMS
-                    svOnsetCandidateAt = nil
                     svSpeechStartedAt = now
                     svLastVoiceAt = now
+                    svLastTextChangeAt = now
                     svLastPartialDecodeAt = .distantPast
                     senseVoiceCollector.beginUtterance(includePreRoll: true)
                 }
             } else {
-                svOnsetCandidateAt = nil
+                svVoicedSeconds = 0
                 // Smoothly adapt ambient room noise floor when user isn't speaking
                 svNoiseFloor = min(max(svNoiseFloor * 0.94 + rawRMS * 0.06, 0.0008), 0.020)
             }
@@ -1311,6 +1320,7 @@ final class NativeVoiceRecorder {
 
         if rawRMS >= sustainThreshold {
             svLastVoiceAt = now
+            svVoicedSeconds += frameDuration
         }
 
         let speechDuration = now.timeIntervalSince(svSpeechStartedAt)
@@ -1322,15 +1332,12 @@ final class NativeVoiceRecorder {
             ? min(autoCommitSilenceSeconds, 0.34)
             : autoCommitSilenceSeconds
 
-        // Fast semantic-silence fallback: if ASR text has been stable for >= 0.72s while RMS is below speech onset,
-        // commit immediately instead of letting low-level ambient hum stall end-of-speech.
-        let appleTextSettled = !appleParallelTranscript.isEmpty
-            && speechDuration >= 0.95
-            && rawRMS < onsetThreshold
-            && now.timeIntervalSince(appleParallelLastChangedAt) >= 0.72
+        // 底噪持续高于起声阈值时，两路识别都趋稳、音量也回落才允许收尾。
+        let textSettled = !activeText.isEmpty && speechDuration >= 0.95
+            && now.timeIntervalSince(max(appleParallelLastChangedAt, svLastTextChangeAt)) >= 0.85
+            && rawRMS < max(onsetThreshold, svSpeechPeakRMS * 0.35)
 
-        // Commit turn once silence exceeds endpointing threshold (or 16s max utterance safety cap)
-        if (silenceDuration >= effectiveSilenceTarget && speechDuration >= 0.18) || appleTextSettled || speechDuration >= 16.0 {
+        if silenceDuration >= effectiveSilenceTarget || textSettled || speechDuration >= 16.0 {
             triggerFinalSenseVoiceCommit()
             return
         }
@@ -1351,6 +1358,9 @@ final class NativeVoiceRecorder {
                     guard let self, self.svSessionGen == gen else { return }
                     self.svPartialDecodeInFlight = false
                     if let result, self.isRecording, self.svSpeechActive, !result.text.isEmpty {
+                        if self.liveTranscript != result.text {
+                            self.svLastTextChangeAt = Date()
+                        }
                         self.liveTranscript = result.text
                         self.detectedLiveLanguage = result.language
                     }
@@ -1395,9 +1405,14 @@ final class NativeVoiceRecorder {
                     }
                 }
             },
-            onSilentEnd: { [weak self] _ in
+            onSilentEnd: { [weak self] code in
                 Task { @MainActor [weak self] in
-                    guard let self, self.appleParallelGen == gen, self.isRecording, !self.svSpeechActive else { return }
+                    guard let self, self.appleParallelGen == gen, self.isRecording else { return }
+                    // 收尾时不能重启识别器，否则会清空尚待融合的转写和无语音判定。
+                    if self.svSpeechActive || self.svFinalDecodeTask != nil {
+                        self.appleReportedNoSpeech = code == 1110
+                        return
+                    }
                     // Quietly re-arm Apple parallel recognizer after idle timeout so it's warm when user starts speaking!
                     self.armParallelAppleASRIfAvailable(locale: self.activeLocale)
                 }
@@ -1416,6 +1431,7 @@ final class NativeVoiceRecorder {
     private func cancelParallelAppleASR() {
         appleParallelGen &+= 1
         appleParallelTranscript = ""
+        appleReportedNoSpeech = false
         appleParallelLastChangedAt = .distantPast
         requestBox.set(nil)
         recognitionRequest?.endAudio()
@@ -1429,7 +1445,8 @@ final class NativeVoiceRecorder {
         let pcm = senseVoiceCollector.finishUtterance()
         svSpeechActive = false
         svSpeechPeakRMS = 0.0
-        svOnsetCandidateAt = nil
+        let voicedSeconds = svVoicedSeconds
+        svVoicedSeconds = 0
         svPartialDecodeInFlight = false
         svSessionGen &+= 1
         let gen = svSessionGen
@@ -1441,7 +1458,10 @@ final class NativeVoiceRecorder {
         let appleAlreadySettled = !appleParallelTranscript.isEmpty
             && Date().timeIntervalSince(appleParallelLastChangedAt) >= 0.14
 
-        guard pcm.count >= 3_200 else {
+        // 预录和尾部静音不计入实际人声时长。
+        guard pcm.count >= 3_200, voicedSeconds >= 0.16 else {
+            liveTranscript = ""
+            senseVoiceCollector.reset(clearPreRoll: true)
             armParallelAppleASRIfAvailable(locale: activeLocale)
             return
         }
@@ -1455,14 +1475,17 @@ final class NativeVoiceRecorder {
             let result = await svResultTask
             await MainActor.run { [weak self] in
                 guard let self, self.svSessionGen == gen, self.isRecording else { return }
+                self.svFinalDecodeTask = nil
                 let appleCaptured = self.appleParallelTranscript
+                let noSpeech = self.appleReportedNoSpeech
                 self.cancelParallelAppleASR()
 
                 guard let fused = LiveVoiceASRFusion.selectBestTranscript(
                     senseVoiceText: result?.text,
                     senseVoiceLanguage: result?.language,
                     appleText: appleCaptured,
-                    appleLocaleIdentifier: appleLocaleId
+                    appleLocaleIdentifier: appleLocaleId,
+                    appleReportedNoSpeech: noSpeech
                 ) else {
                     // Transient noise/cough without valid speech: quietly keep listening!
                     self.liveTranscript = ""
@@ -1989,10 +2012,7 @@ final class NativeVoiceRecorder {
         // Only the audio since the onset (+ a short lead): older pre-roll is mostly AI echo and would mask new words.
         let window = min(0.9, max(0.45, now.timeIntervalSince(onset) + 0.15))
         let pcm = senseVoiceCollector.snapshotPreRoll(seconds: window)
-        guard pcm.count >= 4_000 else {
-            fireVoiceBargeIn(capturedText: liveTranscript)
-            return
-        }
+        guard pcm.count >= 4_000 else { return }
         svBargeInVerifyInFlight = true
         let gen = bargeInGen
         let assistantRef = bargeInAssistantText
@@ -2015,7 +2035,7 @@ final class NativeVoiceRecorder {
                     #endif
                     self.fireVoiceBargeIn(capturedText: newWords)
                 } else {
-                    self.rejectBargeInEcho(now: Date(), preRef: preRef, postP50: postP50, reason: "content-echo \"\(heard)\"")
+                    self.rejectBargeInEcho(now: Date(), preRef: preRef, postP50: postP50, reason: "content-echo")
                 }
             }
         }
@@ -2046,7 +2066,7 @@ final class NativeVoiceRecorder {
                 self.svBargeInVerifyInFlight = false
                 if let result {
                     let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if text.count >= 2 && LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: text, assistantSpoken: assistantRef) {
+                    if LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: text, assistantSpoken: assistantRef) {
                         #if DEBUG
                         print("[DSH-LIVE] human barge-in confirmed on fallback TTS [\(result.language.rawValue)]: \"\(text)\"")
                         #endif
@@ -2188,9 +2208,11 @@ final class NativeVoiceRecorder {
                         runSenseVoiceBargeInVerify(modelDir: svDir, preRef: preRef, postP80: 0, keepDuckedUntilDone: false)
                         echoRejectCooldownUntil = now.addingTimeInterval(0.35)
                     }
-                } else if holdSec >= 0.15 && normalized >= duckThreshold + 0.04 {
-                    // Assistant is still thinking (truly silent, zero echo risk) => interrupt cleanly!
-                    fireVoiceBargeIn(capturedText: liveTranscript)
+                } else if holdSec >= 0.25 && normalized >= duckThreshold + 0.04,
+                          useSenseVoiceLiveASR, let svDir = senseVoiceModelDir {
+                    // 思考和合成阶段也验证插话内容，避免单凭音量取消回复。
+                    runSenseVoiceBargeInVerify(modelDir: svDir, preRef: preDuckPeakRMS, postP80: 0, keepDuckedUntilDone: false)
+                    bargeInVoiceOnsetAt = nil
                 }
             }
         } else {
@@ -2389,7 +2411,7 @@ final class NativeVoiceRecorder {
                         let linearLevel = min(max(CGFloat(rawRMS * 55.0), 0.0), 1.0)
                         self.processBargeInAudioFrame(normalized: linearLevel, frameDuration: frameDur)
                     } else if self.useSenseVoiceLiveASR && self.isRecording {
-                        self.processSenseVoiceListeningFrame(rawRMS: rawRMS)
+                        self.processSenseVoiceListeningFrame(rawRMS: rawRMS, frameDuration: frameDur)
                     }
                 }
             }

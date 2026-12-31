@@ -319,10 +319,10 @@ struct DSHLiveVoiceView: View {
 
             recorder.autoCommitSilenceSeconds = 0.52
             recorder.onAutoCommitUtterance = { spoken in
-                commitLiveUtterance(spoken, detectedLanguage: nil)
+                commitRecognizedSpeech(spoken, language: nil)
             }
             recorder.onAutoCommitMultilingualUtterance = { spoken, lang in
-                commitLiveUtterance(spoken, detectedLanguage: lang)
+                commitRecognizedSpeech(spoken, language: lang)
             }
             recorder.onBargeInSoftDuck = { ducked in
                 speaker.setTemporaryDuck(ducked)
@@ -334,7 +334,7 @@ struct DSHLiveVoiceView: View {
                 guard !isMuted, !store.isStreaming, !isFetchingLiveCard, !recorder.isRecording else { return }
                 resumeListeningTask?.cancel()
                 resumeListeningTask = Task {
-                    try? await Task.sleep(for: .milliseconds(80))
+                    try? await Task.sleep(for: .milliseconds(300))
                     guard !Task.isCancelled, !isMuted, !store.isStreaming, !isFetchingLiveCard, !recorder.isRecording, speaker.speakingMessageId == nil else { return }
                     startContinuousListening()
                 }
@@ -753,25 +753,23 @@ struct DSHLiveVoiceView: View {
 
     // MARK: - Live Conversation Turn Orchestration
 
-    private func commitLiveUtterance(_ rawText: String, detectedLanguage: LiveDetectedLanguage? = nil) {
-        var text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard LiveVoiceASRFusion.hasMeaningfulSpeechContent(text) else {
-            // Drop bare punctuation / ambient clicks (e.g. ".", "。") silently and stay listening
+    private func commitRecognizedSpeech(_ rawText: String, language: LiveDetectedLanguage?) {
+        var text = rawText
+        if Date() < echoGuardUntil, !echoGuardText.isEmpty {
+            text = LiveVoiceBargeInFilter.stripLeadingEcho(userText: text, assistantSpoken: echoGuardText)
+            echoGuardUntil = .distantPast
+        }
+        guard LiveVoiceBargeInFilter.hasRecognizedSpeech(text) else {
             _ = recorder.finishTurnKeepingWarmEngine()
             if !isMuted { startContinuousListening() }
             return
         }
-        if Date() < echoGuardUntil, !echoGuardText.isEmpty {
-            let cleaned = LiveVoiceBargeInFilter.stripLeadingEcho(userText: text, assistantSpoken: echoGuardText)
-            echoGuardUntil = .distantPast
-            if !LiveVoiceASRFusion.hasMeaningfulSpeechContent(cleaned) {
-                // The whole "utterance" was the assistant's own voice (or leftover punctuation): drop it, keep listening.
-                _ = recorder.finishTurnKeepingWarmEngine()
-                if !isMuted { startContinuousListening() }
-                return
-            }
-            text = cleaned
-        }
+        commitLiveUtterance(text, detectedLanguage: language)
+    }
+
+    private func commitLiveUtterance(_ rawText: String, detectedLanguage: LiveDetectedLanguage? = nil) {
+        let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
         let userSpokenLang = detectedLanguage ?? LiveSpeechLanguageDetector.detect(text: text)
         let resolution = LiveReplyLanguageDirective.resolve(
             utterance: text,
@@ -1018,7 +1016,7 @@ struct DSHLiveVoiceView: View {
 
     private func sendLiveDraft() {
         let text = liveDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard LiveVoiceASRFusion.hasMeaningfulSpeechContent(text) else { return }
         liveDraftText = ""
         liveInputFocused = false
         withAnimation(.snappy) { showInlineInput = false }
@@ -1108,8 +1106,8 @@ struct DSHLiveVoiceView: View {
                 return
             }
             let spoken = recorder.finishTurnKeepingWarmEngine()
-            if !spoken.isEmpty {
-                commitLiveUtterance(spoken, detectedLanguage: recorder.detectedLiveLanguage)
+            if LiveVoiceBargeInFilter.hasRecognizedSpeech(spoken) {
+                commitRecognizedSpeech(spoken, language: recorder.detectedLiveLanguage)
             } else {
                 _ = recorder.stopRecording(deactivateSession: false)
                 isMuted = true
