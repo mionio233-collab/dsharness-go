@@ -281,6 +281,7 @@ final class AppStore {
     var selectedAppIcon: OfficialAppIcon = .mist
     var slimMode: Bool = false
     var installedPlugins: [GoPlugin] = []
+    var pluginMutationRevision: Int = 0
     var enabledPluginIds: Set<String> = []
     var pluginSafeMode: Bool = false
     var customMarketplaceURL: String = ""
@@ -766,6 +767,10 @@ final class AppStore {
             return found
         }
         return conversations.first(where: { !$0.isRemote }) ?? ChatConversation(title: "新会话")
+    }
+
+    func displayTitle(for conv: ChatConversation) -> String {
+        conv.title == "新会话" ? t("新会话") : conv.title
     }
 
     var messageQueue: [QueuedPrompt] {

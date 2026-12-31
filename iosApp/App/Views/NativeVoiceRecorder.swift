@@ -3382,6 +3382,7 @@ final class ReferenceAudioRecorder: NSObject, AVAudioPlayerDelegate {
     private var timerTask: Task<Void, Never>?
     private var previewPlayer: AVAudioPlayer?
     private var startDate: Date?
+    private var lastLevelUIPublishUptime: TimeInterval = 0
 
     func startRecording(locale: Locale, language: AppLanguagePreference) {
         stopPlayback()
@@ -3428,10 +3429,14 @@ final class ReferenceAudioRecorder: NSObject, AVAudioPlayerDelegate {
                 ) { [weak self] level in
                     Task { @MainActor [weak self] in
                         guard let self, self.isRecording else { return }
-                        self.audioLevel = level
-                        var next = Array(self.waveformLevels.dropFirst())
-                        next.append(level)
-                        self.waveformLevels = next
+                        let now = ProcessInfo.processInfo.systemUptime
+                        if now - self.lastLevelUIPublishUptime >= 0.050 {
+                            self.lastLevelUIPublishUptime = now
+                            self.audioLevel = level
+                            var next = Array(self.waveformLevels.dropFirst())
+                            next.append(level)
+                            self.waveformLevels = next
+                        }
                     }
                 }
 
@@ -3494,6 +3499,7 @@ final class ReferenceAudioRecorder: NSObject, AVAudioPlayerDelegate {
         recognitionTask = nil
         isRecording = false
         audioLevel = 0.12
+        lastLevelUIPublishUptime = 0
     }
 
     func togglePreviewPlayback(url: URL) {
@@ -3537,46 +3543,3 @@ final class ReferenceAudioRecorder: NSObject, AVAudioPlayerDelegate {
         }
     }
 }
-
-#if canImport(UIKit)
-/// Native camera capture sheet for instant photo-to-AI multimodal questions.
-struct NativeCameraPicker: UIViewControllerRepresentable {
-    let onCapture: (Data) -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    static var isAvailable: Bool {
-        UIImagePickerController.isSourceTypeAvailable(.camera)
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(parent: self)
-    }
-
-    func makeUIViewController(context: Context) -> UIImagePickerController {
-        let picker = UIImagePickerController()
-        picker.sourceType = .camera
-        picker.cameraCaptureMode = .photo
-        picker.delegate = context.coordinator
-        return picker
-    }
-
-    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
-
-    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
-        let parent: NativeCameraPicker
-        init(parent: NativeCameraPicker) { self.parent = parent }
-
-        func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-            if let image = info[.originalImage] as? UIImage,
-               let data = image.jpegData(compressionQuality: 0.86) {
-                parent.onCapture(data)
-            }
-            parent.dismiss()
-        }
-
-        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
-            parent.dismiss()
-        }
-    }
-}
-#endif

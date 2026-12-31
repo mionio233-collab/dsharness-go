@@ -1233,6 +1233,13 @@ enum LocalizationTables {
         "同步失败：%@": "同步失敗：%@",
         "将「%@」参考音频同步注册到 %@": "將「%@」參考音訊同步註冊到 %@",
         "云端建库失败：%@": "雲端建庫失敗：%@",
+        "雾蓝": "霧藍",
+        "黛青": "黛青",
+        "暮紫": "暮紫",
+        "松石": "松石",
+        "琥珀": "琥珀",
+        "石墨": "石墨",
+        "插件主题": "外掛主題",
     ]
 
     static let en: [String: String] = [
@@ -2466,6 +2473,13 @@ enum LocalizationTables {
         "同步失败：%@": "Sync failed: %@",
         "将「%@」参考音频同步注册到 %@": "Register the reference audio for “%@” with %@",
         "云端建库失败：%@": "Cloud registration failed: %@",
+        "雾蓝": "Mist Blue",
+        "黛青": "Indigo Teal",
+        "暮紫": "Dusk Purple",
+        "松石": "Turquoise",
+        "琥珀": "Amber",
+        "石墨": "Graphite",
+        "插件主题": "Plugin Theme",
     ]
 
     static let ja: [String: String] = [
@@ -3699,6 +3713,13 @@ enum LocalizationTables {
         "同步失败：%@": "同期失敗：%@",
         "将「%@」参考音频同步注册到 %@": "「%@」の参照音声を %@ に登録",
         "云端建库失败：%@": "クラウド登録失敗：%@",
+        "雾蓝": "ミストブルー",
+        "黛青": "藍青",
+        "暮紫": "ダスクパープル",
+        "松石": "ターコイズ",
+        "琥珀": "アンバー",
+        "石墨": "グラファイト",
+        "插件主题": "プラグインテーマ",
     ]
 
     static let ko: [String: String] = [
@@ -4932,6 +4953,13 @@ enum LocalizationTables {
         "同步失败：%@": "동기화 실패: %@",
         "将「%@」参考音频同步注册到 %@": "‘%@’ 참조 오디오를 %@에 등록",
         "云端建库失败：%@": "클라우드 등록 실패: %@",
+        "雾蓝": "미스트 블루",
+        "黛青": "청람",
+        "暮紫": "더스크 퍼플",
+        "松石": "터콰이즈",
+        "琥珀": "앰버",
+        "石墨": "그래파이트",
+        "插件主题": "플러그인 테마",
     ]
 
     static let es: [String: String] = [
@@ -6165,6 +6193,13 @@ enum LocalizationTables {
         "同步失败：%@": "Error de sincronización: %@",
         "将「%@」参考音频同步注册到 %@": "Registrar el audio de «%@» en %@",
         "云端建库失败：%@": "Error de registro en la nube: %@",
+        "雾蓝": "Azul bruma",
+        "黛青": "Índigo",
+        "暮紫": "Púrpura ocaso",
+        "松石": "Turquesa",
+        "琥珀": "Ámbar",
+        "石墨": "Grafito",
+        "插件主题": "Tema de plugin",
     ]
 
     static let fr: [String: String] = [
@@ -7398,6 +7433,13 @@ enum LocalizationTables {
         "同步失败：%@": "Échec de synchronisation : %@",
         "将「%@」参考音频同步注册到 %@": "Enregistrer l’extrait de « %@ » dans %@",
         "云端建库失败：%@": "Échec de l’enregistrement dans le cloud : %@",
+        "雾蓝": "Bleu brume",
+        "黛青": "Indigo",
+        "暮紫": "Pourpre",
+        "松石": "Turquoise",
+        "琥珀": "Ambre",
+        "石墨": "Graphite",
+        "插件主题": "Thème de module",
     ]
 
 }

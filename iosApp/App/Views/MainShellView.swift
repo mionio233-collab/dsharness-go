@@ -431,7 +431,7 @@ struct MainShellView: View {
                     pendingDeleteConv = nil
                 }
             } message: {
-                if let c = pendingDeleteConv { Text(String(format: store.t("确定要删除「%@」吗？此操作无法撤销。"), "\(c.title)")) }
+                if let c = pendingDeleteConv { Text(String(format: store.t("确定要删除「%@」吗？此操作无法撤销。"), "\(store.displayTitle(for: c))")) }
             }
     }
 
@@ -482,12 +482,12 @@ struct MainShellView: View {
         let baseConvs = store.historyConversations.filter { conv in
             (showArchived ? true : !conv.isArchived) &&
             (selectedFolderFilterId == nil || conv.folderId == selectedFolderFilterId) &&
-            (searchQuery.isEmpty || conv.title.localizedCaseInsensitiveContains(searchQuery))
+            (searchQuery.isEmpty || store.displayTitle(for: conv).localizedCaseInsensitiveContains(searchQuery))
         }
         let filtered = baseConvs.sorted { a, b in
             if a.isPinned != b.isPinned { return a.isPinned }
             return sortByTitle
-                ? a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
+                ? store.displayTitle(for: a).localizedCaseInsensitiveCompare(store.displayTitle(for: b)) == .orderedAscending
                 : a.updatedAt > b.updatedAt
         }
         let sortedFolders = store.folders.sorted { a, b in
@@ -1214,12 +1214,12 @@ struct MainShellView: View {
         let allPhoneConvs = store.historyConversations
             .filter { conv in
                 (showArchived ? true : !conv.isArchived) &&
-                (!isSearchingPhone || conv.title.localizedCaseInsensitiveContains(searchQuery))
+                (!isSearchingPhone || store.displayTitle(for: conv).localizedCaseInsensitiveContains(searchQuery))
             }
             .sorted { a, b in
                 if a.isPinned != b.isPinned { return a.isPinned }
                 return sortByTitle
-                    ? a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
+                    ? store.displayTitle(for: a).localizedCaseInsensitiveCompare(store.displayTitle(for: b)) == .orderedAscending
                     : a.updatedAt > b.updatedAt
             }
         let folderIds = Set(sortedFolders.map(\.id))
@@ -1432,7 +1432,7 @@ struct MainShellView: View {
                     if isRunning {
                         ProgressView().controlSize(.mini).tint(accentColor)
                     }
-                    Text(conv.title)
+                    Text(store.displayTitle(for: conv))
                         .font(.system(size: 16, weight: selected ? .medium : .regular))
                         .foregroundStyle(.primary.opacity(selected ? 1.0 : 0.92))
                         .lineLimit(1)
@@ -1455,7 +1455,7 @@ struct MainShellView: View {
             Menu {
                 Button(conv.isPinned ? store.t("取消置顶") : store.t("置顶会话"), systemImage: "pin") { store.togglePinConversation(conv.id) }
                 Button(store.t("重命名"), systemImage: "pencil") {
-                    renameText = conv.title
+                    renameText = conv.title == "新会话" ? "" : conv.title
                     renamingConv = conv
                 }
                 Button(store.t("创建分支"), systemImage: "arrow.triangle.branch") { store.branchConversation(conv.id) }
@@ -1492,7 +1492,7 @@ struct MainShellView: View {
         .contextMenu {
             Button(conv.isPinned ? store.t("取消置顶") : store.t("置顶会话"), systemImage: "pin") { store.togglePinConversation(conv.id) }
             Button(store.t("重命名"), systemImage: "pencil") {
-                renameText = conv.title
+                renameText = conv.title == "新会话" ? "" : conv.title
                 renamingConv = conv
             }
             Button(store.t("创建分支"), systemImage: "arrow.triangle.branch") { store.branchConversation(conv.id) }
@@ -1594,7 +1594,7 @@ struct MainShellView: View {
 
                 // Quiet Grouped Action Rows (matching Android 46)
                 VStack(spacing: 0) {
-                    quietInspectorRow(icon: "paintpalette", tint: accentColor, title: store.t("主题与液态玻璃"), subtitle: store.visualTheme.displayName) {
+                    quietInspectorRow(icon: "paintpalette", tint: accentColor, title: store.t("主题与液态玻璃"), subtitle: store.t(store.visualTheme.displayName)) {
                         showRightInspector = false
                         activeDestination = .theme
                     }

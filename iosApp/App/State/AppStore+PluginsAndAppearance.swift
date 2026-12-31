@@ -39,17 +39,9 @@ extension AppStore {
         MediaAssetCache.shared.invalidatePlugin(id: plugin.id)
         #endif
         // Exclusive activation for pet, theme, and thinking plugins
-        if plugin.pet != nil {
-            for other in installedPlugins where other.pet != nil && other.id != plugin.id {
-                enabledPluginIds.remove(other.id)
-            }
-        }
-        if plugin.thinking != nil {
-            for other in installedPlugins where other.thinking != nil && other.id != plugin.id {
-                enabledPluginIds.remove(other.id)
-            }
-        }
+        deactivateConflictingPlugins(for: plugin)
         enabledPluginIds.insert(plugin.id)
+        pluginMutationRevision &+= 1
         persistPlugins()
         showToast("已安装并启用「\(plugin.name)」")
     }
@@ -59,25 +51,21 @@ extension AppStore {
             enabledPluginIds.remove(id)
         } else {
             if let target = installedPlugins.first(where: { $0.id == id }) {
-                if target.pet != nil {
-                    for other in installedPlugins where other.pet != nil && other.id != id {
-                        enabledPluginIds.remove(other.id)
-                    }
-                }
-                if target.theme != nil {
-                    for other in installedPlugins where other.theme != nil && other.id != id {
-                        enabledPluginIds.remove(other.id)
-                    }
-                }
-                if target.thinking != nil {
-                    for other in installedPlugins where other.thinking != nil && other.id != id {
-                        enabledPluginIds.remove(other.id)
-                    }
-                }
+                deactivateConflictingPlugins(for: target)
             }
             enabledPluginIds.insert(id)
         }
         persistPlugins()
+    }
+
+    private func deactivateConflictingPlugins(for plugin: GoPlugin) {
+        for other in installedPlugins where other.id != plugin.id {
+            if (plugin.pet != nil && other.pet != nil)
+                || (plugin.theme != nil && other.theme != nil)
+                || (plugin.thinking != nil && other.thinking != nil) {
+                enabledPluginIds.remove(other.id)
+            }
+        }
     }
 
     func uninstallPlugin(_ id: String) {
@@ -86,6 +74,7 @@ extension AppStore {
         #if canImport(UIKit)
         MediaAssetCache.shared.invalidatePlugin(id: id)
         #endif
+        pluginMutationRevision &+= 1
         persistPlugins()
     }
 

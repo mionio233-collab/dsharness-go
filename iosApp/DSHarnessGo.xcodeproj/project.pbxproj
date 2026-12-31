@@ -28,6 +28,7 @@
 		DCB0AFFAA230D46EA279BFF2 /* ChatChromeAndComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 537466EF67ABA9809C251313 /* ChatChromeAndComposer.swift */; };
 		F52950BF95746D462D7C71D6 /* ChatMessageRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 205817271A263DF78D585C24 /* ChatMessageRow.swift */; };
 		8FCCAA24957DE459060EC02A /* ChatOverlaysAndRail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89A55181EB617A56DD4745E2 /* ChatOverlaysAndRail.swift */; };
+		3C512DADEF167E0A5F7248B1 /* NativeCameraPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3762660373175AB2B0E5921 /* NativeCameraPicker.swift */; };
 		22AC48BCF5C5C678D42C52C1 /* RichMarkdownView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33C7B088A28223D7DBC0B433 /* RichMarkdownView.swift */; };
 		F4A1B3F0D1144BDD4DAD03A5 /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACCFAF3A0C053E0237F4248A /* ChatView.swift */; };
 		7B4930A829D9A8FE00DE02A8 /* ConversationReplaySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E95EB6F375221D65D4CB8B1 /* ConversationReplaySheet.swift */; };
@@ -114,6 +115,7 @@
 		537466EF67ABA9809C251313 /* ChatChromeAndComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/Views/Chat/ChatChromeAndComposer.swift"; sourceTree = "<group>"; };
 		205817271A263DF78D585C24 /* ChatMessageRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/Views/Chat/ChatMessageRow.swift"; sourceTree = "<group>"; };
 		89A55181EB617A56DD4745E2 /* ChatOverlaysAndRail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/Views/Chat/ChatOverlaysAndRail.swift"; sourceTree = "<group>"; };
+		C3762660373175AB2B0E5921 /* NativeCameraPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/Views/Chat/NativeCameraPicker.swift"; sourceTree = "<group>"; };
 		33C7B088A28223D7DBC0B433 /* RichMarkdownView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/Views/Chat/RichMarkdownView.swift"; sourceTree = "<group>"; };
 		ACCFAF3A0C053E0237F4248A /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/Views/ChatView.swift"; sourceTree = "<group>"; };
 		6E95EB6F375221D65D4CB8B1 /* ConversationReplaySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/Views/ConversationReplaySheet.swift"; sourceTree = "<group>"; };
@@ -221,6 +223,7 @@
 				537466EF67ABA9809C251313 /* ChatChromeAndComposer.swift */,
 				205817271A263DF78D585C24 /* ChatMessageRow.swift */,
 				89A55181EB617A56DD4745E2 /* ChatOverlaysAndRail.swift */,
+				C3762660373175AB2B0E5921 /* NativeCameraPicker.swift */,
 				33C7B088A28223D7DBC0B433 /* RichMarkdownView.swift */,
 				ACCFAF3A0C053E0237F4248A /* ChatView.swift */,
 				6E95EB6F375221D65D4CB8B1 /* ConversationReplaySheet.swift */,
@@ -425,6 +428,7 @@
 				DCB0AFFAA230D46EA279BFF2 /* ChatChromeAndComposer.swift in Sources */,
 				F52950BF95746D462D7C71D6 /* ChatMessageRow.swift in Sources */,
 				8FCCAA24957DE459060EC02A /* ChatOverlaysAndRail.swift in Sources */,
+				3C512DADEF167E0A5F7248B1 /* NativeCameraPicker.swift in Sources */,
 				22AC48BCF5C5C678D42C52C1 /* RichMarkdownView.swift in Sources */,
 				F4A1B3F0D1144BDD4DAD03A5 /* ChatView.swift in Sources */,
 				7B4930A829D9A8FE00DE02A8 /* ConversationReplaySheet.swift in Sources */,

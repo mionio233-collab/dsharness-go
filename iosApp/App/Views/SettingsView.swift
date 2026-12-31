@@ -251,7 +251,7 @@ struct SettingsView: View {
                         NavigationLink {
                             ThemeSettingsView().environment(store)
                         } label: {
-                            settingsRow(icon: "paintpalette.fill", tint: accentColor, title: store.t("主题与液态玻璃"), subtitle: "\(store.visualTheme.displayName) · \(store.t(store.glassIntensity.labelZh)) · \(store.t(store.resolvedAccent(dark: dark).labelZh))")
+                            settingsRow(icon: "paintpalette.fill", tint: accentColor, title: store.t("主题与液态玻璃"), subtitle: "\(store.t(store.visualTheme.displayName)) · \(store.t(store.glassIntensity.labelZh)) · \(store.t(store.resolvedAccent(dark: dark).labelZh))")
                         }
                         .buttonStyle(.plain)
 

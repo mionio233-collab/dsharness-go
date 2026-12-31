@@ -443,7 +443,7 @@ struct DshPlusActionSheet: View {
                         plusCleanRow(
                             icon: "paintpalette",
                             title: store.t("主题与液态玻璃"),
-                            subtitle: "\(store.visualTheme.displayName) · \(store.t(store.glassIntensity.labelZh))",
+                            subtitle: "\(store.t(store.visualTheme.displayName)) · \(store.t(store.glassIntensity.labelZh))",
                             action: onOpenTheme
                         )
                         plusCleanRow(

@@ -97,7 +97,7 @@ struct ThemeSettingsView: View {
                                         .strokeBorder(Color(dsh: preset.seedColor(dark: dark)), lineWidth: selected ? 2 : 0)
                                         .padding(-3)
                                 )
-                            Text(preset.labelZh)
+                            Text(store.t(preset.labelZh))
                                 .font(.system(size: 11, weight: selected ? .semibold : .regular))
                                 .foregroundStyle(selected ? accentColor : .primary)
                                 .lineLimit(1)
@@ -187,7 +187,7 @@ struct ThemeSettingsView: View {
                                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                                     .strokeBorder(selected ? accentColor : .clear, lineWidth: 2.5)
                             )
-                        Text(icon.label)
+                        Text(store.t(icon.label))
                             .font(.caption2.weight(selected ? .semibold : .regular))
                             .foregroundStyle(selected ? accentColor : .primary)
                     }
@@ -222,9 +222,9 @@ struct ThemeSettingsView: View {
                         }
                     } label: {
                         themeGalleryCard(
-                            title: option.displayName,
-                            tag: option.tagLabel,
-                            subtitle: option.subtitle,
+                            title: store.t(option.displayName),
+                            tag: store.t(option.tagLabel),
+                            subtitle: store.t(option.subtitle),
                             previewColors: previewGradient(for: option, dark: dark),
                             isClassic: !option.isLiquidGlass,
                             selected: selected,

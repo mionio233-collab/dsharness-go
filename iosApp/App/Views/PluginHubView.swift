@@ -43,16 +43,21 @@ struct PluginHubView: View {
 
     private let categoryOptions = ["全部", "宠物", "液态玻璃", "背景", "主题", "思考", "技能"]
 
+    private var installedPluginsTagKey: String {
+        let ids = store.installedPlugins.map { "\($0.id)@\($0.effectiveVersion)" }.joined(separator: ",")
+        return "\(store.pluginMutationRevision)|\(ids)"
+    }
+
     /// Compact signature including content revisions so same-version artwork updates refresh cards & tasks cleanly.
     private var catalogLoadSignature: String {
         let remoteSig = store.marketplaceEntries.map { "\($0.id)@\($0.version ?? 1):\($0.sha256 ?? "")" }.joined(separator: ",")
         let installedSig = store.installedPlugins.map { "\($0.id)@\($0.effectiveVersion):\(pluginContentTags[$0.id] ?? "")" }.joined(separator: ",")
-        return "\(installedSig)|\(remoteSig)"
+        return "\(store.pluginMutationRevision)|\(installedSig)|\(remoteSig)"
     }
 
     private var discoveryFilterSignature: String {
         let bundledSig = bundledPreviews.keys.sorted().joined(separator: ",")
-        return "\(catalogLoadSignature)|\(bundledSig)|\(selectedCategory)|\(searchQuery)"
+        return "\(catalogLoadSignature)|\(bundledSig)|\(selectedCategory)|\(searchQuery)|\(store.languagePreference.rawValue)"
     }
 
     var body: some View {
@@ -184,26 +189,18 @@ struct PluginHubView: View {
         .task {
             await loadBundledMarketplacePreviews()
             await refreshPluginContentTags(for: store.installedPlugins + Array(bundledPreviews.values))
-            rebuildDiscoveryCards()
             if store.marketplaceEntries.isEmpty {
                 await store.refreshMarketplace()
             }
         }
-        .task(id: store.installedPlugins.count) {
+        .task(id: installedPluginsTagKey) {
             await refreshPluginContentTags(for: store.installedPlugins)
             rebuildDiscoveryCards()
         }
-        .onChange(of: store.installedPlugins) { _, updated in
-            Task {
-                await refreshPluginContentTags(for: updated)
-                rebuildDiscoveryCards()
-            }
-        }
         .task(id: catalogLoadSignature) {
-            rebuildDiscoveryCards()
             await preloadCommunityPreviewsDeduplicated()
         }
-        .onChange(of: discoveryFilterSignature) { _, _ in
+        .onChange(of: discoveryFilterSignature, initial: true) { _, _ in
             rebuildDiscoveryCards()
         }
         .sheet(item: $inspectingCard) { card in
@@ -335,6 +332,7 @@ struct PluginHubView: View {
     @ViewBuilder
     private func discoverSection(accentColor: Color, dark: Bool) -> some View {
         let cards = cachedDiscoveryCards
+        let installedIds = Set(store.installedPlugins.map(\.id))
         if cards.isEmpty {
             ContentUnavailableView(
                 store.t("没有找到匹配的插件"),
@@ -344,13 +342,17 @@ struct PluginHubView: View {
             .padding(.top, 36)
         } else {
             ForEach(cards) { card in
-                unifiedPluginCard(card, accentColor: accentColor, dark: dark)
+                unifiedPluginCard(
+                    card,
+                    installed: installedIds.contains(card.id),
+                    accentColor: accentColor,
+                    dark: dark
+                )
             }
         }
     }
 
-    private func unifiedPluginCard(_ card: UnifiedMarketCard, accentColor: Color, dark: Bool) -> some View {
-        let installed = store.installedPlugins.contains(where: { $0.id == card.id })
+    private func unifiedPluginCard(_ card: UnifiedMarketCard, installed: Bool, accentColor: Color, dark: Bool) -> some View {
         let enabled = store.enabledPluginIds.contains(card.id)
         let installing = installingIds.contains(card.id)
         let resolvedPlugin = resolvedPreviewPlugin(for: card)

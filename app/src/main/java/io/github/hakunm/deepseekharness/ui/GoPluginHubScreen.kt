@@ -40,6 +40,7 @@ import io.github.hakunm.deepseekharness.ui.glass.DswGlassSurface
 import io.github.hakunm.deepseekharness.ui.glass.DswGlassTabs
 import io.github.hakunm.deepseekharness.ui.theme.DswTheme
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.withLock
 
 private class PluginReview(plugin: GoPlugin, source: String, enable: Boolean = false, readOnly: Boolean = false) {
     val plugin = plugin
@@ -106,21 +107,18 @@ fun GoPluginHubScreen(onBack: (() -> Unit)? = null, onOpenDesktop: (() -> Unit)?
                         semaphore.release()
                     }
                     if (plugin != null) {
-                        var commitBatch: Map<String, GoPlugin>? = null
-                        batchMutex.lock()
-                        try {
+                        val commitBatch: Map<String, GoPlugin>? = batchMutex.withLock {
                             fetched[card.entry.id] = plugin
                             if (fetched.size >= 3) {
-                                commitBatch = fetched.toMap()
-                                fetched.clear()
+                                fetched.toMap().also { fetched.clear() }
+                            } else {
+                                null
                             }
-                        } finally {
-                            batchMutex.unlock()
                         }
                         if (commitBatch != null) {
                             withContext(Dispatchers.Main.immediate) {
                                 cards = cards.map { cur ->
-                                    val p = commitBatch!![cur.entry.id]
+                                    val p = commitBatch[cur.entry.id]
                                     if (p != null && cur.preview == null) cur.copy(preview = p) else cur
                                 }
                             }
@@ -129,10 +127,7 @@ fun GoPluginHubScreen(onBack: (() -> Unit)? = null, onOpenDesktop: (() -> Unit)?
                 }
             }.awaitAll()
         }
-        val remaining = batchMutex.let {
-            it.lock()
-            try { fetched.toMap().also { fetched.clear() } } finally { it.unlock() }
-        }
+        val remaining = batchMutex.withLock { fetched.toMap().also { fetched.clear() } }
         if (remaining.isNotEmpty()) {
             cards = cards.map { cur ->
                 val p = remaining[cur.entry.id]

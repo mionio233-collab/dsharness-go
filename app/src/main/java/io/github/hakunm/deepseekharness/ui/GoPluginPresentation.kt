@@ -32,6 +32,15 @@ import io.github.hakunm.deepseekharness.ui.glass.DswGlassSurface
 import io.github.hakunm.deepseekharness.ui.glass.LiquidGlassAmbientBackdrop
 import io.github.hakunm.deepseekharness.ui.theme.DswTheme
 
+private val CATEGORY_LABELS_ZH = mapOf(
+    "glass" to "液态玻璃",
+    "pet" to "宠物",
+    "background" to "背景",
+    "theme" to "主题",
+    "skill" to "技能",
+    "thinking" to "思考",
+)
+
 internal data class GoMarketCard(val entry: GoCatalogEntry, val source: String, val preview: GoPlugin? = null) {
     fun categories(): List<String> = preview?.let { p -> buildList {
         if (p.glassPreset != null) add("液态玻璃")
@@ -40,12 +49,15 @@ internal data class GoMarketCard(val entry: GoCatalogEntry, val source: String, 
         if (p.theme != null) add("主题")
         if (p.instructions != null) add("技能")
         if (p.thinking != null) add("思考")
-    } } ?: entry.categories.mapNotNull {
-        mapOf("glass" to "液态玻璃", "pet" to "宠物", "background" to "背景", "theme" to "主题", "skill" to "技能", "thinking" to "思考")[it]
+    } } ?: entry.categories.mapNotNull { CATEGORY_LABELS_ZH[it] }
+    fun matches(query: String, category: String): Boolean {
+        if (category != "全部" && category !in categories()) return false
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return true
+        return entry.name.contains(trimmed, ignoreCase = true) ||
+            entry.author.contains(trimmed, ignoreCase = true) ||
+            entry.description.contains(trimmed, ignoreCase = true)
     }
-    fun matches(query: String, category: String): Boolean =
-        (category == "全部" || category in categories()) &&
-            listOf(entry.name, entry.author, entry.description).any { it.contains(query.trim(), ignoreCase = true) }
 }
 
 internal fun mergeMarketCards(builtin: List<GoMarketCard>, remote: List<GoCatalogEntry>, source: String): List<GoMarketCard> {

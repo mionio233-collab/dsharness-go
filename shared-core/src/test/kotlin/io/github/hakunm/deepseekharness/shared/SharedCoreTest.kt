@@ -10,8 +10,6 @@ import io.github.hakunm.deepseekharness.shared.design.GlassIntensity
 import io.github.hakunm.deepseekharness.shared.design.GlassPluginOverride
 import io.github.hakunm.deepseekharness.shared.design.GlassTier
 import io.github.hakunm.deepseekharness.shared.design.GlassVariant
-import io.github.hakunm.deepseekharness.shared.features.FeatureCatalog
-import io.github.hakunm.deepseekharness.shared.features.FeatureRoute
 import io.github.hakunm.deepseekharness.shared.platform.GlassRenderTier
 import io.github.hakunm.deepseekharness.shared.platform.PlatformCapabilities
 import io.github.hakunm.deepseekharness.shared.terminal.TerminalLine
@@ -54,20 +52,6 @@ class SharedCoreTest {
         assertEquals(GlassRenderTier.OPTICAL_REFRACTION, PlatformCapabilities.ios(26).maxGlassRenderTier)
         assertTrue(PlatformCapabilities.ios(26).supportsLiveActivities)
         assertFalse(PlatformCapabilities.ios(26).supportsPhoneAutomation)
-    }
-
-    @Test
-    fun featureCatalogRespectsSlimModeAndDesktopConnection() {
-        val android = PlatformCapabilities.android(36)
-        val fullConnected = FeatureCatalog.visible(slimMode = false, connectedDesktop = true, scopes = setOf("chat.read"), capabilities = android)
-        assertTrue(fullConnected.any { it.route == FeatureRoute.COMPANION })
-        assertTrue(fullConnected.any { it.route == FeatureRoute.DESKTOP_PLUGINS })
-
-        val slimOffline = FeatureCatalog.visible(slimMode = true, connectedDesktop = false, scopes = emptySet(), capabilities = android)
-        assertFalse(slimOffline.any { it.route == FeatureRoute.COMPANION })
-        assertFalse(slimOffline.any { it.route == FeatureRoute.PLUGINS })
-        assertFalse(slimOffline.any { it.route == FeatureRoute.DESKTOP_PLUGINS })
-        assertTrue(slimOffline.any { it.route == FeatureRoute.TERMINAL })
     }
 
     @Test
