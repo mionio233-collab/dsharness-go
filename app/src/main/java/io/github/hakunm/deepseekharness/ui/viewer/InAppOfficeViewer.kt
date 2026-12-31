@@ -545,7 +545,16 @@ private fun OfficeCompactTableGrid(
     if (rows.isEmpty()) return
     val isLight = DswTheme.colors.isLight
     val colCount = (rows.maxOfOrNull { it.size } ?: 1).coerceAtLeast(1)
-    val cellWidth = if (compact) 104.dp else 124.dp
+    val colWidths = remember(rows, compact, colCount) {
+        val metrics = io.github.hakunm.deepseekharness.markdown.MarkdownTableColumnSizing.computeColumnWidths(
+            rows = rows,
+            containerWidthDp = if (compact) 320f else 400f,
+            isExpanded = !compact,
+            freezeFirstColumn = false,
+            measureLineWidth = { line, isHeader -> line.length * (if (isHeader) 8.2f else 7.6f) },
+        )
+        List(colCount) { idx -> metrics.widths.getOrElse(idx) { if (compact) 104f else 124f }.coerceIn(72f, 240f).dp }
+    }
     val gridBorder = if (isLight) Color(0xFFCBD5E1) else Color.White.copy(alpha = 0.14f)
     val headerBg = Color(0xFF1D4ED8)
     val zebraBg = if (isLight) Color(0xFFF8FAFC) else Color.White.copy(alpha = 0.045f)
@@ -553,83 +562,98 @@ private fun OfficeCompactTableGrid(
     val rulerBg = if (isLight) Color(0xFFE2E8F0).copy(alpha = 0.7f) else Color.White.copy(alpha = 0.08f)
 
     val hScroll = rememberScrollState()
-    SelectionContainer {
-        val content: @Composable () -> Unit = {
+    @Composable
+    fun OfficeRowItem(rIdx: Int, row: List<String>) {
+        val isHeader = rIdx == 0
+        val rowBg = when {
+            isHeader -> headerBg
+            rIdx % 2 == 0 -> zebraBg
+            else -> evenBg
+        }
+        Row(
+            modifier = Modifier.background(rowBg),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (!compact) {
+                Text(
+                    "${rIdx + 1}",
+                    color = if (isHeader) Color.White.copy(alpha = 0.85f) else DswTheme.colors.labelSecondary,
+                    fontSize = 11.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.width(38.dp).padding(vertical = 8.dp),
+                )
+            }
+            for (c in 0 until colCount) {
+                val cell = row.getOrElse(c) { "" }
+                Text(
+                    text = cell,
+                    color = if (isHeader) Color.White else DswTheme.colors.labelPrimary,
+                    fontSize = 12.5.sp,
+                    fontWeight = if (isHeader) FontWeight.Bold else FontWeight.Normal,
+                    lineHeight = 17.sp,
+                    modifier = Modifier
+                        .width(colWidths[c])
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                )
+            }
+        }
+        if (rIdx < rows.lastIndex) {
+            HorizontalDivider(color = gridBorder, thickness = 0.5.dp)
+        }
+    }
+
+    val tableHeader: @Composable () -> Unit = {
+        if (!compact) {
+            Row(Modifier.background(rulerBg)) {
+                Text(
+                    "#",
+                    color = DswTheme.colors.labelSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.width(38.dp).padding(vertical = 6.dp),
+                )
+                for (c in 0 until colCount) {
+                    Text(
+                        OfficeDocumentGenerator.excelColumnLetter(c),
+                        color = DswTheme.colors.labelSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.width(colWidths[c]).padding(vertical = 6.dp),
+                    )
+                }
+            }
+            HorizontalDivider(color = gridBorder, thickness = 0.5.dp)
+        }
+    }
+
+    if (compact) {
+        SelectionContainer {
             Column(
                 modifier = Modifier
                     .horizontalScroll(hScroll)
                     .clip(RoundedCornerShape(12.dp))
                     .border(0.75.dp, gridBorder, RoundedCornerShape(12.dp)),
             ) {
-                if (!compact) {
-                    Row(Modifier.background(rulerBg)) {
-                        Text(
-                            "#",
-                            color = DswTheme.colors.labelSecondary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.width(38.dp).padding(vertical = 6.dp),
-                        )
-                        for (c in 0 until colCount) {
-                            Text(
-                                OfficeDocumentGenerator.excelColumnLetter(c),
-                                color = DswTheme.colors.labelSecondary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.width(cellWidth).padding(vertical = 6.dp),
-                            )
-                        }
-                    }
-                    HorizontalDivider(color = gridBorder, thickness = 0.5.dp)
-                }
-
-                rows.forEachIndexed { rIdx, row ->
-                    val isHeader = rIdx == 0
-                    val rowBg = when {
-                        isHeader -> headerBg
-                        rIdx % 2 == 0 -> zebraBg
-                        else -> evenBg
-                    }
-                    Row(
-                        modifier = Modifier.background(rowBg),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (!compact) {
-                            Text(
-                                "${rIdx + 1}",
-                                color = if (isHeader) Color.White.copy(alpha = 0.85f) else DswTheme.colors.labelSecondary,
-                                fontSize = 11.sp,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.width(38.dp).padding(vertical = 8.dp),
-                            )
-                        }
-                        for (c in 0 until colCount) {
-                            val cell = row.getOrElse(c) { "" }
-                            Text(
-                                text = cell,
-                                color = if (isHeader) Color.White else DswTheme.colors.labelPrimary,
-                                fontSize = 12.5.sp,
-                                fontWeight = if (isHeader) FontWeight.Bold else FontWeight.Normal,
-                                lineHeight = 17.sp,
-                                modifier = Modifier
-                                    .width(cellWidth)
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                            )
-                        }
-                    }
-                    if (rIdx < rows.lastIndex) {
-                        HorizontalDivider(color = gridBorder, thickness = 0.5.dp)
-                    }
-                }
+                rows.forEachIndexed { rIdx, row -> OfficeRowItem(rIdx, row) }
             }
         }
-        if (compact) {
-            content()
-        } else {
-            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                content()
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .horizontalScroll(hScroll)
+                .clip(RoundedCornerShape(12.dp))
+                .border(0.75.dp, gridBorder, RoundedCornerShape(12.dp)),
+        ) {
+            tableHeader()
+            androidx.compose.foundation.lazy.LazyColumn(modifier = Modifier.weight(1f)) {
+                items(rows.size, key = { it }, contentType = { if (it == 0) "office_header" else "office_row" }) { rIdx ->
+                    SelectionContainer {
+                        OfficeRowItem(rIdx, rows[rIdx])
+                    }
+                }
             }
         }
     }

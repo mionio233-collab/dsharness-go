@@ -8,7 +8,7 @@ import UIKit
 // MARK: - Native Offline CoreGraphics + CoreText LaTeX Math Renderer
 
 #if canImport(UIKit)
-struct RenderedMathFormula {
+struct RenderedMathFormula: @unchecked Sendable {
     let image: UIImage
     let size: CGSize
     let ascent: CGFloat
@@ -17,16 +17,17 @@ struct RenderedMathFormula {
 
 private final class CachedMathFormulaEntry: NSObject {
     let value: RenderedMathFormula
-    init(_ value: RenderedMathFormula) {
+    let cost: Int
+    init(_ value: RenderedMathFormula, cost: Int) {
         self.value = value
+        self.cost = cost
     }
 }
 
-/// High-speed, 100% offline, synchronous LaTeX math typesetter backed by CoreText & CoreGraphics.
-/// Produces retina-sharp images with exact baseline ascent/descent metrics so inline formulas align
-/// seamlessly with Chinese/English prose and display equations never cause async WKWebView layout jumps.
-@MainActor
-final class NativeMathTypesetter {
+/// High-speed, 100% offline LaTeX math typesetter backed by CoreText & CoreGraphics.
+/// Thread-safe via NSCache so views can hit cache synchronously on frame 0 and rasterize
+/// cache misses off the main thread without janking 120Hz scrolling or composer typing.
+final class NativeMathTypesetter: @unchecked Sendable {
     static let shared = NativeMathTypesetter()
 
     private let cache: NSCache<NSString, CachedMathFormulaEntry> = {
@@ -36,25 +37,106 @@ final class NativeMathTypesetter {
         return c
     }()
 
+    private let draftCache: NSCache<NSString, CachedMathFormulaEntry> = {
+        let c = NSCache<NSString, CachedMathFormulaEntry>()
+        c.countLimit = 48
+        c.totalCostLimit = 4 * 1024 * 1024
+        return c
+    }()
+
+    private var memoryWarningObserver: NSObjectProtocol?
+
+    private init() {
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.cache.removeAllObjects()
+            self?.draftCache.removeAllObjects()
+        }
+    }
+
+    func cacheKey(
+        latex: String,
+        fontSize: CGFloat,
+        isDisplay: Bool,
+        inkColor: UIColor,
+        scale: CGFloat = 3.0
+    ) -> String {
+        let trimmed = latex.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveScale = max(2.0, min(3.0, scale > 0 ? scale : 3.0))
+        let colorKey = Self.colorCacheKey(inkColor)
+        return "\(trimmed)|\(Int((fontSize * 10).rounded()))|\(isDisplay ? 1 : 0)|\(colorKey)|\(Int(effectiveScale))"
+    }
+
+    func cachedRender(
+        latex: String,
+        fontSize: CGFloat,
+        isDisplay: Bool,
+        inkColor: UIColor,
+        scale: CGFloat = 3.0
+    ) -> RenderedMathFormula? {
+        let key = cacheKey(latex: latex, fontSize: fontSize, isDisplay: isDisplay, inkColor: inkColor, scale: scale) as NSString
+        if let hit = cache.object(forKey: key) {
+            return hit.value
+        }
+        if let draftHit = draftCache.object(forKey: key) {
+            return draftHit.value
+        }
+        return nil
+    }
+
+    func renderAsync(
+        latex: String,
+        fontSize: CGFloat,
+        isDisplay: Bool,
+        inkColor: UIColor,
+        scale: CGFloat = 3.0,
+        allowUnclosedTrailing: Bool = false
+    ) async -> RenderedMathFormula {
+        if let hit = cachedRender(latex: latex, fontSize: fontSize, isDisplay: isDisplay, inkColor: inkColor, scale: scale) {
+            return hit
+        }
+        let concreteColor = Self.concreteColor(inkColor)
+        return await Task.detached(priority: .userInitiated) {
+            self.render(
+                latex: latex,
+                fontSize: fontSize,
+                isDisplay: isDisplay,
+                inkColor: concreteColor,
+                scale: scale,
+                allowUnclosedTrailing: allowUnclosedTrailing
+            )
+        }.value
+    }
+
     func render(
         latex: String,
         fontSize: CGFloat,
         isDisplay: Bool,
         inkColor: UIColor,
-        scale: CGFloat = UITraitCollection.current.displayScale,
+        scale: CGFloat = 3.0,
         allowUnclosedTrailing: Bool = false
     ) -> RenderedMathFormula {
         let trimmed = latex.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveScale = max(2.0, min(3.0, scale > 0 ? scale : 3.0))
         let colorKey = Self.colorCacheKey(inkColor)
-        let cacheKey = "\(trimmed)|\(Int((fontSize * 10).rounded()))|\(isDisplay ? 1 : 0)|\(colorKey)|\(Int(effectiveScale))" as NSString
+        let key = "\(trimmed)|\(Int((fontSize * 10).rounded()))|\(isDisplay ? 1 : 0)|\(colorKey)|\(Int(effectiveScale))" as NSString
 
-        if let hit = cache.object(forKey: cacheKey) {
+        if let hit = cache.object(forKey: key) {
             return hit.value
         }
+        if let draftHit = draftCache.object(forKey: key) {
+            if !allowUnclosedTrailing && draftHit.cost <= 28 * 1024 * 1024 {
+                cache.setObject(draftHit, forKey: key, cost: draftHit.cost)
+            }
+            return draftHit.value
+        }
 
+        let concrete = Self.concreteColor(inkColor)
         let ast = LaTeXMathParser.parse(trimmed)
-        let ctx = LayoutContext(inkColor: inkColor)
+        let ctx = LayoutContext(inkColor: concrete)
         let box = ctx.layoutRoot(ast, fontSize: fontSize, isDisplay: isDisplay)
 
         let padX: CGFloat = isDisplay ? 4.0 : 1.5
@@ -79,11 +161,30 @@ final class NativeMathTypesetter {
         }
 
         let rendered = RenderedMathFormula(image: img, size: size, ascent: ascent, descent: descent)
-        if !allowUnclosedTrailing {
-            let pixelCost = max(1024, Int(totalW * format.scale * totalH * format.scale * 4))
-            cache.setObject(CachedMathFormulaEntry(rendered), forKey: cacheKey, cost: pixelCost)
+        let pixelCost = max(1024, Int(totalW * format.scale * totalH * format.scale * 4))
+        let entry = CachedMathFormulaEntry(rendered, cost: pixelCost)
+        if allowUnclosedTrailing {
+            if pixelCost <= 4 * 1024 * 1024 {
+                draftCache.setObject(entry, forKey: key, cost: pixelCost)
+            }
+        } else {
+            if pixelCost <= 28 * 1024 * 1024 {
+                cache.setObject(entry, forKey: key, cost: pixelCost)
+            }
         }
         return rendered
+    }
+
+    static func concreteColor(_ color: UIColor) -> UIColor {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
+        if color.getRed(&r, green: &g, blue: &b, alpha: &a) {
+            return UIColor(red: r, green: g, blue: b, alpha: a)
+        }
+        var w: CGFloat = 0
+        if color.getWhite(&w, alpha: &a) {
+            return UIColor(white: w, alpha: a)
+        }
+        return color
     }
 
     private static func colorCacheKey(_ color: UIColor) -> String {
@@ -315,7 +416,7 @@ final class NativeMathTypesetter {
                 }
 
             case let .colored(name, body):
-                let resolved = Self.resolveColor(name) ?? color
+                let resolved = Self.resolveColor(name, isDarkInk: isDarkBackground) ?? color
                 return layout(body, fontSize: fontSize, isDisplay: isDisplay, color: resolved)
             }
         }
@@ -1064,20 +1165,35 @@ final class NativeMathTypesetter {
             "ϕ", "φ", "χ", "ψ", "ω"
         ]
 
-        private static func resolveColor(_ raw: String) -> UIColor? {
+        private var isDarkBackground: Bool {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
+            if inkColor.getRed(&r, green: &g, blue: &b, alpha: &a) {
+                return (0.299 * r + 0.587 * g + 0.114 * b) > 0.55
+            }
+            var w: CGFloat = 0
+            if inkColor.getWhite(&w, alpha: &a) {
+                return w > 0.55
+            }
+            return false
+        }
+
+        private static func resolveColor(_ raw: String, isDarkInk: Bool) -> UIColor? {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> UIColor {
+                UIColor(red: r / 255.0, green: g / 255.0, blue: b / 255.0, alpha: a)
+            }
             switch trimmed {
-            case "red": return .systemRed
-            case "blue": return .systemBlue
-            case "green": return .systemGreen
-            case "orange": return .systemOrange
-            case "purple": return .systemPurple
-            case "pink": return .systemPink
-            case "teal", "cyan": return .systemTeal
-            case "gray", "grey": return .secondaryLabel
-            case "yellow", "gold": return .systemYellow
-            case "brown": return .systemBrown
-            case "indigo": return .systemIndigo
+            case "red": return isDarkInk ? rgb(255, 69, 58) : rgb(255, 59, 48)
+            case "blue": return isDarkInk ? rgb(10, 132, 255) : rgb(0, 122, 255)
+            case "green": return isDarkInk ? rgb(48, 209, 88) : rgb(52, 199, 89)
+            case "orange": return isDarkInk ? rgb(255, 159, 10) : rgb(255, 149, 0)
+            case "purple": return isDarkInk ? rgb(191, 90, 242) : rgb(175, 82, 222)
+            case "pink": return isDarkInk ? rgb(255, 55, 95) : rgb(255, 45, 85)
+            case "teal", "cyan": return isDarkInk ? rgb(100, 210, 255) : rgb(48, 176, 199)
+            case "gray", "grey": return isDarkInk ? rgb(152, 152, 157) : rgb(110, 110, 115)
+            case "yellow", "gold": return isDarkInk ? rgb(255, 214, 10) : rgb(204, 154, 0)
+            case "brown": return isDarkInk ? rgb(172, 142, 104) : rgb(162, 132, 94)
+            case "indigo": return isDarkInk ? rgb(94, 92, 230) : rgb(88, 86, 214)
             default:
                 if trimmed.hasPrefix("#") && trimmed.count == 7,
                    let val = UInt32(trimmed.dropFirst(), radix: 16) {
@@ -1097,7 +1213,8 @@ final class NativeMathTypesetter {
 
 // MARK: - SwiftUI Math Display & Inline Rich Text Views
 
-/// Centered, horizontally scrollable display equation (`$$ ... $$` / `\[ ... \]`) with instant synchronous layout.
+/// Centered, horizontally scrollable display equation (`$$ ... $$` / `\[ ... \]`) with synchronous cache hits
+/// and off-main-thread rasterization on cache misses.
 struct MathDisplayBlockView: View {
     @Environment(AppStore.self) private var store
     let latex: String
@@ -1109,35 +1226,86 @@ struct MathDisplayBlockView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
+    #if canImport(UIKit)
+    @State private var asyncRendered: RenderedMathFormula? = nil
+    @State private var loadedKey: String = ""
+    @State private var loadedStyleKey: String = ""
+    #endif
 
     var body: some View {
         #if canImport(UIKit)
-        let uiColor = UIColor(inkColor).resolvedColor(with: UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light))
-        let rendered = NativeMathTypesetter.shared.render(
+        let uiColor = NativeMathTypesetter.concreteColor(
+            UIColor(inkColor).resolvedColor(with: UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light))
+        )
+        let styleKey = "\(colorScheme == .dark ? 1 : 0)|\(Int((fontSize * 10).rounded()))|\(Int(displayScale))"
+        let renderKey = NativeMathTypesetter.shared.cacheKey(
             latex: latex,
             fontSize: fontSize,
             isDisplay: true,
             inkColor: uiColor,
-            scale: displayScale,
-            allowUnclosedTrailing: allowUnclosedTrailing
+            scale: displayScale
         )
-        let formulaImage = Image(uiImage: rendered.image)
-            .interpolation(.high)
-            .frame(width: rendered.size.width, height: rendered.size.height)
-            .padding(.vertical, compact ? 2 : 6)
-            .padding(.horizontal, compact ? 2 : 6)
+        let cached = NativeMathTypesetter.shared.cachedRender(
+            latex: latex,
+            fontSize: fontSize,
+            isDisplay: true,
+            inkColor: uiColor,
+            scale: displayScale
+        )
+        let activeRendered: RenderedMathFormula? = cached ?? (
+            (loadedKey == renderKey || (allowUnclosedTrailing && loadedStyleKey == styleKey)) ? asyncRendered : nil
+        )
 
-        ViewThatFits(in: .horizontal) {
-            if compact {
-                formulaImage
+        Group {
+            if let rendered = activeRendered {
+                let formulaImage = Image(uiImage: rendered.image)
+                    .interpolation(.high)
+                    .frame(width: rendered.size.width, height: rendered.size.height)
+                    .padding(.vertical, compact ? 2 : 6)
+                    .padding(.horizontal, compact ? 2 : 6)
+
+                ViewThatFits(in: .horizontal) {
+                    if compact {
+                        formulaImage
+                    } else {
+                        formulaImage
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        formulaImage
+                    }
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                }
             } else {
-                formulaImage
-                    .frame(maxWidth: .infinity, alignment: .center)
+                Text(latex)
+                    .font(.system(size: max(13, fontSize * 0.85), design: .serif).italic())
+                    .foregroundStyle(inkColor.opacity(0.68))
+                    .lineLimit(2)
+                    .padding(.vertical, compact ? 4 : 8)
+                    .padding(.horizontal, compact ? 4 : 6)
+                    .frame(maxWidth: compact ? nil : .infinity, alignment: .center)
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                formulaImage
+        }
+        .task(id: renderKey) {
+            if let hit = cached {
+                asyncRendered = hit
+                loadedKey = renderKey
+                loadedStyleKey = styleKey
+                return
             }
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            let result = await NativeMathTypesetter.shared.renderAsync(
+                latex: latex,
+                fontSize: fontSize,
+                isDisplay: true,
+                inkColor: uiColor,
+                scale: displayScale,
+                allowUnclosedTrailing: allowUnclosedTrailing
+            )
+            if !Task.isCancelled {
+                asyncRendered = result
+                loadedKey = renderKey
+                loadedStyleKey = styleKey
+            }
         }
         .contextMenu {
             Button {
@@ -1153,6 +1321,40 @@ struct MathDisplayBlockView: View {
             .font(.system(size: fontSize, design: .serif).italic())
             .foregroundStyle(inkColor)
         #endif
+    }
+}
+
+private final class CachedInlineMathSegments: NSObject {
+    let segments: [MathInlineSegment]
+    init(_ segments: [MathInlineSegment]) {
+        self.segments = segments
+    }
+}
+
+@MainActor
+private enum InlineMathSegmentCache {
+    static let shared: NSCache<NSString, CachedInlineMathSegments> = {
+        let c = NSCache<NSString, CachedInlineMathSegments>()
+        c.countLimit = 256
+        return c
+    }()
+
+    static func parse(
+        _ text: String,
+        allowUnclosedTrailing: Bool,
+        detectBareLaTeX: Bool
+    ) -> [MathInlineSegment] {
+        let key = "\(allowUnclosedTrailing ? 1 : 0)|\(detectBareLaTeX ? 1 : 0)|\(text.count)|\(text)" as NSString
+        if let hit = shared.object(forKey: key) {
+            return hit.segments
+        }
+        let parsed = MathMarkdownParser.parseInlineSegments(
+            text,
+            allowUnclosedTrailing: allowUnclosedTrailing,
+            detectBareLaTeX: detectBareLaTeX
+        )
+        shared.setObject(CachedInlineMathSegments(parsed), forKey: key)
+        return parsed
     }
 }
 
@@ -1175,9 +1377,12 @@ struct MathRichTextView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
+    #if canImport(UIKit)
+    @State private var renderedByKey: [String: RenderedMathFormula] = [:]
+    #endif
 
     var body: some View {
-        let segments = MathMarkdownParser.parseInlineSegments(
+        let segments = InlineMathSegmentCache.parse(
             text,
             allowUnclosedTrailing: allowUnclosedTrailing,
             detectBareLaTeX: detectBareLaTeX
@@ -1186,6 +1391,15 @@ struct MathRichTextView: View {
             if case .displayMath = $0 { return true }
             return false
         }
+        #if canImport(UIKit)
+        let uiColor = NativeMathTypesetter.concreteColor(
+            UIColor(inkColor).resolvedColor(with: UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light))
+        )
+        let activeKeysAndMissing = collectInlineSpecs(segments: segments, uiColor: uiColor)
+        let uncachedInline = activeKeysAndMissing.missing
+        let activeKeys = activeKeysAndMissing.activeKeys
+        let pendingTaskId = uncachedInline.isEmpty ? "" : "\(colorScheme == .dark ? 1 : 0)|\(Int(displayScale))|\(Int((basePointSize * 10).rounded()))|\(uncachedInline.map(\.key).joined(separator: "\u{1E}"))"
+        #endif
 
         Group {
             if hasDisplay {
@@ -1210,6 +1424,38 @@ struct MathRichTextView: View {
                 inlineTextView(for: segments)
             }
         }
+        #if canImport(UIKit)
+        .task(id: pendingTaskId) {
+            guard !uncachedInline.isEmpty else { return }
+            let specs = uncachedInline
+            let size = basePointSize
+            let scale = displayScale
+            let allowDraft = allowUnclosedTrailing
+            let batch = await Task.detached(priority: .userInitiated) { () -> [String: RenderedMathFormula] in
+                var out: [String: RenderedMathFormula] = [:]
+                out.reserveCapacity(specs.count)
+                for spec in specs {
+                    if Task.isCancelled { return out }
+                    out[spec.key] = NativeMathTypesetter.shared.render(
+                        latex: spec.latex,
+                        fontSize: size,
+                        isDisplay: spec.isDisplay,
+                        inkColor: spec.color,
+                        scale: scale,
+                        allowUnclosedTrailing: allowDraft
+                    )
+                }
+                return out
+            }.value
+            if !Task.isCancelled && !batch.isEmpty {
+                var merged = renderedByKey.filter { activeKeys.contains($0.key) }
+                for (k, v) in batch {
+                    merged[k] = v
+                }
+                renderedByKey = merged
+            }
+        }
+        #endif
         .environment(\.openURL, OpenURLAction { url in
             if let onOpenLink, url.scheme == "https" || url.scheme == "http" {
                 onOpenLink(url)
@@ -1218,6 +1464,55 @@ struct MathRichTextView: View {
             return .systemAction
         })
     }
+
+    #if canImport(UIKit)
+    private struct InlineRenderSpec: @unchecked Sendable {
+        let key: String
+        let latex: String
+        let isDisplay: Bool
+        let color: UIColor
+    }
+
+    private func collectInlineSpecs(
+        segments: [MathInlineSegment],
+        uiColor: UIColor
+    ) -> (activeKeys: Set<String>, missing: [InlineRenderSpec]) {
+        var active = Set<String>()
+        var missing: [InlineRenderSpec] = []
+        for seg in segments {
+            let latex: String
+            let isDisplay: Bool
+            switch seg {
+            case .text: continue
+            case let .inlineMath(l):
+                latex = l
+                isDisplay = false
+            case .displayMath:
+                // Display segments are split into MathDisplayBlockView when hasDisplay is true.
+                continue
+            }
+            let key = NativeMathTypesetter.shared.cacheKey(
+                latex: latex,
+                fontSize: basePointSize,
+                isDisplay: isDisplay,
+                inkColor: uiColor,
+                scale: displayScale
+            )
+            if active.insert(key).inserted,
+               renderedByKey[key] == nil,
+               NativeMathTypesetter.shared.cachedRender(
+                   latex: latex,
+                   fontSize: basePointSize,
+                   isDisplay: isDisplay,
+                   inkColor: uiColor,
+                   scale: displayScale
+               ) == nil {
+                missing.append(InlineRenderSpec(key: key, latex: latex, isDisplay: isDisplay, color: uiColor))
+            }
+        }
+        return (active, missing)
+    }
+    #endif
 
     private enum Run {
         case inline([MathInlineSegment])
@@ -1276,7 +1571,9 @@ struct MathRichTextView: View {
 
     private func buildCombinedText(segments: [MathInlineSegment]) -> Text {
         #if canImport(UIKit)
-        let uiColor = UIColor(inkColor).resolvedColor(with: UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light))
+        let uiColor = NativeMathTypesetter.concreteColor(
+            UIColor(inkColor).resolvedColor(with: UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light))
+        )
         #endif
         var result: Text?
 
@@ -1287,31 +1584,49 @@ struct MathRichTextView: View {
                 piece = markdownSegmentText(raw)
             case let .inlineMath(latex):
                 #if canImport(UIKit)
-                let rendered = NativeMathTypesetter.shared.render(
+                let key = NativeMathTypesetter.shared.cacheKey(
                     latex: latex,
                     fontSize: basePointSize,
                     isDisplay: false,
                     inkColor: uiColor,
-                    scale: displayScale,
-                    allowUnclosedTrailing: allowUnclosedTrailing
+                    scale: displayScale
                 )
-                piece = Text(Image(uiImage: rendered.image))
-                    .baselineOffset(-rendered.descent)
+                if let rendered = NativeMathTypesetter.shared.cachedRender(
+                    latex: latex,
+                    fontSize: basePointSize,
+                    isDisplay: false,
+                    inkColor: uiColor,
+                    scale: displayScale
+                ) ?? renderedByKey[key] {
+                    piece = Text(Image(uiImage: rendered.image))
+                        .baselineOffset(-rendered.descent)
+                } else {
+                    piece = Text(latex).italic()
+                }
                 #else
                 piece = Text(latex).italic()
                 #endif
             case let .displayMath(latex):
                 #if canImport(UIKit)
-                let rendered = NativeMathTypesetter.shared.render(
+                let key = NativeMathTypesetter.shared.cacheKey(
                     latex: latex,
                     fontSize: basePointSize,
                     isDisplay: true,
                     inkColor: uiColor,
-                    scale: displayScale,
-                    allowUnclosedTrailing: allowUnclosedTrailing
+                    scale: displayScale
                 )
-                piece = Text(Image(uiImage: rendered.image))
-                    .baselineOffset(-rendered.descent)
+                if let rendered = NativeMathTypesetter.shared.cachedRender(
+                    latex: latex,
+                    fontSize: basePointSize,
+                    isDisplay: true,
+                    inkColor: uiColor,
+                    scale: displayScale
+                ) ?? renderedByKey[key] {
+                    piece = Text(Image(uiImage: rendered.image))
+                        .baselineOffset(-rendered.descent)
+                } else {
+                    piece = Text(latex).italic()
+                }
                 #else
                 piece = Text(latex).italic()
                 #endif
@@ -1409,6 +1724,7 @@ struct ComposerMathPreviewStrip: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         MathDisplayBlockView(
                             latex: extracted.latex,
+                            allowUnclosedTrailing: true,
                             fontSize: 16.5,
                             inkColor: inkColor,
                             compact: true
@@ -1461,9 +1777,31 @@ struct ComposerFormulaAttachmentChip: View {
     let onRemove: () -> Void
 
     @Environment(\.displayScale) private var displayScale
+    #if canImport(UIKit)
+    @State private var asyncRendered: RenderedMathFormula? = nil
+    @State private var loadedKey: String = ""
+    #endif
 
     var body: some View {
         let inkColor: Color = dark ? Color.white.opacity(0.95) : Color(hex: 0x0F172A)
+        #if canImport(UIKit)
+        let uiColor = UIColor(inkColor).resolvedColor(with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light))
+        let renderKey = NativeMathTypesetter.shared.cacheKey(
+            latex: formula.latex,
+            fontSize: 13.5,
+            isDisplay: true,
+            inkColor: uiColor,
+            scale: displayScale
+        )
+        let cached = NativeMathTypesetter.shared.cachedRender(
+            latex: formula.latex,
+            fontSize: 13.5,
+            isDisplay: true,
+            inkColor: uiColor,
+            scale: displayScale
+        )
+        let activeRendered = cached ?? (loadedKey == renderKey ? asyncRendered : nil)
+        #endif
         ZStack(alignment: .topTrailing) {
             Button(action: onTapInspect) {
                 HStack(spacing: 8) {
@@ -1474,26 +1812,26 @@ struct ComposerFormulaAttachmentChip: View {
                         .background(Circle().fill(accentColor.opacity(dark ? 0.22 : 0.12)))
 
                     #if canImport(UIKit)
-                    let uiColor = UIColor(inkColor).resolvedColor(with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light))
-                    let rendered = NativeMathTypesetter.shared.render(
-                        latex: formula.latex,
-                        fontSize: 13.5,
-                        isDisplay: true,
-                        inkColor: uiColor,
-                        scale: displayScale
-                    )
-                    let maxChipH: CGFloat = 34
-                    let fitScale = min(1.0, maxChipH / max(1, rendered.size.height))
-                    let displayW = min(184, max(36, rendered.size.width * fitScale))
-                    let displayH = max(16, rendered.size.height * fitScale)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        Image(uiImage: rendered.image)
-                            .resizable()
-                            .interpolation(.high)
-                            .frame(width: rendered.size.width * fitScale, height: displayH)
+                    if let rendered = activeRendered {
+                        let maxChipH: CGFloat = 34
+                        let fitScale = min(1.0, maxChipH / max(1, rendered.size.height))
+                        let displayW = min(184, max(36, rendered.size.width * fitScale))
+                        let displayH = max(16, rendered.size.height * fitScale)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            Image(uiImage: rendered.image)
+                                .resizable()
+                                .interpolation(.high)
+                                .frame(width: rendered.size.width * fitScale, height: displayH)
+                        }
+                        .frame(width: displayW, height: displayH)
+                        .allowsHitTesting(false)
+                    } else {
+                        Text(formula.latex)
+                            .font(.caption.italic())
+                            .foregroundStyle(inkColor.opacity(0.72))
+                            .lineLimit(1)
+                            .frame(minWidth: 36, maxWidth: 160, alignment: .leading)
                     }
-                    .frame(width: displayW, height: displayH)
-                    .allowsHitTesting(false)
                     #else
                     Text(formula.latex)
                         .font(.caption.italic())
@@ -1529,6 +1867,22 @@ struct ComposerFormulaAttachmentChip: View {
             .padding(.trailing, 7)
             .accessibilityLabel(store.t("移除已附加公式"))
         }
+        #if canImport(UIKit)
+        .task(id: renderKey) {
+            if cached != nil { return }
+            let result = await NativeMathTypesetter.shared.renderAsync(
+                latex: formula.latex,
+                fontSize: 13.5,
+                isDisplay: true,
+                inkColor: uiColor,
+                scale: displayScale
+            )
+            if !Task.isCancelled {
+                asyncRendered = result
+                loadedKey = renderKey
+            }
+        }
+        #endif
         .accessibilityIdentifier("composer_formula_chip")
     }
 }

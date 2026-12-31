@@ -55,7 +55,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,6 +84,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
@@ -118,8 +123,18 @@ fun MathDisplayBlock(
     val haptic = LocalHapticFeedback.current
     val inkArgb = inkColor.toArgb()
 
-    val rendered = remember(latex, fontSizeSp, inkArgb, density, cacheable) {
-        NativeMathTypesetter.render(
+    val styleKey = remember(fontSizeSp, inkArgb, density) { "$fontSizeSp|$inkArgb|$density" }
+    val renderKey = remember(latex, fontSizeSp, inkArgb, density) {
+        NativeMathTypesetter.cacheKey(
+            latex = latex,
+            fontSizeSp = fontSizeSp,
+            isDisplay = true,
+            inkColorArgb = inkArgb,
+            density = density,
+        )
+    }
+    val cached = remember(renderKey, cacheable) {
+        NativeMathTypesetter.getCached(
             latex = latex,
             fontSizeSp = fontSizeSp,
             isDisplay = true,
@@ -128,6 +143,31 @@ fun MathDisplayBlock(
             cacheable = cacheable,
         )
     }
+    var asyncRendered by remember { mutableStateOf<RenderedMathFormula?>(null) }
+    var loadedKey by remember { mutableStateOf("") }
+    var loadedStyleKey by remember { mutableStateOf("") }
+    LaunchedEffect(renderKey, cacheable) {
+        if (cached != null) {
+            asyncRendered = cached
+            loadedKey = renderKey
+            loadedStyleKey = styleKey
+        } else {
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                NativeMathTypesetter.render(
+                    latex = latex,
+                    fontSizeSp = fontSizeSp,
+                    isDisplay = true,
+                    inkColorArgb = inkArgb,
+                    density = density,
+                    cacheable = cacheable,
+                )
+            }
+            asyncRendered = result
+            loadedKey = renderKey
+            loadedStyleKey = styleKey
+        }
+    }
+    val rendered = cached ?: if (loadedKey == renderKey || (!cacheable && loadedStyleKey == styleKey)) asyncRendered else null
 
     val scroll = rememberScrollState()
     Box(
@@ -144,13 +184,23 @@ fun MathDisplayBlock(
             .padding(vertical = if (compact) 2.dp else 6.dp, horizontal = if (compact) 2.dp else 6.dp),
         contentAlignment = if (compact) Alignment.CenterStart else Alignment.Center,
     ) {
-        Image(
-            bitmap = rendered.imageBitmap,
-            contentDescription = latex,
-            modifier = Modifier.size(rendered.widthDp.dp, rendered.heightDp.dp),
-            contentScale = ContentScale.Fit,
-            filterQuality = FilterQuality.High,
-        )
+        if (rendered != null) {
+            Image(
+                bitmap = rendered.imageBitmap,
+                contentDescription = latex,
+                modifier = Modifier.size(rendered.widthDp.dp, rendered.heightDp.dp),
+                contentScale = ContentScale.Fit,
+                filterQuality = FilterQuality.High,
+            )
+        } else {
+            Text(
+                text = latex,
+                color = inkColor.copy(alpha = 0.72f),
+                fontSize = (fontSizeSp * 0.88f).sp,
+                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                maxLines = 2,
+            )
+        }
     }
 }
 
@@ -283,8 +333,71 @@ private fun InlineMathTextBlock(
     val inkArgb = inkColor.toArgb()
     val codeBg = if (!DswTheme.colors.isLight) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
 
+    var localRendered by remember { mutableStateOf<Map<String, RenderedMathFormula>>(emptyMap()) }
+    val (activeKeys, missingSpecs) = remember(segments, inkArgb, density, fontScale, baseFontSizeSp, cacheable, localRendered) {
+        val active = LinkedHashSet<String>()
+        val missing = ArrayList<Triple<String, String, Boolean>>()
+        for (seg in segments) {
+            val (latex, isDisplay) = when (seg) {
+                is MathInlineSegment.InlineMath -> seg.latex to false
+                is MathInlineSegment.DisplayMath -> seg.latex to true
+                else -> continue
+            }
+            val key = NativeMathTypesetter.cacheKey(
+                latex = latex,
+                fontSizeSp = baseFontSizeSp * fontScale,
+                isDisplay = isDisplay,
+                inkColorArgb = inkArgb,
+                density = density,
+            )
+            if (active.add(key) &&
+                !localRendered.containsKey(key) &&
+                NativeMathTypesetter.getCached(
+                    latex = latex,
+                    fontSizeSp = baseFontSizeSp * fontScale,
+                    isDisplay = isDisplay,
+                    inkColorArgb = inkArgb,
+                    density = density,
+                    cacheable = cacheable,
+                ) == null
+            ) {
+                missing.add(Triple(key, latex, isDisplay))
+            }
+        }
+        active to missing
+    }
+    LaunchedEffect(missingSpecs, inkArgb, density, fontScale, baseFontSizeSp, cacheable) {
+        if (missingSpecs.isNotEmpty()) {
+            val batch = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                LinkedHashMap<String, RenderedMathFormula>(missingSpecs.size).apply {
+                    for ((key, latex, isDisplay) in missingSpecs) {
+                        put(
+                            key,
+                            NativeMathTypesetter.render(
+                                latex = latex,
+                                fontSizeSp = baseFontSizeSp * fontScale,
+                                isDisplay = isDisplay,
+                                inkColorArgb = inkArgb,
+                                density = density,
+                                cacheable = cacheable,
+                            ),
+                        )
+                    }
+                }
+            }
+            if (batch.isNotEmpty()) {
+                val merged = LinkedHashMap<String, RenderedMathFormula>(activeKeys.size)
+                for ((k, v) in localRendered) {
+                    if (k in activeKeys) merged[k] = v
+                }
+                merged.putAll(batch)
+                localRendered = merged
+            }
+        }
+    }
+
     val (annotated, inlineContent) = remember(
-        segments, inkArgb, density, fontScale, baseFontSizeSp, interpretMarkdown, cacheable, accentColor, codeBg,
+        segments, inkArgb, density, fontScale, baseFontSizeSp, interpretMarkdown, cacheable, accentColor, codeBg, localRendered,
     ) {
         val inlineMap = LinkedHashMap<String, InlineTextContent>()
         var formulaIdx = 0
@@ -315,62 +428,88 @@ private fun InlineMathTextBlock(
                         }
                     }
                     is MathInlineSegment.InlineMath -> {
-                        val rendered = NativeMathTypesetter.render(
+                        val key = NativeMathTypesetter.cacheKey(
+                            latex = seg.latex,
+                            fontSizeSp = baseFontSizeSp * fontScale,
+                            isDisplay = false,
+                            inkColorArgb = inkArgb,
+                            density = density,
+                        )
+                        val rendered = NativeMathTypesetter.getCached(
                             latex = seg.latex,
                             fontSizeSp = baseFontSizeSp * fontScale,
                             isDisplay = false,
                             inkColorArgb = inkArgb,
                             density = density,
                             cacheable = cacheable,
-                        )
-                        val id = "math_${formulaIdx++}"
-                        val widthSp = (rendered.widthDp / fontScale).sp
-                        val heightSp = (rendered.heightDp / fontScale).sp
-                        inlineMap[id] = InlineTextContent(
-                            placeholder = Placeholder(
-                                width = widthSp,
-                                height = heightSp,
-                                placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
-                            ),
-                        ) {
-                            Image(
-                                bitmap = rendered.imageBitmap,
-                                contentDescription = seg.latex,
-                                modifier = Modifier.size(rendered.widthDp.dp, rendered.heightDp.dp),
-                                contentScale = ContentScale.Fit,
-                                filterQuality = FilterQuality.High,
-                            )
+                        ) ?: localRendered[key]
+                        if (rendered != null) {
+                            val id = "math_${formulaIdx++}"
+                            val widthSp = (rendered.widthDp / fontScale).sp
+                            val heightSp = (rendered.heightDp / fontScale).sp
+                            inlineMap[id] = InlineTextContent(
+                                placeholder = Placeholder(
+                                    width = widthSp,
+                                    height = heightSp,
+                                    placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
+                                ),
+                            ) {
+                                Image(
+                                    bitmap = rendered.imageBitmap,
+                                    contentDescription = seg.latex,
+                                    modifier = Modifier.size(rendered.widthDp.dp, rendered.heightDp.dp),
+                                    contentScale = ContentScale.Fit,
+                                    filterQuality = FilterQuality.High,
+                                )
+                            }
+                            appendInlineContent(id, "[${seg.latex}]")
+                        } else {
+                            pushStyle(SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic))
+                            append(seg.latex)
+                            pop()
                         }
-                        appendInlineContent(id, "[${seg.latex}]")
                     }
                     is MathInlineSegment.DisplayMath -> {
-                        val rendered = NativeMathTypesetter.render(
+                        val key = NativeMathTypesetter.cacheKey(
+                            latex = seg.latex,
+                            fontSizeSp = baseFontSizeSp * fontScale,
+                            isDisplay = true,
+                            inkColorArgb = inkArgb,
+                            density = density,
+                        )
+                        val rendered = NativeMathTypesetter.getCached(
                             latex = seg.latex,
                             fontSizeSp = baseFontSizeSp * fontScale,
                             isDisplay = true,
                             inkColorArgb = inkArgb,
                             density = density,
                             cacheable = cacheable,
-                        )
-                        val id = "math_${formulaIdx++}"
-                        val widthSp = (rendered.widthDp / fontScale).sp
-                        val heightSp = (rendered.heightDp / fontScale).sp
-                        inlineMap[id] = InlineTextContent(
-                            placeholder = Placeholder(
-                                width = widthSp,
-                                height = heightSp,
-                                placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
-                            ),
-                        ) {
-                            Image(
-                                bitmap = rendered.imageBitmap,
-                                contentDescription = seg.latex,
-                                modifier = Modifier.size(rendered.widthDp.dp, rendered.heightDp.dp),
-                                contentScale = ContentScale.Fit,
-                                filterQuality = FilterQuality.High,
-                            )
+                        ) ?: localRendered[key]
+                        if (rendered != null) {
+                            val id = "math_${formulaIdx++}"
+                            val widthSp = (rendered.widthDp / fontScale).sp
+                            val heightSp = (rendered.heightDp / fontScale).sp
+                            inlineMap[id] = InlineTextContent(
+                                placeholder = Placeholder(
+                                    width = widthSp,
+                                    height = heightSp,
+                                    placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
+                                ),
+                            ) {
+                                Image(
+                                    bitmap = rendered.imageBitmap,
+                                    contentDescription = seg.latex,
+                                    modifier = Modifier.size(rendered.widthDp.dp, rendered.heightDp.dp),
+                                    contentScale = ContentScale.Fit,
+                                    filterQuality = FilterQuality.High,
+                                )
+                            }
+                            appendInlineContent(id, "[${seg.latex}]")
+                        } else {
+                            pushStyle(SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic))
+                            append(seg.latex)
+                            pop()
                         }
-                        appendInlineContent(id, "[${seg.latex}]")
                     }
                 }
             }
@@ -652,20 +791,36 @@ fun ComposerFormulaAttachmentChip(
     modifier: Modifier = Modifier,
 ) {
     val inkColor = if (isDark) Color.White.copy(alpha = 0.95f) else Color(0xFF0F172A)
+    val inkArgb = inkColor.toArgb()
     val density = LocalDensity.current.density
-    val rendered = remember(formula.latex, inkColor, density) {
-        NativeMathTypesetter.render(
+    val cached = remember(formula.latex, inkArgb, density) {
+        NativeMathTypesetter.getCached(
             latex = formula.latex,
             fontSizeSp = 13.5f,
             isDisplay = true,
-            inkColorArgb = inkColor.toArgb(),
+            inkColorArgb = inkArgb,
             density = density,
         )
     }
+    var asyncRendered by remember(formula.latex, inkArgb, density) { mutableStateOf(cached) }
+    LaunchedEffect(formula.latex, inkArgb, density) {
+        if (cached == null) {
+            asyncRendered = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                NativeMathTypesetter.render(
+                    latex = formula.latex,
+                    fontSizeSp = 13.5f,
+                    isDisplay = true,
+                    inkColorArgb = inkArgb,
+                    density = density,
+                )
+            }
+        }
+    }
+    val rendered = cached ?: asyncRendered
     val maxChipH = 34f
-    val fitScale = minOf(1f, maxChipH / maxOf(1f, rendered.heightDp))
-    val displayW = (rendered.widthDp * fitScale).coerceIn(36f, 184f)
-    val displayH = (rendered.heightDp * fitScale).coerceAtLeast(16f)
+    val fitScale = if (rendered != null) minOf(1f, maxChipH / maxOf(1f, rendered.heightDp)) else 1f
+    val displayW = if (rendered != null) (rendered.widthDp * fitScale).coerceIn(36f, 184f) else 72f
+    val displayH = if (rendered != null) (rendered.heightDp * fitScale).coerceAtLeast(16f) else 22f
 
     val chipBg = if (isDark) Color.White.copy(alpha = 0.11f) else Color.White.copy(alpha = 0.94f)
     val chipBorder = if (isDark) Color.White.copy(alpha = 0.18f) else accentColor.copy(alpha = 0.24f)
@@ -702,13 +857,24 @@ fun ComposerFormulaAttachmentChip(
                     .height(displayH.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                Image(
-                    bitmap = rendered.imageBitmap,
-                    contentDescription = formula.latex,
-                    modifier = Modifier.size((rendered.widthDp * fitScale).dp, displayH.dp),
-                    contentScale = ContentScale.Fit,
-                    filterQuality = FilterQuality.High,
-                )
+                if (rendered != null) {
+                    Image(
+                        bitmap = rendered.imageBitmap,
+                        contentDescription = formula.latex,
+                        modifier = Modifier.size((rendered.widthDp * fitScale).dp, displayH.dp),
+                        contentScale = ContentScale.Fit,
+                        filterQuality = FilterQuality.High,
+                    )
+                } else {
+                    Text(
+                        text = formula.latex,
+                        color = inkColor.copy(alpha = 0.72f),
+                        fontSize = 12.sp,
+                        fontStyle = FontStyle.Italic,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
 

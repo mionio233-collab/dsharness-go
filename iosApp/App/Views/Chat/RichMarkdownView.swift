@@ -308,6 +308,83 @@ private struct FrozenColumnVisualModifier: ViewModifier {
     }
 }
 
+private final class CachedTableLayoutEntry: NSObject {
+    let metrics: MarkdownTableColumnMetrics
+    let estimatedHeight: CGFloat
+
+    init(metrics: MarkdownTableColumnMetrics, estimatedHeight: CGFloat) {
+        self.metrics = metrics
+        self.estimatedHeight = estimatedHeight
+    }
+}
+
+@MainActor
+private enum MarkdownTableLayoutCache {
+    private static let cache: NSCache<NSString, CachedTableLayoutEntry> = {
+        let c = NSCache<NSString, CachedTableLayoutEntry>()
+        c.countLimit = 96
+        return c
+    }()
+
+    static func layout(
+        rows: [[String]],
+        containerWidth: CGFloat,
+        isExpanded: Bool,
+        freezeFirstColumn: Bool,
+        measureLineWidth: (_ text: String, _ isHeader: Bool) -> CGFloat
+    ) -> (metrics: MarkdownTableColumnMetrics, estimatedHeight: CGFloat) {
+        let key = makeKey(
+            rows: rows,
+            containerWidth: containerWidth,
+            isExpanded: isExpanded,
+            freezeFirstColumn: freezeFirstColumn
+        ) as NSString
+        if let hit = cache.object(forKey: key) {
+            return (hit.metrics, hit.estimatedHeight)
+        }
+        let metrics = MarkdownTableColumnSizing.computeColumnWidths(
+            rows: rows,
+            containerWidth: containerWidth,
+            isExpanded: isExpanded,
+            freezeFirstColumn: freezeFirstColumn,
+            measureLineWidth: measureLineWidth
+        )
+        let estimatedHeight = MarkdownTableColumnSizing.estimateContentHeight(
+            rows: rows,
+            widths: metrics.widths,
+            measureLineWidth: measureLineWidth
+        )
+        cache.setObject(CachedTableLayoutEntry(metrics: metrics, estimatedHeight: estimatedHeight), forKey: key)
+        return (metrics, estimatedHeight)
+    }
+
+    private static func makeKey(
+        rows: [[String]],
+        containerWidth: CGFloat,
+        isExpanded: Bool,
+        freezeFirstColumn: Bool
+    ) -> String {
+        var h: UInt64 = 14_695_981_039_346_656_037
+        let prime: UInt64 = 1_099_511_628_211
+        var totalChars = 0
+        for row in rows {
+            for cell in row {
+                totalChars &+= cell.utf8.count
+                for byte in cell.utf8 {
+                    h ^= UInt64(byte)
+                    h &*= prime
+                }
+                h ^= 0x1F
+                h &*= prime
+            }
+            h ^= 0x1E
+            h &*= prime
+        }
+        let cols = rows.first?.count ?? 0
+        return "\(rows.count)x\(cols)|\(totalChars)|\(Int(containerWidth.rounded()))|\(isExpanded ? 1 : 0)|\(freezeFirstColumn ? 1 : 0)|\(String(h, radix: 16))"
+    }
+}
+
 private struct MarkdownTableCard: View {
     @Environment(AppStore.self) private var store
     let rows: [[String]]
@@ -403,19 +480,16 @@ private struct MarkdownTableCard: View {
         let norm = normalizedRows
         let alignments = resolvedAlignments
         let effectiveFreeze = freezeFirstColumn && columnCount >= 4
-        let inlineMetrics = MarkdownTableColumnSizing.computeColumnWidths(
+        let cachedLayout = MarkdownTableLayoutCache.layout(
             rows: norm,
             containerWidth: cardWidth,
             isExpanded: false,
             freezeFirstColumn: effectiveFreeze,
             measureLineWidth: Self.measureSingleLineWidth
         )
-        let estimatedH = MarkdownTableColumnSizing.estimateContentHeight(
-            rows: norm,
-            widths: inlineMetrics.widths,
-            measureLineWidth: Self.measureSingleLineWidth
-        )
-        let isInlineVerticallyScrollable = (measuredInlineHeight > 0 ? measuredInlineHeight : estimatedH) > inlineMaxHeight + 1
+        let inlineMetrics = cachedLayout.metrics
+        let estimatedH = cachedLayout.estimatedHeight
+        let isInlineVerticallyScrollable = ((norm.count > 36 || measuredInlineHeight <= 0) ? estimatedH : measuredInlineHeight) > inlineMaxHeight + 1
         let showFullscreenButton = columnCount >= 3 || dataRowCount >= 4 || inlineMetrics.isHorizontallyScrollable || isInlineVerticallyScrollable
 
         VStack(alignment: .leading, spacing: 0) {
@@ -607,18 +681,15 @@ private struct MarkdownTableFullscreenSheet: View {
         let borderColor = dark ? Color.white.opacity(0.12) : Color.black.opacity(0.085)
         let effectiveFreeze = freezeFirstColumn && columnCount >= 4
         let availableW = max(0, sheetWidth - 24)
-        let metrics = MarkdownTableColumnSizing.computeColumnWidths(
+        let cachedLayout = MarkdownTableLayoutCache.layout(
             rows: normalizedRows,
             containerWidth: availableW,
             isExpanded: true,
             freezeFirstColumn: effectiveFreeze,
             measureLineWidth: Self.measureSingleLineWidth
         )
-        let estimatedH = MarkdownTableColumnSizing.estimateContentHeight(
-            rows: normalizedRows,
-            widths: metrics.widths,
-            measureLineWidth: Self.measureSingleLineWidth
-        )
+        let metrics = cachedLayout.metrics
+        let estimatedH = cachedLayout.estimatedHeight
 
         NavigationStack {
             ZStack(alignment: .topLeading) {
@@ -725,7 +796,7 @@ private struct MarkdownTableViewport: View {
     }
 
     private var effectiveContentHeight: CGFloat {
-        measuredHeight > 0 ? measuredHeight : estimatedContentHeight
+        (normalizedRows.count > 36 || measuredHeight <= 0) ? estimatedContentHeight : measuredHeight
     }
 
     private var isVerticallyScrollable: Bool {
@@ -855,38 +926,24 @@ private struct MarkdownTableViewport: View {
                 .zIndex(20)
             }
 
-            ForEach(Array(normalizedRows.dropFirst().enumerated()), id: \.offset) { bodyOffset, cols in
-                let rIdx = bodyOffset + 1
-                let isEvenBodyRow = (rIdx % 2 == 0)
-                let rowTint: Color = isEvenBodyRow ? zebraTint : .clear
-
-                VStack(alignment: .leading, spacing: 0) {
-                    TableRowLayout(columnWidths: metrics.widths) {
-                        ForEach(Array(cols.enumerated()), id: \.offset) { cIdx, rawCell in
-                            let isFrozenCol = pinFirstColumnHorizontally && cIdx == 0
-                            cellView(
-                                rawCell: rawCell,
-                                isHeader: false,
-                                colIndex: cIdx,
-                                totalCols: cols.count,
-                                alignment: cIdx < alignments.count ? alignments[cIdx] : .leading,
-                                solidSurface: solidSurface,
-                                rowTint: rowTint,
-                                useOpaqueBackground: isFrozenCol,
-                                colDivider: isFrozenCol ? frozenDivider : colDivider,
-                                showFrozenRightShadow: isFrozenCol && hasScrolledRight
-                            )
-                            .modifier(FrozenColumnVisualModifier(enabled: isFrozenCol, spaceName: scrollSpaceName))
-                            .zIndex(isFrozenCol ? 10 : 0)
-                        }
-                    }
-
-                    if rIdx < normalizedRows.count - 1 {
-                        Rectangle()
-                            .fill(rowDivider)
-                            .frame(height: 0.5)
-                    }
+            if normalizedRows.count > 36 {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    bodyRowsView(
+                        solidSurface: solidSurface,
+                        zebraTint: zebraTint,
+                        rowDivider: rowDivider,
+                        colDivider: colDivider,
+                        frozenDivider: frozenDivider
+                    )
                 }
+            } else {
+                bodyRowsView(
+                    solidSurface: solidSurface,
+                    zebraTint: zebraTint,
+                    rowDivider: rowDivider,
+                    colDivider: colDivider,
+                    frozenDivider: frozenDivider
+                )
             }
         }
         .frame(width: metrics.totalWidth, alignment: .leading)
@@ -896,6 +953,49 @@ private struct MarkdownTableViewport: View {
             if newHeight > 0, abs(newHeight - measuredHeight) > 0.5 {
                 measuredHeight = newHeight
                 onMeasuredHeightChange(newHeight)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func bodyRowsView(
+        solidSurface: Color,
+        zebraTint: Color,
+        rowDivider: Color,
+        colDivider: Color,
+        frozenDivider: Color
+    ) -> some View {
+        ForEach(Array(normalizedRows.dropFirst().enumerated()), id: \.offset) { bodyOffset, cols in
+            let rIdx = bodyOffset + 1
+            let isEvenBodyRow = (rIdx % 2 == 0)
+            let rowTint: Color = isEvenBodyRow ? zebraTint : .clear
+
+            VStack(alignment: .leading, spacing: 0) {
+                TableRowLayout(columnWidths: metrics.widths) {
+                    ForEach(Array(cols.enumerated()), id: \.offset) { cIdx, rawCell in
+                        let isFrozenCol = pinFirstColumnHorizontally && cIdx == 0
+                        cellView(
+                            rawCell: rawCell,
+                            isHeader: false,
+                            colIndex: cIdx,
+                            totalCols: cols.count,
+                            alignment: cIdx < alignments.count ? alignments[cIdx] : .leading,
+                            solidSurface: solidSurface,
+                            rowTint: rowTint,
+                            useOpaqueBackground: isFrozenCol,
+                            colDivider: isFrozenCol ? frozenDivider : colDivider,
+                            showFrozenRightShadow: isFrozenCol && hasScrolledRight
+                        )
+                        .modifier(FrozenColumnVisualModifier(enabled: isFrozenCol, spaceName: scrollSpaceName))
+                        .zIndex(isFrozenCol ? 10 : 0)
+                    }
+                }
+
+                if rIdx < normalizedRows.count - 1 {
+                    Rectangle()
+                        .fill(rowDivider)
+                        .frame(height: 0.5)
+                }
             }
         }
     }

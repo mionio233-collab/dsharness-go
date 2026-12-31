@@ -208,10 +208,39 @@ public enum MarkdownTableFormatting {
     /// Fast detector used for user chat bubbles to determine whether a message contains a Markdown pipe table.
     public static func containsMarkdownTable(_ text: String) -> Bool {
         guard text.contains("|"), text.contains("-") else { return false }
+        var prevHadPipe = false
+        var hasSeparatorCandidate = false
+        for rawLine in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty {
+                prevHadPipe = false
+                continue
+            }
+            if prevHadPipe && isPipeSeparatorCandidate(trimmed) {
+                hasSeparatorCandidate = true
+                break
+            }
+            prevHadPipe = trimmed.contains("|")
+        }
+        guard hasSeparatorCandidate else { return false }
         return MarkdownBlockParser.parse(text, isStreaming: false).contains { block in
             if case .table = block { return true }
             return false
         }
+    }
+
+    private static func isPipeSeparatorCandidate(_ trimmed: String) -> Bool {
+        var dashCount = 0
+        var hasPipe = false
+        for scalar in trimmed.unicodeScalars {
+            switch scalar {
+            case "-": dashCount += 1
+            case "|": hasPipe = true
+            case ":", " ", "\t": break
+            default: return false
+            }
+        }
+        return hasPipe && dashCount >= 2
     }
 }
 
@@ -317,9 +346,11 @@ public enum MarkdownTableColumnSizing {
         let norm = MarkdownTableFormatting.normalizeRows(rows)
         guard !norm.isEmpty else { return 0 }
         let padH: CGFloat = 24
+        let sampleLimit = min(norm.count, 80)
         var total: CGFloat = 0
 
-        for (rIdx, row) in norm.enumerated() {
+        for rIdx in 0..<sampleLimit {
+            let row = norm[rIdx]
             let isHeader = (rIdx == 0)
             let lineHeight: CGFloat = isHeader ? 20 : 21.5
             let padV: CGFloat = isHeader ? 20 : 18
@@ -339,6 +370,9 @@ public enum MarkdownTableColumnSizing {
                 maxLines = max(maxLines, cellLines)
             }
             total += CGFloat(maxLines) * lineHeight + padV + (isHeader ? 1.0 : 0.5)
+        }
+        if norm.count > sampleLimit {
+            return total * CGFloat(norm.count) / CGFloat(sampleLimit)
         }
         return total
     }

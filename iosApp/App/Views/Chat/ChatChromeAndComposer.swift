@@ -1069,6 +1069,10 @@ extension ChatView {
                         TextField("", text: composerTextBinding, axis: .vertical)
                             .lineLimit(1...6)
                             .font(.system(size: 17, weight: .regular))
+                            .autocorrectionDisabled(hasComposerMath)
+                            #if canImport(UIKit)
+                            .textInputAutocapitalization(hasComposerMath ? .never : .sentences)
+                            #endif
                             .focused($composerFocused)
                             .onSubmit { submitComposer() }
                             .padding(.horizontal, isExpandedCard ? 4 : 0)

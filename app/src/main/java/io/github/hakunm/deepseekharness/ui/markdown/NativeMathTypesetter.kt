@@ -40,6 +40,7 @@ data class RenderedMathFormula(
  */
 object NativeMathTypesetter {
     private const val MAX_CACHE_BYTES = 24 * 1024 * 1024
+    private const val MAX_DRAFT_CACHE_BYTES = 4 * 1024 * 1024
     private const val MAX_SINGLE_BITMAP_BYTES = 12L * 1024L * 1024L
     private const val MAX_BITMAP_WIDTH_PX = 4096
     private const val MAX_BITMAP_HEIGHT_PX = 2048
@@ -49,8 +50,37 @@ object NativeMathTypesetter {
         override fun sizeOf(key: String, value: RenderedMathFormula): Int = max(1024, value.byteSize)
     }
 
+    private val draftCache = object : LruCache<String, RenderedMathFormula>(MAX_DRAFT_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: RenderedMathFormula): Int = max(1024, value.byteSize)
+    }
+
     fun clearCache() {
         cache.evictAll()
+        draftCache.evictAll()
+    }
+
+    fun cacheKey(
+        latex: String,
+        fontSizeSp: Float,
+        isDisplay: Boolean,
+        inkColorArgb: Int,
+        density: Float,
+    ): String {
+        val trimmed = latex.trim()
+        val effDensity = density.coerceIn(1.5f, 4.0f)
+        return "$trimmed|${(fontSizeSp * 10).roundToInt()}|${if (isDisplay) 1 else 0}|$inkColorArgb|${(effDensity * 10).roundToInt()}"
+    }
+
+    fun getCached(
+        latex: String,
+        fontSizeSp: Float,
+        isDisplay: Boolean,
+        inkColorArgb: Int,
+        density: Float,
+        cacheable: Boolean = true,
+    ): RenderedMathFormula? {
+        val key = cacheKey(latex, fontSizeSp, isDisplay, inkColorArgb, density)
+        return cache.get(key) ?: draftCache.get(key)
     }
 
     fun render(
@@ -63,9 +93,13 @@ object NativeMathTypesetter {
     ): RenderedMathFormula {
         val trimmed = latex.trim()
         val effDensity = density.coerceIn(1.5f, 4.0f)
-        val cacheKey = "$trimmed|${(fontSizeSp * 10).roundToInt()}|${if (isDisplay) 1 else 0}|$inkColorArgb|${(effDensity * 10).roundToInt()}"
-        if (cacheable) {
-            cache.get(cacheKey)?.let { return it }
+        val key = cacheKey(trimmed, fontSizeSp, isDisplay, inkColorArgb, effDensity)
+        cache.get(key)?.let { return it }
+        draftCache.get(key)?.let { hit ->
+            if (cacheable) {
+                cache.put(key, hit)
+            }
+            return hit
         }
 
         val ast = LaTeXMathParser.parse(trimmed)
@@ -105,7 +139,13 @@ object NativeMathTypesetter {
             byteSize = bitmap.allocationByteCount,
         )
         if (cacheable) {
-            cache.put(cacheKey, rendered)
+            if (rendered.byteSize <= MAX_CACHE_BYTES) {
+                cache.put(key, rendered)
+            }
+        } else {
+            if (rendered.byteSize <= MAX_DRAFT_CACHE_BYTES) {
+                draftCache.put(key, rendered)
+            }
         }
         return rendered
     }

@@ -59,6 +59,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -828,7 +829,9 @@ private fun StickyFreezeTableGrid(
         val scrollableWidthDp = remember(colWidths, scrollableStartCol) {
             colWidths.drop(scrollableStartCol).sum().dp
         }
-        val showFreezeShadow = freezeCol0 && hScroll.value > 0
+        val showFreezeShadow by remember(freezeCol0, hScroll) {
+            derivedStateOf { freezeCol0 && hScroll.value > 0 }
+        }
 
         @Composable
         fun TableCellBox(
@@ -938,7 +941,7 @@ private fun StickyFreezeTableGrid(
                             modifier = Modifier
                                 .wrapContentWidth(align = Alignment.Start, unbounded = true)
                                 .width(scrollableWidthDp)
-                                .height(IntrinsicSize.Min)
+                                .fillMaxHeight()
                                 .offset { IntOffset(-hScroll.value, 0) },
                         ) {
                             for (cIdx in scrollableStartCol until colCount) {
@@ -994,8 +997,8 @@ private fun StickyFreezeTableGrid(
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .horizontalScroll(hScroll)
-                            .height(IntrinsicSize.Min),
+                            .fillMaxHeight()
+                            .horizontalScroll(hScroll),
                     ) {
                         for (cIdx in scrollableStartCol until colCount) {
                             TableCellBox(rawCell = headerRow.getOrElse(cIdx) { "" }, colIdx = cIdx, isHeader = true)
@@ -1045,7 +1048,7 @@ private fun StickyFreezeTableGrid(
                             .then(if (expanded) Modifier.weight(1f) else Modifier.height(inlineMaxBodyHeight))
                             .then(bodyHorizontalDrag),
                     ) {
-                        itemsIndexed(bodyRows, key = { idx, _ -> idx }) { rIdx, row ->
+                        itemsIndexed(bodyRows, key = { idx, _ -> idx }, contentType = { _, _ -> "table_row" }) { rIdx, row ->
                             TableBodyRow(rIdx, row)
                         }
                     }
