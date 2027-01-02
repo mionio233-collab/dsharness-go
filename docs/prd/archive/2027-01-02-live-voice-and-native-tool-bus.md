@@ -1,6 +1,6 @@
 # 双端实时语音体验升级与原生统一工具总线
 
-> 所属域：[03-live-voice-and-local-ai.md](../features/03-live-voice-and-local-ai.md) · [04-tools-workspace-and-automation.md](../features/04-tools-workspace-and-automation.md) · 目标版本：v1.3.3
+> 所属域：[03-live-voice-and-local-ai.md](../../features/03-live-voice-and-local-ai.md) · [04-tools-workspace-and-automation.md](../../features/04-tools-workspace-and-automation.md) · 目标版本：v1.3.3
 
 ## 1. 要做什么 & 不做什么
 
@@ -29,12 +29,12 @@
 - **`1.2s` 续说合并窗**：提交语音后 `1.2s` 内且 AI 尚未实际出声前，若用户立刻继续说话，取消刚发出的半截请求与空助手占位，把新旧语音合并回**同一条用户气泡**重发，避免拆成两条消息。
 - **纯「停」本地控制指令**：单说「停 / 停一下 / 别说了 / 不要说了 / 打住 / 闭嘴 / stop / stop talking」仅立即本地停播并回到安静聆听，不生成用户气泡、不发给模型；若带后续意图（如「停一下，上海明天天气怎么样」），剥离前缀后正常发送。
 - **匿名本机诊断日志与时延观测**：环形缓冲（上限 `500` 条，按需持久化）仅记录相对时间 `relMs`、匿名轮次号 `turnSeq`、事件与断句/停止原因、字符数 `charCount`、单句时长 `utteranceMs`、队列深度 `queueDepth`、合成排队耗时 `synthWaitMs` 与首段播报时延 `firstAudioMs`——**严禁记录对话正文、录音、定位或密钥**。双端语音设置页提供开关、一键导出与一键清空；本轮暂不硬砍预合成并发窗口，先基于诊断数据观测。
-- **双端一致与差异**：界面沿用液态玻璃风格与 [glass-tokens.json](../../design-tokens/glass-tokens.json)。差异仅限平台原生能力映射：iOS 含 `read_reminders` 与快捷指令、WeatherKit 天气与 `NSContactsUsageDescription`；Android 含闹钟/计时器、内置天气与 `READ_CALENDAR` / `READ_CONTACTS`。
+- **双端一致与差异**：界面沿用液态玻璃风格与 [glass-tokens.json](../../../design-tokens/glass-tokens.json)。差异仅限平台原生能力映射：iOS 含 `read_reminders` 与快捷指令、WeatherKit 天气与 `NSContactsUsageDescription`；Android 含闹钟/计时器、内置天气与 `READ_CALENDAR` / `READ_CONTACTS`。
 
 ## 3. 涉及模块与数据变更
 
-- **iOS**：[LocalToolEngine.swift](../../iosApp/Sources/DSHarnessCore/Tools/LocalToolEngine.swift)、[VoiceModels.swift](../../iosApp/Sources/DSHarnessCore/Models/VoiceModels.swift)、[ChatFollowUpAdvisor.swift](../../iosApp/Sources/DSHarnessCore/Models/ChatFollowUpAdvisor.swift)、[AppStore+Chat.swift](../../iosApp/App/State/AppStore+Chat.swift)、[SystemCapabilitiesView.swift](../../iosApp/App/Views/SystemCapabilitiesView.swift)、[NativeVoiceRecorder.swift](../../iosApp/App/Views/NativeVoiceRecorder.swift)、[LiveVoiceExperienceView.swift](../../iosApp/App/Views/LiveVoiceExperienceView.swift)、[MultimodalSettingsView.swift](../../iosApp/App/Views/MultimodalSettingsView.swift) 及 7 语表与 `Info.plist`。
-- **Android**：新增 `NativeCapabilities.kt` 与 `DeviceNativeTools.kt`；更新 [LocalTaskMode.kt](../../app/src/main/java/io/github/hakunm/deepseekharness/local/LocalTaskMode.kt)、[LocalPermission.kt](../../app/src/main/java/io/github/hakunm/deepseekharness/ui/LocalPermission.kt)、[LocalModeController.kt](../../app/src/main/java/io/github/hakunm/deepseekharness/ui/LocalModeController.kt)、[PhoneControlSection.kt](../../app/src/main/java/io/github/hakunm/deepseekharness/ui/PhoneControlSection.kt)、[LiveVoiceModels.kt](../../app/src/main/java/io/github/hakunm/deepseekharness/voice/LiveVoiceModels.kt)、[OnDeviceSenseVoiceAsr.kt](../../app/src/main/java/io/github/hakunm/deepseekharness/voice/OnDeviceSenseVoiceAsr.kt)、[AndroidLiveVoiceEngine.kt](../../app/src/main/java/io/github/hakunm/deepseekharness/voice/AndroidLiveVoiceEngine.kt)、[LiveVoiceExperienceScreen.kt](../../app/src/main/java/io/github/hakunm/deepseekharness/ui/voice/LiveVoiceExperienceScreen.kt)、[LiveVoiceSettingsScreen.kt](../../app/src/main/java/io/github/hakunm/deepseekharness/ui/voice/LiveVoiceSettingsScreen.kt) 与 `AndroidManifest.xml`。
+- **iOS**：[LocalToolEngine.swift](../../../iosApp/Sources/DSHarnessCore/Tools/LocalToolEngine.swift)、[VoiceModels.swift](../../../iosApp/Sources/DSHarnessCore/Models/VoiceModels.swift)、[ChatFollowUpAdvisor.swift](../../../iosApp/Sources/DSHarnessCore/Models/ChatFollowUpAdvisor.swift)、[AppStore+Chat.swift](../../../iosApp/App/State/AppStore+Chat.swift)、[SystemCapabilitiesView.swift](../../../iosApp/App/Views/SystemCapabilitiesView.swift)、[NativeVoiceRecorder.swift](../../../iosApp/App/Views/NativeVoiceRecorder.swift)、[LiveVoiceExperienceView.swift](../../../iosApp/App/Views/LiveVoiceExperienceView.swift)、[MultimodalSettingsView.swift](../../../iosApp/App/Views/MultimodalSettingsView.swift) 及 7 语表与 `Info.plist`。
+- **Android**：新增 `NativeCapabilities.kt` 与 `DeviceNativeTools.kt`；更新 [LocalTaskMode.kt](../../../app/src/main/java/io/github/hakunm/deepseekharness/local/LocalTaskMode.kt)、[LocalPermission.kt](../../../app/src/main/java/io/github/hakunm/deepseekharness/ui/LocalPermission.kt)、[LocalModeController.kt](../../../app/src/main/java/io/github/hakunm/deepseekharness/ui/LocalModeController.kt)、[PhoneControlSection.kt](../../../app/src/main/java/io/github/hakunm/deepseekharness/ui/PhoneControlSection.kt)、[LiveVoiceModels.kt](../../../app/src/main/java/io/github/hakunm/deepseekharness/voice/LiveVoiceModels.kt)、[OnDeviceSenseVoiceAsr.kt](../../../app/src/main/java/io/github/hakunm/deepseekharness/voice/OnDeviceSenseVoiceAsr.kt)、[AndroidLiveVoiceEngine.kt](../../../app/src/main/java/io/github/hakunm/deepseekharness/voice/AndroidLiveVoiceEngine.kt)、[LiveVoiceExperienceScreen.kt](../../../app/src/main/java/io/github/hakunm/deepseekharness/ui/voice/LiveVoiceExperienceScreen.kt)、[LiveVoiceSettingsScreen.kt](../../../app/src/main/java/io/github/hakunm/deepseekharness/ui/voice/LiveVoiceSettingsScreen.kt) 与 `AndroidManifest.xml`。
 
 ## 4. 真机对照复测基准（供全部完成后真机复测使用）
 
@@ -48,8 +48,8 @@
 
 ## 5. 验收清单
 
-- [ ] iOS SwiftPM 单测、iOS 模拟器 `DSHarnessGoTests` 与无框架 Release 编译全部通过。
-- [ ] Android `:shared-core:test`、`:app:testDebugUnitTest`、`:app:assembleDebug` 与模拟器安装启动冒烟通过。
-- [ ] BYOK 密钥与位置隐私边界、无 `iosApp/Frameworks/` 干净克隆与沙箱防护不受影响。
-- [ ] `node scripts/verify-docs.mjs` 与 `node --test tests/download.test.cjs` 通过。
-- [ ] 全部完成后合回 [03-live-voice-and-local-ai.md](../features/03-live-voice-and-local-ai.md) 与 [04-tools-workspace-and-automation.md](../features/04-tools-workspace-and-automation.md)，并将本 PRD 归档至 `docs/prd/archive/`。
+- [x] iOS SwiftPM 单测、iOS 模拟器 `DSHarnessGoTests` 与无框架 Release 编译全部通过。
+- [x] Android `:shared-core:test`、`:app:testDebugUnitTest`、`:app:assembleDebug` 与模拟器安装启动冒烟通过。
+- [x] BYOK 密钥与位置隐私边界、无 `iosApp/Frameworks/` 干净克隆与沙箱防护不受影响。
+- [x] `node scripts/verify-docs.mjs` 与 `node --test tests/download.test.cjs` 通过。
+- [x] 全部完成后合回 [03-live-voice-and-local-ai.md](../../features/03-live-voice-and-local-ai.md) 与 [04-tools-workspace-and-automation.md](../../features/04-tools-workspace-and-automation.md)，并将本 PRD 归档至 `docs/prd/archive/`。
