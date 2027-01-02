@@ -1,5 +1,7 @@
 package io.github.hakunm.deepseekharness.voice
 
+import io.github.hakunm.deepseekharness.local.NativeCapabilitySettingsStore
+import io.github.hakunm.deepseekharness.local.LocationPrivacyLevel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -115,9 +117,10 @@ object LiveWeatherQueryDetector {
         "今天", "今日", "明天", "明日", "后天", "昨天", "现在", "目前", "这会儿", "最近", "未来", "本周", "周末",
         "上午", "下午", "晚上", "今晚", "明早", "白天", "夜间",
         "春天", "夏天", "秋天", "冬天", "春季", "夏季", "秋季", "冬季",
-        "本地", "当地", "这里", "这边", "那里", "外面", "室外", "全国", "附近",
+        "当前位置", "当前", "这里的", "这边的", "本地", "当地", "这里", "这边", "那里", "外面", "室外", "全国", "附近",
         "什么", "怎么", "怎样", "如何", "哪里", "哪个", "为什么", "一下", "一点",
         "天气", "天氣", "气温", "氣溫", "温度", "溫度", "下雨", "下雪", "刮风",
+        "会下雨", "会下雪", "会刮风", "冷不冷", "热不热", "怎么样", "吗",
         "请问", "帮我", "给我", "告诉", "问的", "问的是", "查一下", "看看", "还给我",
     )
 
@@ -183,6 +186,7 @@ object LiveWeatherQueryDetector {
             "中国", "中國", "省", "市", "区", "縣", "县",
             "今天下午", "今天上午", "今天晚上", "今天", "今日", "明天", "明日", "后天", "现在", "目前", "这会儿", "下午", "上午", "晚上",
             "天气预报", "天氣預報", "天气怎么样", "天气如何", "的天气", "天气", "天氣", "气温", "氣溫", "温度", "溫度",
+            "当前位置", "当前", "这里", "这边", "本地", "附近", "会下雨", "下雨", "会下雪", "下雪", "会刮风", "刮风", "冷不冷", "热不热",
             "怎么样", "如何", "吗", "呢", "啊", "吧", "的", "?", "？", "。", "，", ",", "!", "！",
         )
         for (tok in stripTokens) stripped = stripped.replace(tok, "")
@@ -316,15 +320,45 @@ object LiveWeatherService {
         val longitude: Double,
         val city: String,
         val region: String,
+        val country: String? = null,
+        val district: String? = null,
+        val street: String? = null,
     )
+
+    suspend fun fetchForDevice(
+        context: android.content.Context, city: String?, tomorrow: Boolean, language: LiveDetectedLanguage,
+        approvedPrivacy: LocationPrivacyLevel,
+    ): LiveWeatherCardSnapshot? {
+        val store = NativeCapabilitySettingsStore(context)
+        val settings = store.load()
+        if (!settings.locationAndWeather) return null
+        if (!city.isNullOrBlank()) return fetchWeather(city, tomorrow, language)
+        if (!settings.allowsDeviceLocation || settings.locationPrivacy != approvedPrivacy) return null
+        val hint = AndroidLivePlaceService.resolveCurrentDeviceLocationHint(context, language, approvedPrivacy) ?: return null
+        if (settings.effectiveLocationPrivacy != store.load().effectiveLocationPrivacy) return null
+        val deviceCity = if (settings.locationPrivacy == LocationPrivacyLevel.CITY) {
+            hint.city.ifBlank { return null }
+        } else null
+        return fetchWeather(deviceCity, tomorrow, language, hint) {
+            AndroidLivePlaceService.locationStillAllowed(context, store, approvedPrivacy)
+        }
+    }
+
+    internal fun deviceWeatherClient(allowDeviceLocation: () -> Boolean) =
+        http.newBuilder().retryOnConnectionFailure(false).addNetworkInterceptor { chain ->
+            if (!allowDeviceLocation()) throw java.io.IOException("定位授权已变更")
+            chain.proceed(chain.request())
+        }.build()
 
     suspend fun fetchWeather(
         cityQuery: String?,
         asksTomorrow: Boolean = false,
         language: LiveDetectedLanguage = LiveDetectedLanguage.ZH,
         deviceLocation: DeviceLocationHint? = null,
+        allowDeviceLocation: () -> Boolean = { false },
     ): LiveWeatherCardSnapshot? = withContext(Dispatchers.IO) {
-        val coords = resolveCoordinates(cityQuery, language, deviceLocation) ?: return@withContext null
+        val client = if (deviceLocation == null) http else deviceWeatherClient(allowDeviceLocation)
+        val coords = resolveCoordinates(cityQuery, language, deviceLocation, client) ?: return@withContext null
         val url = "https://api.open-meteo.com/v1/forecast".toHttpUrl().newBuilder()
             .addQueryParameter("latitude", String.format(Locale.US, "%.4f", coords.lat))
             .addQueryParameter("longitude", String.format(Locale.US, "%.4f", coords.lon))
@@ -336,7 +370,7 @@ object LiveWeatherService {
             .build()
 
         val forecast = runCatching {
-            http.newCall(Request.Builder().url(url).get().build()).execute().use { resp ->
+            client.newCall(Request.Builder().url(url).get().build()).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 val body = resp.body?.string().orEmpty()
                 json.decodeFromString<ForecastResponse>(body)
@@ -439,6 +473,7 @@ object LiveWeatherService {
         cityQuery: String?,
         language: LiveDetectedLanguage,
         deviceLocation: DeviceLocationHint?,
+        client: OkHttpClient,
     ): ResolvedCoords? {
         val geoLang = when (language) {
             LiveDetectedLanguage.ZH -> "zh"
@@ -457,7 +492,7 @@ object LiveWeatherService {
                     .addQueryParameter("format", "json")
                     .build()
                 val first = runCatching {
-                    http.newCall(Request.Builder().url(url).get().build()).execute().use { resp ->
+                    client.newCall(Request.Builder().url(url).get().build()).execute().use { resp ->
                         if (!resp.isSuccessful) return@use null
                         json.decodeFromString<GeoResponse>(resp.body?.string().orEmpty()).results?.firstOrNull()
                     }

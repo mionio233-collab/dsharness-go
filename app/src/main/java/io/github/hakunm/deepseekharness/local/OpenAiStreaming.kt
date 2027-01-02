@@ -62,7 +62,11 @@ internal class OpenAiAssembler(private val progress: (LocalMessage) -> Unit) : S
             val parts = calls.getOrPut(index) { Parts() }
             parts.id.append(call.text("id"))
             (call["function"] as? JsonObject)?.let {
-                parts.name.append(it.text("name")); parts.args.append(it.text("arguments"))
+                require(it["arguments"] != JsonNull) { "工具参数不能为 null" }
+                parts.name.append(it.text("name"))
+                it["arguments"]?.let { args ->
+                    parts.args.append(if (args is JsonPrimitive && args.isString) args.content else args.toString())
+                }
             }
         }
         if (publicText.isNotEmpty() || providerReasoning.isNotEmpty() || bufferedResponse) {

@@ -11,16 +11,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LocalTaskModeTest {
+    private val defaultNative = setOf("phone_system_action", "get_current_location", "get_weather", "get_device_status", "read_calendar_events")
+
     @Test fun scopesAreClosedAndModeSpecific() {
         assertEquals(LocalTaskScope.workspaceTools, LocalTaskScope.offered(LocalTaskMode.Workspace, LocalPermission.Full, true, true))
-        assertEquals(LocalTaskScope.phoneTools + LocalTaskScope.systemActionTool, LocalTaskScope.offered(LocalTaskMode.Phone, LocalPermission.Full, true, true))
+        assertEquals(LocalTaskScope.phoneTools + defaultNative, LocalTaskScope.offered(LocalTaskMode.Phone, LocalPermission.Full, true, true))
         assertTrue(LocalTaskScope.offered(LocalTaskMode.ChatOnly, LocalPermission.AutoReview, true, true).isEmpty())
-        assertEquals(LocalTaskScope.workspaceTools + "http_get" + LocalTaskScope.webSearchTool + LocalTaskScope.systemActionTool + LocalTaskScope.phoneTools,
+        assertEquals(LocalTaskScope.workspaceTools + "http_get" + LocalTaskScope.webSearchTool + defaultNative + LocalTaskScope.phoneTools,
             LocalTaskScope.offered(LocalTaskMode.Smart, LocalPermission.Full, true, true))
     }
     @Test fun smartDoesNotBypassPhoneOrProviderGates() {
         assertFalse(LocalTaskScope.offered(LocalTaskMode.Smart, LocalPermission.Full, true, false).contains("phone_action"))
-        assertEquals(setOf(LocalTaskScope.systemActionTool), LocalTaskScope.offered(LocalTaskMode.Phone, LocalPermission.Full, true, false))
+        assertEquals(defaultNative, LocalTaskScope.offered(LocalTaskMode.Phone, LocalPermission.Full, true, false))
         LocalTaskMode.entries.forEach { mode ->
             assertTrue(LocalTaskScope.offered(mode, LocalPermission.Full, false, true).isEmpty())
             assertFalse(LocalTaskScope.offered(mode, LocalPermission.ReadOnly, true, true).contains("phone_action"))

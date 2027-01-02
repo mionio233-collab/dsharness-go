@@ -22,20 +22,26 @@ enum class LocalPermission(@StringRes val labelRes: Int) {
     ;
 
     /** 该级别允许调用的工具名。Auto 不含手机工具，需升级为 Full。 */
-    fun allows(toolName: String): Boolean = when (this) {
-        ReadOnly -> toolName in READ_ONLY_TOOLS
+    fun allows(toolName: String, preciseRead: Boolean = false): Boolean = when (this) {
+        ReadOnly -> !preciseRead && toolName in READ_ONLY_TOOLS
         WorkspaceWrite -> toolName in READ_ONLY_TOOLS || toolName in WORKSPACE_WRITE_TOOLS
         Auto -> toolName !in PHONE_TOOLS
         Full, AutoReview -> true
     }
 
-    /** WorkspaceWrite 保留逐次写入/删除确认；Auto 的手机升级走单独的升级对话框，不在这里逐次确认。 */
-    fun needsConfirmation(toolName: String): Boolean =
-        this == WorkspaceWrite && toolName in WORKSPACE_WRITE_TOOLS
+    /** WorkspaceWrite 逐次确认写入和隐私读取；Auto 的手机升级走单独的升级对话框，不在这里逐次确认。 */
+    fun needsConfirmation(toolName: String, preciseRead: Boolean = false): Boolean =
+        this == WorkspaceWrite && (preciseRead || toolName in WORKSPACE_WRITE_TOOLS)
+
+    fun allowsWithoutConfirmation(toolName: String, preciseRead: Boolean) =
+        allows(toolName, preciseRead) && !needsConfirmation(toolName, preciseRead)
 
     companion object {
-        val READ_ONLY_TOOLS = setOf("read_file", "list_files", "search_files")
-        val WORKSPACE_WRITE_TOOLS = setOf("write_file", "delete_file", "create_office_document")
+        fun requiresPhoneLease(names: Set<String>) = names.any { it in PHONE_TOOLS }
+
+        val READ_ONLY_TOOLS = setOf("read_file", "list_files", "search_files", "search_places", "get_current_location", "get_weather", "get_device_status")
+        val WORKSPACE_WRITE_TOOLS = setOf("write_file", "delete_file", "create_office_document",
+            "read_calendar_events", "search_contacts", "read_clipboard", "write_clipboard", "phone_system_action")
         /** 与 LocalTaskScope.phoneTools 一致，另含坐标手势工具。 */
         val PHONE_TOOLS = setOf("phone_observe", "phone_action", "phone_capture", "phone_gesture")
         /** 菜单里展示的选项（不含遗留的 AutoReview，避免出现两个「自动」）。 */

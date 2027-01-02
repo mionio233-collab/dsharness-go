@@ -33,6 +33,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import io.github.hakunm.deepseekharness.local.LocationPrivacyLevel
 import io.github.hakunm.deepseekharness.local.LocalChatClient
 import io.github.hakunm.deepseekharness.local.LocalMessage
 import io.github.hakunm.deepseekharness.local.LocalProviderStore
@@ -98,6 +99,7 @@ data class LiveVoiceTurn(
 class AndroidLiveVoiceEngine(
     context: Context,
     private val local: LocalModeController,
+    private val requestCoarseLocation: () -> Unit,
 ) {
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -935,18 +937,30 @@ class AndroidLiveVoiceEngine(
         }
 
         // 1. Native Live Weather Card fast-path (prioritizes real GPS over VPN IP & honors user reply language!)
+        val capabilities = io.github.hakunm.deepseekharness.local.NativeCapabilitySettingsStore(appContext).load()
+        val privacy = capabilities.effectiveLocationPrivacy
+        fun canUseLocation(tool: String, explicit: Boolean) = capabilities.locationAndWeather &&
+            (explicit || (capabilities.allowsDeviceLocation && local.permission.allowsWithoutConfirmation(
+                tool, privacy == LocationPrivacyLevel.PRECISE)))
         val weatherQuery = LiveWeatherQueryDetector.detect(text)
-        if (weatherQuery != null) {
-            val weatherLang = replyLang ?: userSpokenLang
+        val placeQuery = if (weatherQuery == null) LivePlaceQueryDetector.detect(text) else null
+        val needsDeviceLocation = when {
+            weatherQuery != null -> weatherQuery.cityQuery.isNullOrBlank()
+            placeQuery != null -> AndroidLivePlaceService.explicitArea(placeQuery.locationQuery) == null
+            else -> false
+        }
+        val language = replyLang ?: userSpokenLang
+        locationPrompt(appContext, privacy, needsDeviceLocation, language)?.let { prompt ->
+            if (privacy == LocationPrivacyLevel.CITY) requestCoarseLocation()
+            val turn = LiveVoiceTurn(isUser = false, fullText = prompt)
+            turns = (turns + turn).takeLast(24)
+            speakDirectOnce(turn.id, prompt, language)
+            return
+        }
+        if (weatherQuery != null && canUseLocation("get_weather", !needsDeviceLocation)) {
             activeStreamJob = scope.launch {
-                val gpsHint = if (weatherQuery.cityQuery == null) {
-                    AndroidLivePlaceService.resolveCurrentDeviceLocationHint(appContext, weatherLang)
-                } else null
-                val snapshot = LiveWeatherService.fetchWeather(
-                    cityQuery = weatherQuery.cityQuery,
-                    asksTomorrow = weatherQuery.asksTomorrow,
-                    language = weatherLang,
-                    deviceLocation = gpsHint,
+                val snapshot = LiveWeatherService.fetchForDevice(
+                    appContext, weatherQuery.cityQuery, weatherQuery.asksTomorrow, language, privacy,
                 )
                 if (gen != activeTurnGen || disposed) return@launch
                 if (snapshot != null) {
@@ -962,7 +976,7 @@ class AndroidLiveVoiceEngine(
                         sources = listOf(LiveSourceChip(snapshot.sourceDomain, snapshot.sourceUrl)),
                     )
                     turns = (turns + turn).takeLast(24)
-                    speakDirectOnce(turn.id, snapshot.spokenSummary, weatherLang)
+                    speakDirectOnce(turn.id, snapshot.spokenSummary, language)
                     return@launch
                 }
                 // If weather lookup couldn't resolve, fall through seamlessly to Flash LLM
@@ -972,9 +986,7 @@ class AndroidLiveVoiceEngine(
         }
 
         // 2. ChatGPT-Parity Interactive Place Cards fast-path (nearby brands, food, attractions + #1 closest venue intro)
-        val placeQuery = LivePlaceQueryDetector.detect(text)
-        if (placeQuery != null) {
-            val placeLang = replyLang ?: userSpokenLang
+        if (placeQuery != null && canUseLocation("search_places", !needsDeviceLocation)) {
             activeStreamJob = scope.launch {
                 refreshActiveRoute()
                 val placeResult = AndroidLivePlaceService.searchAndEnrichPlaces(
@@ -983,8 +995,9 @@ class AndroidLiveVoiceEngine(
                     query = placeQuery.searchKeyword,
                     locationQuery = placeQuery.locationQuery,
                     categoryLabel = placeQuery.categoryLabel,
-                    replyLanguage = placeLang,
+                    replyLanguage = language,
                     flashRoute = activeRoute,
+                    approvedPrivacy = privacy,
                     chatClient = chatClient,
                 )
                 if (gen != activeTurnGen || disposed) return@launch
@@ -1000,7 +1013,7 @@ class AndroidLiveVoiceEngine(
                         places = placeResult.places,
                     )
                     turns = (turns + turn).takeLast(24)
-                    speakDirectOnce(turn.id, placeResult.spokenSummary, placeLang)
+                    speakDirectOnce(turn.id, placeResult.spokenSummary, language)
                     return@launch
                 }
                 // Seamless fallback to Flash LLM when offline or no POI match
@@ -1664,6 +1677,32 @@ class AndroidLiveVoiceEngine(
         private val cloudTtsBlockedUntil = ConcurrentHashMap<String, Long>()
         private val hardSentenceBoundaries = setOf('。', '！', '？', '!', '?', '\n')
         private val softClauseBoundaries = setOf('，', '；', ',', ';')
+
+        internal fun locationPrompt(
+            context: Context,
+            privacy: LocationPrivacyLevel,
+            needsDeviceLocation: Boolean,
+            language: LiveDetectedLanguage,
+        ): String? {
+            if (!needsDeviceLocation || privacy == LocationPrivacyLevel.OFF ||
+                AndroidLivePlaceService.hasLocationPermission(context, privacy)) return null
+            if (privacy == LocationPrivacyLevel.CITY) return when (language) {
+                LiveDetectedLanguage.ZH -> "请允许大致位置权限，或直接说出城市或地区名称。"
+                LiveDetectedLanguage.EN -> "Please allow approximate location or tell me the city or area."
+                LiveDetectedLanguage.JA -> "おおよその位置情報を許可するか、都市名や地域名を教えてください。"
+                LiveDetectedLanguage.KO -> "대략적인 위치를 허용하거나 도시나 지역 이름을 알려 주세요."
+                LiveDetectedLanguage.ES -> "Permite la ubicación aproximada o dime la ciudad o zona."
+                LiveDetectedLanguage.FR -> "Autorisez la position approximative ou indiquez la ville ou le quartier."
+            }
+            return when (language) {
+                LiveDetectedLanguage.ZH -> "请在系统设置中允许精确位置权限，或直接说出城市或地区名称。"
+                LiveDetectedLanguage.EN -> "Please allow precise location in Settings or tell me the city or area."
+                LiveDetectedLanguage.JA -> "設定で正確な位置情報を許可するか、都市名や地域名を教えてください。"
+                LiveDetectedLanguage.KO -> "설정에서 정확한 위치를 허용하거나 도시나 지역 이름을 알려 주세요."
+                LiveDetectedLanguage.ES -> "Permite la ubicación precisa en Ajustes o dime la ciudad o zona."
+                LiveDetectedLanguage.FR -> "Autorisez la position précise dans les réglages ou indiquez la ville ou le quartier."
+            }
+        }
 
         internal fun clearCloudBlock(engine: TtsEngineKind) {
             cloudTtsBlockedUntil.remove(engine.name)

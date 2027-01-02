@@ -162,7 +162,10 @@ fun LiveVoiceExperienceScreen(
     val context = LocalContext.current
     val settingsStore = remember(context) { LiveVoiceSettingsStore.get(context) }
     val settings by settingsStore.state.collectAsState()
-    val engine = remember(context, local) { AndroidLiveVoiceEngine(context, local) }
+    val coarseLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val engine = remember(context, local) {
+        AndroidLiveVoiceEngine(context, local) { coarseLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION) }
+    }
     val dark = !DswTheme.colors.isLight
 
     var showQuickSwitcher by remember { mutableStateOf(false) }
@@ -180,7 +183,6 @@ fun LiveVoiceExperienceScreen(
     LaunchedEffect(Unit) {
         val needed = buildList {
             if (!engine.hasRecordAudioPermission()) add(Manifest.permission.RECORD_AUDIO)
-            if (!AndroidLivePlaceService.hasLocationPermission(context)) add(Manifest.permission.ACCESS_COARSE_LOCATION)
         }
         if (needed.isNotEmpty()) {
             permissionLauncher.launch(needed.toTypedArray())
@@ -1017,7 +1019,7 @@ private fun LiveTurnRow(
 }
 
 @Composable
-private fun LiveWeatherNativeCard(snapshot: LiveWeatherCardSnapshot, dark: Boolean) {
+internal fun LiveWeatherNativeCard(snapshot: LiveWeatherCardSnapshot, dark: Boolean) {
     var useFahrenheit by remember(snapshot.id) { mutableStateOf(false) }
     var activeTab by remember(snapshot.id) { mutableIntStateOf(0) }
     fun displayTemp(c: Int): Int = if (useFahrenheit) (c * 9.0 / 5.0 + 32.0).roundToInt() else c

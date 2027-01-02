@@ -79,8 +79,9 @@ object LlamaToolProtocol {
             is JsonObject -> raw.toString()
             is JsonPrimitive -> raw.contentOrNull
                 ?.let { runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
-                ?.toString() ?: "{}"
-            else -> "{}"
+                ?.toString() ?: return null
+            null -> "{}"
+            else -> return null
         }
         return LocalToolCall(id, name, arguments)
     }

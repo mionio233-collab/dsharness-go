@@ -88,7 +88,8 @@ class AutomationEngineTest {
         assertEquals("c", result.find { it.role == "tool" }?.toolCallId)
     }
     @Test fun imageRequiresExplicitGrantAndBothPermissionCeilings() {
-        val approved = task().copy(permission = "Full", allowImageGeneration = true)
+        val approved = task().copy(permission = "Full", allowImageGeneration = true, allowWrite = true)
+        assertFalse(automationToolAllowed(approved.copy(allowWrite = false), LocalTaskScope.imageTool, LocalPermission.Full))
         assertTrue(automationToolAllowed(approved, LocalTaskScope.imageTool, LocalPermission.Full))
         assertFalse(automationToolAllowed(approved.copy(allowImageGeneration = false), LocalTaskScope.imageTool, LocalPermission.AutoReview))
         assertFalse(automationToolAllowed(approved, LocalTaskScope.imageTool, LocalPermission.WorkspaceWrite))

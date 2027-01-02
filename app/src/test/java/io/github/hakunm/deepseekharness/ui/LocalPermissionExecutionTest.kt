@@ -13,6 +13,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32], shadows = [SessionTestProviderStore::class])
 class LocalPermissionExecutionTest {
+    private val defaultNative = setOf("phone_system_action", "get_current_location", "get_weather", "get_device_status", "read_calendar_events")
+
     private val context get() = RuntimeEnvironment.getApplication() as Context
     private val prefs get() = context.getSharedPreferences("pocket_local_mode", 0)
     private val session = LocalSession("bound", "Bound", "model", taskMode = LocalTaskMode.Smart)
@@ -39,7 +41,7 @@ class LocalPermissionExecutionTest {
                 assertTrue("$mode $name", mode.allows(name))
                 assertFalse("$mode $name", mode.needsConfirmation(name))
             }
-            assertEquals(LocalTaskScope.workspaceTools + "http_get" + LocalTaskScope.webSearchTool + LocalTaskScope.systemActionTool + LocalTaskScope.imageTool,
+            assertEquals(LocalTaskScope.workspaceTools + "http_get" + LocalTaskScope.webSearchTool + defaultNative + LocalTaskScope.imageTool,
                 LocalTaskScope.offered(LocalTaskMode.Smart, mode, true, false, true))
             assertFalse(LocalTaskScope.canExecute("phone_action", names, LocalTaskMode.Smart, mode, true, false, true))
             assertFalse(LocalTaskScope.canExecute("http_get", names, LocalTaskMode.Workspace, mode, true, false, true))

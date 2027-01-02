@@ -1,6 +1,8 @@
 package io.github.hakunm.deepseekharness.local
 
 import android.graphics.BitmapFactory
+import io.github.hakunm.deepseekharness.voice.AndroidLivePlaceService
+import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -586,12 +588,13 @@ class LocalToolRegistry @JvmOverloads constructor(
 
         override suspend fun execute(argumentsJson: String): String = withContext(Dispatchers.IO) {
             val obj = runCatching { json.parseToJsonElement(argumentsJson).jsonObject }.getOrNull()
-            val query = obj?.get("query")?.jsonPrimitive?.content?.trim().orEmpty()
-            if (query.isEmpty()) return@withContext "error: query is required"
-            val requested = obj?.get("count")?.jsonPrimitive?.intOrNull
-                ?: obj?.get("max_results")?.jsonPrimitive?.intOrNull
-                ?: 6
-            val limit = requested.coerceIn(1, 10)
+            val (query, limit) = try {
+                requireNotNull(obj)
+                val count = obj.number("count") ?: obj.number("max_results") ?: 6L
+                obj.required("query").trim() to count.coerceIn(1L, 10L).toInt()
+            } catch (_: IllegalArgumentException) {
+                return@withContext "error: 请提供非空 query 和有效的整数 count"
+            }
             val encoded = WebSearchParser.percentEncodeQuery(query)
 
             val bingUrls = customBingEndpoints?.map { template ->
@@ -777,44 +780,44 @@ object WebSearchParser {
  * physical nearby places quickly and attach a compact collapsed bar beneath the assistant reply.
  */
 class SearchPlacesTool(
-    private val context: android.content.Context,
+    context: android.content.Context,
     private val onPlacesFound: (List<io.github.hakunm.deepseekharness.voice.PlaceCardItem>) -> Unit = {},
-) : LocalTool {
-    private val json = Json { ignoreUnknownKeys = true }
+) : DeviceNativeTool(context, "search_places",
+    "Search physical places once only for explicit map or nearby requests. Never use for research or when maps are forbidden.",
+    """{"type":"object","properties":{"query":{"type":"string"},"location":{"type":"string","description":"指定城市或区域，省略则按设备定位设置检索"},"category":{"type":"string"}},"required":["query"]}""") {
+    override fun parse(args: JsonObject, settings: NativeCapabilitySettings): NativeInvocation {
+        val query = args.required("query").trim()
+        val location = AndroidLivePlaceService.explicitArea(args.string("location"))
+        val category = args.string("category") ?: "地点"
+        require(location != null || settings.allowsDeviceLocation) { LOCATION_DISABLED }
+        return locationInvocation(context, settings.effectiveLocationPrivacy, location == null) {
+            search(query, location, category, settings.effectiveLocationPrivacy)
+        }
+    }
 
-    override val name = "search_places"
-    override val description =
-        "Search physical nearby stores, restaurants, cafes, or attractions using real map POI data. ONLY call this tool (at most once per turn) when the user explicitly asks for physical addresses, nearby shops/food, or map navigation. NEVER call this for company background research, general knowledge, or when the user asks not to use maps."
-    override val parametersJson =
-        """{"type":"object","properties":{"query":{"type":"string","description":"要搜索的地点名称、类型或关键词，例如 咖啡馆、川菜、药店、公园"},"location":{"type":"string","description":"可选的城市、商圈或区域；省略则使用设备当前位置"},"category":{"type":"string","description":"可选类别标签，例如 美食、咖啡、景点"}},"required":["query"]}"""
-
-    override suspend fun execute(argumentsJson: String): String = withContext(Dispatchers.IO) {
-        val obj = runCatching { json.parseToJsonElement(argumentsJson).jsonObject }.getOrNull()
-        val query = obj?.get("query")?.jsonPrimitive?.content?.trim().orEmpty()
-        if (query.isEmpty()) return@withContext "error: query cannot be empty"
-        val location = obj?.get("location")?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotEmpty() }
-        val category = obj?.get("category")?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotEmpty() } ?: "地点"
+    private suspend fun search(query: String, location: String?, category: String, privacy: LocationPrivacyLevel): String {
         val places = runCatching {
-            io.github.hakunm.deepseekharness.voice.AndroidLivePlaceService.searchRealPlaces(
+            AndroidLivePlaceService.searchRealPlaces(
                 context = context.applicationContext,
                 query = query,
                 locationQuery = location,
                 fallbackCategory = category,
-                maxCount = 3,
+                maxCount = 3, approvedPrivacy = privacy,
             )
         }.getOrDefault(emptyList())
         if (places.isEmpty()) {
-            return@withContext "No places matched '$query'; answer concisely or use web_search instead."
+            return "No places matched '$query'; answer concisely or use web_search instead."
         }
         onPlacesFound(places)
-        buildString {
-            appendLine("Found ${places.size} places (attached as a collapsed compact bar beneath your reply):")
-            places.forEachIndexed { idx, p ->
-                append("${idx + 1}. ${p.name} (${p.category}) — ${p.address}")
-                p.formattedDistance?.let { append(" [$it]") }
-                appendLine()
-            }
-            append("Answer concisely using these results without calling search_places again.")
-        }.trimEnd()
+        return placeSummary(places)
     }
 }
+
+internal fun placeSummary(places: List<io.github.hakunm.deepseekharness.voice.PlaceCardItem>) = buildString {
+    appendLine("Found ${places.size} places (attached as a collapsed compact bar beneath your reply):")
+    places.forEachIndexed { idx, p ->
+        append("${idx + 1}. ${p.name} (${p.category}) — ${p.address}")
+        appendLine()
+    }
+    append("Answer concisely using these results without calling search_places again.")
+}.trimEnd()

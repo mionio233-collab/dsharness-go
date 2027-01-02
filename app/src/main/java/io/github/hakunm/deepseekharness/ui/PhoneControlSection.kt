@@ -1,6 +1,12 @@
 package io.github.hakunm.deepseekharness.ui
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.widget.Toast
+import io.github.hakunm.deepseekharness.local.LocationPrivacyLevel
+import io.github.hakunm.deepseekharness.local.NativeCapabilitySettings
+import io.github.hakunm.deepseekharness.local.NativeCapabilitySettingsStore
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -200,6 +206,8 @@ fun PhoneControlSection(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        NativeCapabilitySection()
+
         // 1. Accessibility Service + Side-load Guide + Test Screen Read Glass Card
         GlassInnerSectionCard(
             icon = Icons.Outlined.Accessibility,
@@ -1061,6 +1069,101 @@ private fun GlassOpacitySlider(
             drawCircle(color = activeColor.copy(alpha = 0.24f), radius = thumbR + 3.dp.toPx(), center = Offset(cx, cy))
             drawCircle(color = Color.White, radius = thumbR, center = Offset(cx, cy))
             drawCircle(color = activeColor.copy(alpha = 0.22f), radius = thumbR, center = Offset(cx, cy), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+        }
+    }
+}
+
+@Composable
+private fun NativeCapabilitySection() {
+    val context = LocalContext.current
+    val store = remember(context) { NativeCapabilitySettingsStore(context) }
+    var settings by remember { mutableStateOf(store.load()) }
+    fun save(next: NativeCapabilitySettings) {
+        settings = next
+        store.save(next)
+    }
+    val owner = LocalLifecycleOwner.current
+    var revision by remember { mutableStateOf(0) }
+    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { revision++ }
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                settings = store.load()
+                revision++
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+
+    GlassInnerSectionCard(Icons.Outlined.Security, "手机能力") {
+        GlassToggleRow("位置与天气", checked = settings.locationAndWeather) { save(settings.copy(locationAndWeather = it)) }
+        LocationPrivacyLevel.entries.forEach { level ->
+            val label = when (level) {
+                LocationPrivacyLevel.OFF -> "关闭"
+                LocationPrivacyLevel.CITY -> "仅城市区级"
+                LocationPrivacyLevel.PRECISE -> "精确街道坐标"
+            }
+            Row(Modifier.fillMaxWidth().clickable(enabled = settings.locationAndWeather) {
+                save(settings.copy(locationPrivacy = level))
+            }.padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.RadioButton(selected = settings.effectiveLocationPrivacy == level,
+                    onClick = null, enabled = settings.locationAndWeather)
+                Text(label, Modifier.padding(start = 12.dp), color = DswTheme.colors.labelPrimary)
+            }
+        }
+        GlassToggleRow("设备状态", checked = settings.deviceStatus) { save(settings.copy(deviceStatus = it)) }
+        GlassToggleRow("日历与提醒", checked = settings.calendarAndReminders) { save(settings.copy(calendarAndReminders = it)) }
+        GlassToggleRow("系统操作", "闹钟、计时器、导航与分享", settings.systemActions) { save(settings.copy(systemActions = it)) }
+        GlassToggleRow("通讯录", checked = settings.contacts) { save(settings.copy(contacts = it)) }
+        GlassToggleRow("剪贴板", checked = settings.clipboard) { save(settings.copy(clipboard = it)) }
+        Text("Health Connect 健康数据 · 下版本审核后开放", color = DswTheme.colors.labelTertiary, fontSize = 13.sp)
+        HorizontalDivider()
+        Text("系统权限", color = DswTheme.colors.labelPrimary, fontWeight = FontWeight.Medium)
+        val permissions = listOf(
+            "定位" to Manifest.permission.ACCESS_COARSE_LOCATION,
+            "日历" to Manifest.permission.READ_CALENDAR,
+            "通讯录" to Manifest.permission.READ_CONTACTS,
+            "麦克风" to Manifest.permission.RECORD_AUDIO,
+            "通知" to Manifest.permission.POST_NOTIFICATIONS,
+        )
+        permissions.forEach { (label, permission) ->
+            val location = permission == Manifest.permission.ACCESS_COARSE_LOCATION
+            val notifications = permission == Manifest.permission.POST_NOTIFICATIONS
+            val precise = location && settings.effectiveLocationPrivacy == LocationPrivacyLevel.PRECISE
+            val granted = remember(revision, permission) {
+                if (notifications) androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
+                else context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+            }
+            val fine = remember(revision, permission) {
+                location && context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            }
+            val status = when {
+                fine -> "精确"
+                granted && location -> "大致"
+                granted -> "已授权"
+                else -> "未授权"
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(label, Modifier.weight(1f), color = DswTheme.colors.labelPrimary)
+                GlassStatusChip(status, granted && (!precise || fine))
+                androidx.compose.material3.TextButton(onClick = {
+                    val current = store.load()
+                    val enabled = when (permission) {
+                        Manifest.permission.ACCESS_COARSE_LOCATION -> current.allowsDeviceLocation
+                        Manifest.permission.READ_CALENDAR -> current.calendarAndReminders
+                        Manifest.permission.READ_CONTACTS -> current.contacts
+                        else -> true
+                    }
+                    when {
+                        !enabled -> Toast.makeText(context, "请先开启对应手机能力和隐私选项", Toast.LENGTH_SHORT).show()
+                        granted && (!precise || fine) || notifications && Build.VERSION.SDK_INT < 33 ->
+                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                        precise -> request.launch(io.github.hakunm.deepseekharness.local.runtimePermissions(Manifest.permission.ACCESS_FINE_LOCATION))
+                        else -> request.launch(arrayOf(permission))
+                    }
+                }) { Text(if (granted && (!precise || fine)) "管理" else "授权") }
+            }
         }
     }
 }

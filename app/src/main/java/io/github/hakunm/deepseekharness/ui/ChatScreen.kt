@@ -432,6 +432,14 @@ private fun LocalApprovalBanner(
     val isHighRisk = normalized == "delete_file" || normalized.startsWith("phone_")
     val badgeTint = if (isHighRisk) Color(0xFFEF4444) else accent
     val title = when (normalized) {
+        "get_weather" -> "使用精确位置查询天气"
+        "get_current_location" -> "读取精确街道与坐标"
+        "search_places" -> "使用精确位置搜索附近地点"
+        "read_calendar_events" -> "读取日历日程"
+        "search_contacts" -> "查询联系人姓名与号码"
+        "read_clipboard" -> "读取剪贴板文本"
+        "write_clipboard" -> "替换剪贴板文本"
+        "phone_system_action" -> "打开系统操作"
         "write_file" -> "写入工作区文件"
         "delete_file" -> "删除工作区文件"
         "create_office_document" -> "生成 Office 交付文档"
@@ -450,8 +458,14 @@ private fun LocalApprovalBanner(
             (obj["path"] ?: obj["file_path"] ?: obj["filename"] ?: obj["target"])?.jsonPrimitive?.content
         }.getOrNull()?.takeIf { it.isNotBlank() }
     }
-    val detailPreview = remember(call.arguments) {
-        call.arguments.replace('\n', ' ').trim().take(220)
+    val detailPreview = remember(normalized, call.arguments) {
+        val preview = call.arguments.replace('\n', ' ').trim().take(220)
+        if (preview.isBlank() || preview.matches(Regex("""\{\s*}"""))) when (normalized) {
+            "get_weather" -> "将读取当前精确位置以查询天气"
+            "search_places" -> "将读取当前精确位置以搜索附近地点"
+            "get_current_location" -> "将读取当前位置的精确坐标和街道地址"
+            else -> preview
+        } else preview
     }
 
     io.github.hakunm.deepseekharness.ui.glass.DswGlassSurface(
@@ -658,6 +672,27 @@ fun ChatScreen(
     onOpenLiveVoice: (() -> Unit)? = null,
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
+    if (local != null) {
+        var pending by remember { mutableStateOf<kotlinx.coroutines.CompletableDeferred<Unit>?>(null) }
+        val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            pending?.complete(Unit)
+            pending = null
+        }
+        androidx.compose.runtime.DisposableEffect(local, lifecycleOwner) {
+            local.requestNativePermission = { permissions ->
+                if (pending == null && lifecycleOwner.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) {
+                    val result = kotlinx.coroutines.CompletableDeferred<Unit>()
+                    pending = result
+                    launcher.launch(permissions)
+                    result.await()
+                }
+            }
+            onDispose {
+                local.requestNativePermission = null
+                pending?.complete(Unit)
+            }
+        }
+    }
     LaunchedEffect(local, lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
             local?.observePhoneReadiness()
@@ -1892,6 +1927,10 @@ private fun HeroScreen(
                                                     )
                                                 }
                                             }
+                                        }
+                                        if (!isUser) message.weatherCard?.let { card ->
+                                            Spacer(Modifier.height(6.dp))
+                                            io.github.hakunm.deepseekharness.ui.voice.LiveWeatherNativeCard(card, !DswTheme.colors.isLight)
                                         }
                                         if (!isUser && message.deliveredPlaces.isNotEmpty()) {
                                             Spacer(Modifier.height(6.dp))

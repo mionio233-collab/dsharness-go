@@ -11,6 +11,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.location.Geocoder
+import io.github.hakunm.deepseekharness.local.NativeCapabilitySettingsStore
+import io.github.hakunm.deepseekharness.local.LocationPrivacyLevel
 import android.location.Location
 import android.location.LocationManager
 import android.net.Uri
@@ -579,7 +581,7 @@ data class LivePlaceSearchResult(
 /**
  * Android Zero-API-Key Real POI Search + GPS Location + Flash LLM Localized Enrichment + Direct Map-Tile Thumbnail Loader.
  * Mirrors iOS `LivePlaceSearchService`:
- * - Uses real Android GPS (`LocationManager`) before IP fallback (immune to VPN IP mislocation!)
+ * - 指定区域不读 GPS，设备定位仅按用户允许的精度检索。
  * - Applies >150 km GPS geo-sanity guard against bogus ASR area names
  * - Enriches top 4 places with the user's Flash model in the locked target language (script-validated)
  * - Unifies `introText == spokenSummary` naturally naming the #1 closest venue (zero end-of-speech text snap!)
@@ -600,23 +602,36 @@ object AndroidLivePlaceService {
         override fun sizeOf(key: String, value: Bitmap): Int = maxOf(1024, value.allocationByteCount)
     }
 
-    fun hasLocationPermission(context: Context): Boolean =
-        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    fun hasLocationPermission(context: Context, privacy: LocationPrivacyLevel): Boolean =
+        privacy != LocationPrivacyLevel.OFF &&
+            (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                (privacy == LocationPrivacyLevel.CITY &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED))
+
+    internal fun locationStillAllowed(
+        context: Context,
+        store: NativeCapabilitySettingsStore,
+        approvedPrivacy: LocationPrivacyLevel,
+    ) = store.load().effectiveLocationPrivacy == approvedPrivacy && hasLocationPermission(context, approvedPrivacy)
 
     @SuppressLint("MissingPermission")
-    suspend fun fetchCurrentGpsLocation(context: Context): Location? {
-        if (!hasLocationPermission(context)) return null
+    private suspend fun fetchCurrentGpsLocation(context: Context, allowLocation: () -> Boolean): Location? {
+        if (!allowLocation()) return null
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
         val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
-        val freshCached = providers.mapNotNull { p -> runCatching { lm.getLastKnownLocation(p) }.getOrNull() }
+        fun cachedLocations(): List<Location> = providers.mapNotNull { provider ->
+            if (!allowLocation()) return emptyList()
+            runCatching { lm.getLastKnownLocation(provider) }.getOrNull()
+        }
+        val freshCached = cachedLocations()
             .filter { System.currentTimeMillis() - it.time < 300_000L }
             .minByOrNull { it.accuracy }
         if (freshCached != null) return freshCached
 
         val activeProvider = providers.firstOrNull { p -> runCatching { lm.isProviderEnabled(p) }.getOrDefault(false) }
-            ?: return providers.mapNotNull { p -> runCatching { lm.getLastKnownLocation(p) }.getOrNull() }.minByOrNull { it.accuracy }
+            ?: return cachedLocations().minByOrNull { it.accuracy }
 
+        if (!allowLocation()) return null
         val live = withTimeoutOrNull(3_600L) {
             suspendCancellableCoroutine<Location?> { cont ->
                 val signal = CancellationSignal()
@@ -635,34 +650,42 @@ object AndroidLivePlaceService {
                 }
             }
         }
-        return live ?: providers.mapNotNull { p -> runCatching { lm.getLastKnownLocation(p) }.getOrNull() }
-            .minByOrNull { it.accuracy }
+        return afterLocationWait(live, allowLocation) { cachedLocations().minByOrNull { it.accuracy } }
+    }
+
+    internal fun afterLocationWait(live: Location?, allowLocation: () -> Boolean, fallback: () -> Location?): Location? {
+        if (!allowLocation()) return null
+        return live ?: fallback()
     }
 
     /** Resolves phone's real GPS + localized city/region for weather & place grounding (immune to VPN!). */
     suspend fun resolveCurrentDeviceLocationHint(
         context: Context,
         language: LiveDetectedLanguage,
+        approvedPrivacy: LocationPrivacyLevel,
     ): LiveWeatherService.DeviceLocationHint? = withContext(Dispatchers.IO) {
-        val loc = fetchCurrentGpsLocation(context) ?: return@withContext null
-        var city = ""
-        var region = ""
-        runCatching {
+        val store = NativeCapabilitySettingsStore(context)
+        fun allowLocation() = locationStillAllowed(context, store, approvedPrivacy)
+        val loc = fetchCurrentGpsLocation(context, ::allowLocation) ?: return@withContext null
+        // 城市档在反地理编码前即降低精度，天气服务只接收城市名。
+        fun coordinate(value: Double) = if (approvedPrivacy == LocationPrivacyLevel.CITY)
+            (value * 10).roundToInt() / 10.0 else value
+        val latitude = coordinate(loc.latitude)
+        val longitude = coordinate(loc.longitude)
+        if (!allowLocation()) return@withContext null
+        val addr = runCatching {
             val geocoder = Geocoder(context, language.ttsLocale)
             @Suppress("DEPRECATION")
-            val addr = geocoder.getFromLocation(loc.latitude, loc.longitude, 1)?.firstOrNull()
-            if (addr != null) {
-                city = addr.locality ?: addr.subAdminArea ?: addr.adminArea ?: ""
-                region = listOfNotNull(addr.countryName, addr.adminArea)
-                    .filter { it.isNotBlank() && it != city }
-                    .joinToString(" ")
-            }
-        }
+            geocoder.getFromLocation(latitude, longitude, 1)?.firstOrNull()
+        }.getOrNull()
         LiveWeatherService.DeviceLocationHint(
-            latitude = loc.latitude,
-            longitude = loc.longitude,
-            city = city,
-            region = region,
+            latitude = latitude,
+            longitude = longitude,
+            city = addr?.locality ?: addr?.subAdminArea ?: addr?.adminArea.orEmpty(),
+            region = addr?.adminArea.orEmpty(),
+            country = addr?.countryName,
+            district = addr?.subAdminArea,
+            street = addr?.thoroughfare,
         )
     }
 
@@ -675,6 +698,7 @@ object AndroidLivePlaceService {
         replyLanguage: LiveDetectedLanguage,
         flashRoute: LiveVoiceModelRouteCandidate?,
         chatClient: LocalChatClient,
+        approvedPrivacy: LocationPrivacyLevel,
     ): LivePlaceSearchResult? = coroutineScope {
         val rawPlaces = searchRealPlaces(
             context = context,
@@ -682,6 +706,7 @@ object AndroidLivePlaceService {
             locationQuery = locationQuery,
             fallbackCategory = categoryLabel,
             maxCount = 4,
+            approvedPrivacy = approvedPrivacy,
         )
         if (rawPlaces.isEmpty()) return@coroutineScope null
 
@@ -708,7 +733,7 @@ object AndroidLivePlaceService {
                 summary = defaultSummary(item, replyLanguage)
             }
             if (hint != null && replyLanguage != LiveDetectedLanguage.ZH && !LiveDetectedLanguage.matchesExpectedLanguage(hint, replyLanguage)) {
-                hint = localizedDistanceHint(item, replyLanguage)
+                hint = null
             }
             item.copy(
                 thumbnailUrl = wikiMap[item.id] ?: item.thumbnailUrl,
@@ -741,7 +766,7 @@ object AndroidLivePlaceService {
         return stripped.ifEmpty { trimmed }
     }
 
-    private fun buildUnifiedIntroMentioningTopPlace(
+    internal fun buildUnifiedIntroMentioningTopPlace(
         aiIntro: String?,
         topPlace: PlaceCardItem,
         spokenTopName: String,
@@ -750,28 +775,23 @@ object AndroidLivePlaceService {
         count: Int,
         language: LiveDetectedLanguage,
     ): String {
-        val dist = topPlace.formattedDistance
-        if (aiIntro != null) {
+        if (aiIntro != null && topPlace.distanceMeters == null) {
             val baseName = cleanVenueNameForSpeech(topPlace.name, LiveDetectedLanguage.EN)
             if (aiIntro.contains(spokenTopName, ignoreCase = true) || aiIntro.contains(baseName, ignoreCase = true)) {
                 return aiIntro
             }
             return when (language) {
                 LiveDetectedLanguage.EN -> {
-                    val d = dist?.let { " (about $it away)" } ?: ""
-                    "$aiIntro The closest spot is $spokenTopName$d — tap any card below to navigate."
+                    "$aiIntro The closest spot is $spokenTopName — tap any card below to navigate."
                 }
                 LiveDetectedLanguage.JA -> {
-                    val d = dist?.let { "（約$it）" } ?: ""
-                    "$aiIntro 一番近いのは${spokenTopName}${d}です。下のカードから地図で開けます。"
+                    "$aiIntro 一番近いのは${spokenTopName}です。下のカードから地図で開けます。"
                 }
                 LiveDetectedLanguage.KO -> {
-                    val d = dist?.let { " (약 $it)" } ?: ""
-                    "$aiIntro 가장 가까운 곳은 ${spokenTopName}${d}입니다. 아래 카드를 눌러 지도로 이동하세요."
+                    "$aiIntro 가장 가까운 곳은 ${spokenTopName}입니다. 아래 카드를 눌러 지도로 이동하세요."
                 }
                 else -> {
-                    val d = dist?.let { "（约$it）" } ?: ""
-                    "$aiIntro 最近的是${topPlace.name}$d，点击下方卡片即可直接导航。"
+                    "$aiIntro 最近的是${topPlace.name}，点击下方卡片即可直接导航。"
                 }
             }
         }
@@ -779,46 +799,35 @@ object AndroidLivePlaceService {
         return when (language) {
             LiveDetectedLanguage.EN -> {
                 val area = if (loc.isEmpty()) "nearby" else "around $loc"
-                val d = dist?.let { " (about $it away)" } ?: ""
-                "Found $count great spots $area. The closest one is $spokenTopName$d — tap any card below to open in maps."
+                "Found $count great spots $area. The closest one is $spokenTopName — tap any card below to open in maps."
             }
             LiveDetectedLanguage.JA -> {
                 val area = if (loc.isEmpty()) "近く" else "${loc}周辺"
-                val d = dist?.let { "（約$it）" } ?: ""
-                "${area}でおすすめを${count}件見つけました。一番近いのは${spokenTopName}${d}です。下のカードをタップして地図で開けます。"
+                "${area}でおすすめを${count}件見つけました。一番近いのは${spokenTopName}です。下のカードをタップして地図で開けます。"
             }
             LiveDetectedLanguage.KO -> {
                 val area = if (loc.isEmpty()) "근처" else "$loc 주변"
-                val d = dist?.let { " (약 $it)" } ?: ""
-                "${area}에서 ${count}곳을 찾았어요. 가장 가까운 곳은 ${spokenTopName}${d}입니다."
+                "${area}에서 ${count}곳을 찾았어요. 가장 가까운 곳은 ${spokenTopName}입니다."
             }
             else -> {
                 val area = if (loc.isEmpty()) "你附近" else "${loc}一带"
                 val cat = categoryLabel.ifBlank { "地点" }
-                val d = dist?.let { "（距你约$it）" } ?: ""
-                "为你找到${area}${count}个不错的${cat}，最近的是${topPlace.name}$d，点击下方卡片即可跳转高德或系统地图。"
+                "为你找到${area}${count}个不错的${cat}，最近的是${topPlace.name}，点击下方卡片即可跳转高德或系统地图。"
             }
         }
     }
 
-    private fun localizedDistanceHint(place: PlaceCardItem, language: LiveDetectedLanguage): String? {
-        val d = place.formattedDistance ?: return null
+    private fun defaultSummary(place: PlaceCardItem, language: LiveDetectedLanguage): String {
         return when (language) {
-            LiveDetectedLanguage.EN -> "$d away"
-            LiveDetectedLanguage.JA -> "距離 $d"
-            LiveDetectedLanguage.KO -> "거리 $d"
-            else -> "距你 $d"
+            LiveDetectedLanguage.EN -> "Popular spot nearby. Tap to open in maps."
+            LiveDetectedLanguage.JA -> "周辺のおすすめスポットです。タップして地図で開けます。"
+            LiveDetectedLanguage.KO -> "주변 추천 장소입니다."
+            else -> place.address.ifBlank { "附近热门好去处，点击可直接跳转地图导航。" }
         }
     }
 
-    private fun defaultSummary(place: PlaceCardItem, language: LiveDetectedLanguage): String {
-        val d = place.formattedDistance
-        return when (language) {
-            LiveDetectedLanguage.EN -> if (d != null) "Popular spot about $d away. Tap to open in maps." else "Popular spot nearby. Tap to open in maps."
-            LiveDetectedLanguage.JA -> if (d != null) "現在地から約${d}の人気スポットです。タップして地図で開けます。" else "周辺のおすすめスポットです。タップして地図で開けます。"
-            LiveDetectedLanguage.KO -> if (d != null) "약 ${d} 거리의 추천 장소입니다. 탭하여 지도로 이동하세요." else "주변 추천 장소입니다."
-            else -> place.address.ifBlank { "附近热门好去处，点击可直接跳转地图导航。" }
-        }
+    fun explicitArea(value: String?) = value?.trim()?.takeUnless {
+        it.lowercase(Locale.ROOT) in setOf("", "附近", "当前位置", "我附近", "这里", "nearby", "near me", "current location")
     }
 
     suspend fun searchRealPlaces(
@@ -827,36 +836,34 @@ object AndroidLivePlaceService {
         locationQuery: String?,
         fallbackCategory: String,
         maxCount: Int,
+        approvedPrivacy: LocationPrivacyLevel,
     ): List<PlaceCardItem> = withContext(Dispatchers.IO) {
-        var trimmedLoc = locationQuery?.trim().orEmpty()
-        val isKnownArea = LivePlaceQueryDetector.isKnownAreaName(trimmedLoc)
-        val userGps = fetchCurrentGpsLocation(context)
-        var centerLat: Double? = userGps?.latitude
-        var centerLon: Double? = userGps?.longitude
-
-        if (trimmedLoc.isNotEmpty() && trimmedLoc !in setOf("附近", "nearby", "near me")) {
-            val resolved = geocodeArea(trimmedLoc)
-            if (resolved != null) {
-                if (!isKnownArea && userGps != null) {
-                    val dist = MapNavigationUriBuilder.haversineMeters(userGps.latitude, userGps.longitude, resolved.first, resolved.second)
-                    if (dist > 150_000.0) {
-                        trimmedLoc = ""
-                    } else {
-                        centerLat = resolved.first
-                        centerLon = resolved.second
-                    }
-                } else {
-                    centerLat = resolved.first
-                    centerLon = resolved.second
-                }
+        val store = NativeCapabilitySettingsStore(context)
+        val settings = store.load()
+        if (!settings.locationAndWeather) return@withContext emptyList()
+        val explicit = explicitArea(locationQuery)
+        val hint = if (explicit == null) {
+            if (!settings.allowsDeviceLocation || settings.locationPrivacy != approvedPrivacy)
+                return@withContext emptyList()
+            resolveCurrentDeviceLocationHint(context, LiveDetectedLanguage.ZH, approvedPrivacy) ?: return@withContext emptyList()
+        } else null
+        fun allowed() = if (explicit != null) store.load().locationAndWeather
+            else locationStillAllowed(context, store, approvedPrivacy)
+        // 每次实际发送（含 OkHttp 自动重试）都复核。一旦撤权，整轮搜索作废。
+        var revoked = false
+        val searchHttp = http.newBuilder().addNetworkInterceptor { chain ->
+            if (!allowed()) {
+                revoked = true
+                throw java.net.ProtocolException("定位授权已变更")
             }
-        }
-
-        if (centerLat == null || centerLon == null) {
-            resolveIpCoord()?.let { (lat, lon) ->
-                centerLat = lat
-                centerLon = lon
-            }
+            chain.proceed(chain.request())
+        }.build()
+        val userGps = hint?.takeIf { settings.locationPrivacy == LocationPrivacyLevel.PRECISE }
+        val trimmedLoc = explicit ?: if (userGps == null) hint?.city.orEmpty() else ""
+        val (centerLat, centerLon) = when {
+            userGps != null -> userGps.latitude to userGps.longitude
+            trimmedLoc.isNotBlank() -> geocodeArea(searchHttp, trimmedLoc) ?: return@withContext emptyList()
+            else -> return@withContext emptyList()
         }
 
         val cleanQuery = query.trim()
@@ -887,24 +894,22 @@ object AndroidLivePlaceService {
         val spans = listOf(0.05, 0.18)
         for (span in spans) {
             for (term in terms) {
-                val hits = queryPhoton(term, centerLat, centerLon) + queryNominatim(term, centerLat, centerLon, span)
+                if (!allowed()) return@withContext emptyList()
+                val photon = queryPhoton(searchHttp, term, centerLat, centerLon)
+                if (revoked || !allowed()) return@withContext emptyList()
+                val hits = photon + queryNominatim(searchHttp, term, centerLat, centerLon, span)
+                if (revoked || !allowed()) return@withContext emptyList()
                 for (hit in hits) {
                     val key = "${hit.name.lowercase(Locale.ROOT)}::${(hit.latitude * 1000).toInt()}::${(hit.longitude * 1000).toInt()}"
                     if (!seen.add(key)) continue
                     val dist = if (userGps != null) {
                         MapNavigationUriBuilder.haversineMeters(userGps.latitude, userGps.longitude, hit.latitude, hit.longitude)
-                    } else if (centerLat != null && centerLon != null) {
-                        MapNavigationUriBuilder.haversineMeters(centerLat!!, centerLon!!, hit.latitude, hit.longitude)
                     } else null
                     // Ignore distant noise (>45km away) when doing a nearby search
                     if (trimmedLoc.isEmpty() && dist != null && dist > 45_000.0) continue
                     collected += hit.copy(
                         category = hit.category.ifBlank { fallbackCategory },
                         distanceMeters = dist,
-                        subtitleHint = dist?.let {
-                            if (it < 1000) "距你 ${((it / 10.0).roundToInt() * 10).coerceAtLeast(10)}m"
-                            else String.format(Locale.US, "距你 %.1fkm", it / 1000.0)
-                        },
                     )
                 }
                 if (collected.size >= maxCount * 2) break
@@ -917,7 +922,7 @@ object AndroidLivePlaceService {
             .take(maxCount)
     }
 
-    private fun geocodeArea(area: String): Pair<Double, Double>? {
+    private fun geocodeArea(http: OkHttpClient, area: String): Pair<Double, Double>? {
         val url = "https://nominatim.openstreetmap.org/search".toHttpUrl().newBuilder()
             .addQueryParameter("q", area)
             .addQueryParameter("format", "json")
@@ -936,18 +941,7 @@ object AndroidLivePlaceService {
         }.getOrNull()
     }
 
-    private fun resolveIpCoord(): Pair<Double, Double>? = runCatching {
-        val req = Request.Builder().url("https://ipwho.is/").get().build()
-        http.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return@use null
-            val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
-            val lat = obj["latitude"]?.jsonPrimitive?.doubleOrNull ?: return@use null
-            val lon = obj["longitude"]?.jsonPrimitive?.doubleOrNull ?: return@use null
-            lat to lon
-        }
-    }.getOrNull()
-
-    private fun queryPhoton(query: String, lat: Double?, lon: Double?): List<PlaceCardItem> = runCatching {
+    private fun queryPhoton(http: OkHttpClient, query: String, lat: Double?, lon: Double?): List<PlaceCardItem> = runCatching {
         val builder = "https://photon.komoot.io/api/".toHttpUrl().newBuilder()
             .addQueryParameter("q", query)
             .addQueryParameter("limit", "8")
@@ -987,7 +981,7 @@ object AndroidLivePlaceService {
         }
     }.getOrDefault(emptyList())
 
-    private fun queryNominatim(query: String, lat: Double?, lon: Double?, spanDeg: Double): List<PlaceCardItem> = runCatching {
+    private fun queryNominatim(http: OkHttpClient, query: String, lat: Double?, lon: Double?, spanDeg: Double): List<PlaceCardItem> = runCatching {
         val builder = "https://nominatim.openstreetmap.org/search".toHttpUrl().newBuilder()
             .addQueryParameter("q", query)
             .addQueryParameter("format", "jsonv2")
@@ -1070,15 +1064,14 @@ object AndroidLivePlaceService {
         chatClient: LocalChatClient,
     ): FlashEnrichment? {
         val listBlock = places.mapIndexed { idx, p ->
-            val dist = p.formattedDistance?.let { " ($it)" } ?: ""
-            "[$idx] ${p.name}$dist | ${p.address}"
+            "[$idx] ${p.name} | ${p.address}"
         }.joinToString("\n")
 
         val schemaExample = when (replyLanguage) {
-            LiveDetectedLanguage.JA -> """{"intro":"自然な日本語のひとこと（一番近いお店の名前を含む）","items":[{"i":0,"summary":"日本語で1〜2文の特徴紹介","tip":"距離や営業時間"}]}"""
-            LiveDetectedLanguage.EN -> """{"intro":"Natural 1-sentence intro in English mentioning the closest venue","items":[{"i":0,"summary":"1-2 crisp sentences in English","tip":"Distance or open hours"}]}"""
-            LiveDetectedLanguage.KO -> """{"intro":"가장 가까운 곳 이름을 포함한 자연스러운 한국어 한 문장","items":[{"i":0,"summary":"한국어로 1~2문장 특징 소개","tip":"거리 또는 영업시간"}]}"""
-            else -> """{"intro":"一句自然的中文口语开场（顺带点出最近的那家店名）","items":[{"i":0,"summary":"1-2句中文特色介绍","tip":"距离或营业提示"}]}"""
+            LiveDetectedLanguage.JA -> """{"intro":"自然な日本語のひとこと（一番近いお店の名前を含む）","items":[{"i":0,"summary":"日本語で1〜2文の特徴紹介","tip":"営業時間"}]}"""
+            LiveDetectedLanguage.EN -> """{"intro":"Natural 1-sentence intro in English mentioning the closest venue","items":[{"i":0,"summary":"1-2 crisp sentences in English","tip":"Opening hours"}]}"""
+            LiveDetectedLanguage.KO -> """{"intro":"가장 가까운 곳 이름을 포함한 자연스러운 한국어 한 문장","items":[{"i":0,"summary":"한국어로 1~2문장 특징 소개","tip":"영업시간"}]}"""
+            else -> """{"intro":"一句自然的中文口语开场（顺带点出最近的那家店名）","items":[{"i":0,"summary":"1-2句中文特色介绍","tip":"营业提示"}]}"""
         }
 
         val langName = when (replyLanguage) {

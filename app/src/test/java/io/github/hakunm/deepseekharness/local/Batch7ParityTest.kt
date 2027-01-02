@@ -135,10 +135,11 @@ class Batch7ParityTest {
     }
 
     @Test
-    fun readOnlyBlocksAllNetworkToolsAndSmartGatesSearchPlaces() {
+    fun restrictedModesBlockWebSearchButAllowPlaceQueries() {
         assertFalse(LocalPermission.ReadOnly.allows("http_get"))
         assertFalse(LocalPermission.ReadOnly.allows(LocalTaskScope.webSearchTool))
-        assertFalse(LocalPermission.ReadOnly.allows(LocalTaskScope.placesTool))
+        assertFalse(LocalPermission.WorkspaceWrite.allows(LocalTaskScope.webSearchTool))
+        assertTrue(LocalPermission.ReadOnly.allows(LocalTaskScope.placesTool))
         assertTrue(LocalPermission.Auto.allows(LocalTaskScope.webSearchTool))
         assertTrue(LocalPermission.Auto.allows(LocalTaskScope.placesTool))
 
@@ -155,7 +156,10 @@ class Batch7ParityTest {
             LocalTaskMode.Smart, LocalPermission.ReadOnly, true, false, placesReady = true,
         )
         assertFalse(LocalTaskScope.webSearchTool in smartReadOnly)
-        assertFalse(LocalTaskScope.placesTool in smartReadOnly)
+        assertFalse(LocalTaskScope.webSearchTool in LocalTaskScope.offered(
+            LocalTaskMode.Smart, LocalPermission.WorkspaceWrite, true, false, placesReady = true,
+        ))
+        assertTrue(LocalTaskScope.placesTool in smartReadOnly)
         assertTrue(LocalTaskScope.offered(LocalTaskMode.ChatOnly, LocalPermission.Full, true, true, placesReady = true).isEmpty())
     }
 

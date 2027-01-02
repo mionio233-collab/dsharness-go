@@ -14,6 +14,8 @@ object LocalTaskScope {
     const val webSearchTool = "web_search"
     const val placesTool = "search_places"
     const val systemActionTool = "phone_system_action"
+    val nativeTools = setOf(systemActionTool, "get_current_location", "get_weather", "get_device_status",
+        "read_calendar_events", "search_contacts", "read_clipboard", "write_clipboard")
     const val imageTool = "generate_image"
     const val musicTool = "generate_music"
     const val videoTool = "generate_video"
@@ -21,11 +23,14 @@ object LocalTaskScope {
     fun offered(mode: LocalTaskMode, permission: LocalPermission, toolProvider: Boolean,
                 phoneReady: Boolean, imageReady: Boolean = false, coordinateReady: Boolean = false,
                 musicReady: Boolean = false, videoReady: Boolean = false,
-                officeReady: Boolean = false, placesReady: Boolean = false): Set<String> {
+                officeReady: Boolean = false, placesReady: Boolean = false,
+                settings: NativeCapabilitySettings = NativeCapabilitySettings()): Set<String> {
         if (!toolProvider) return emptySet()
+        val native = nativeTools.filter { settings.allows(it) &&
+            !(it == "get_current_location" && settings.locationPrivacy == LocationPrivacyLevel.PRECISE && permission == LocalPermission.ReadOnly) }
         val candidates = when (mode) {
-            LocalTaskMode.Smart -> workspaceTools + "http_get" + webSearchTool + systemActionTool + if (phoneReady) phoneTools else emptySet()
-            LocalTaskMode.Phone -> setOf(systemActionTool) + if (phoneReady) phoneTools else emptySet()
+            LocalTaskMode.Smart -> workspaceTools + "http_get" + webSearchTool + native + if (phoneReady) phoneTools else emptySet()
+            LocalTaskMode.Phone -> native.toSet() + if (phoneReady) phoneTools else emptySet()
             LocalTaskMode.Workspace -> workspaceTools
             LocalTaskMode.ChatOnly -> emptySet()
         }
@@ -36,7 +41,7 @@ object LocalTaskScope {
                 imageTool.takeIf { imageReady },
                 musicTool.takeIf { musicReady },
                 videoTool.takeIf { videoReady },
-                placesTool.takeIf { placesReady },
+                placesTool.takeIf { placesReady && settings.locationAndWeather },
             )
             else withCoordinates
         val withOffice = if (officeReady && mode in setOf(LocalTaskMode.Smart, LocalTaskMode.Workspace))
@@ -54,9 +59,10 @@ object LocalTaskScope {
                    permission: LocalPermission, toolProvider: Boolean, phoneReady: Boolean,
                    imageReady: Boolean = false, coordinateReady: Boolean = false,
                    musicReady: Boolean = false, videoReady: Boolean = false,
-                   officeReady: Boolean = false, placesReady: Boolean = false): Boolean =
+                   officeReady: Boolean = false, placesReady: Boolean = false,
+                   settings: NativeCapabilitySettings = NativeCapabilitySettings()): Boolean =
         name in originallyOffered && name in offered(mode, permission, toolProvider, phoneReady, imageReady,
-            coordinateReady, musicReady, videoReady, officeReady, placesReady)
+            coordinateReady, musicReady, videoReady, officeReady, placesReady, settings)
 
     /** Old releases used the explicit global phone opt-in for every local request. */
     fun restore(saved: LocalTaskMode?, legacyPhoneConsent: Boolean): LocalTaskMode =

@@ -112,6 +112,7 @@ internal class AnthropicAssembler(private val progress: (LocalMessage) -> Unit) 
                         require(toolBlocks.size < 12) { "Too many tool calls" }
                         val id = block.str("id")
                         val name = block.str("name")
+                        require("input" !in block || block["input"] is JsonObject) { "工具参数必须是对象" }
                         val initInput = (block["input"] as? JsonObject)?.takeIf { it.isNotEmpty() }
                         toolBlocks[index] = ToolUsePart(id = id, name = name, initialInputObject = initInput)
                     }
@@ -173,6 +174,7 @@ internal class AnthropicAssembler(private val progress: (LocalMessage) -> Unit) 
                     require(toolIdx < 12) { "Too many tool calls" }
                     val id = block.str("id")
                     val name = block.str("name")
+                    require("input" !in block || block["input"] is JsonObject) { "工具参数必须是对象" }
                     val inputObj = block["input"] as? JsonObject ?: JsonObject(emptyMap())
                     toolBlocks[toolIdx++] = ToolUsePart(id = id, name = name, initialInputObject = inputObj)
                 }
