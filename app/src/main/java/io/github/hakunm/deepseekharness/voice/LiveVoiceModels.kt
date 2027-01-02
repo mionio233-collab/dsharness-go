@@ -14,8 +14,6 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.Executor
-import java.util.concurrent.Executors
 
 @Serializable
 enum class VoiceOrbPalette(val displayName: String, val colorsHex: List<Long>) {
@@ -501,89 +499,7 @@ object LiveVoiceEndpointPolicy {
         !audioStarted && !usedTool && startedAtMs - committedAtMs in 0L..MERGE_MS
 }
 
-@Serializable
-enum class VoiceEvent {
-    session_start, utterance_start, utterance_commit, long_utterance_cap, utterance_merged, pure_stop,
-    barge_in_echo_reject, barge_in_confirmed, tts_enqueue, tts_ready, tts_first_audio, playback_stop, stream_end, queue_drain,
-}
-
-@Serializable
-enum class VoiceReason { silence, max_duration, pure_stop, interrupted, completed, recognition_final, ratio, content_echo }
-
-@Serializable
-private data class VoiceDiagnostic(
-    val relMs: Long,
-    val turnSeq: Long,
-    val event: VoiceEvent,
-    val reason: VoiceReason? = null,
-    val charCount: Int? = null,
-    val utteranceMs: Long? = null,
-    val queueDepth: Int? = null,
-    val synthWaitMs: Long? = null,
-    val firstAudioMs: Long? = null,
-)
-
-class LiveVoiceDiagnosticsStore(cacheDir: File, private val disk: Executor = Executor { it.run() }) {
-    private val file = File(cacheDir, "live-voice-diagnostics.jsonl")
-    private val entries = ArrayDeque<VoiceDiagnostic>(500)
-    private var rewriteScheduled = false
-    private var start = System.nanoTime()
-
-    init {
-        // 只恢复通过强类型解码的条目，绝不原样导出缓存内容。
-        if (file.isFile) runCatching {
-            var lines = 0
-            file.forEachLine { line ->
-                lines++
-                runCatching { Json.decodeFromString<VoiceDiagnostic>(line) }.getOrNull()?.let(::add)
-            }
-            if (lines != entries.size) scheduleRewrite()
-        }
-    }
-
-    private fun add(entry: VoiceDiagnostic) {
-        if (entries.size == 500) entries.removeFirst()
-        entries.addLast(entry)
-    }
-
-    @Synchronized fun resetSessionClock() { start = System.nanoTime() }
-    @Synchronized fun entryCount() = entries.size
-    @Synchronized fun exportJsonl() = entries.joinToString("") { Json.encodeToString(it) + "\n" }
-
-    @Synchronized fun clear() {
-        entries.clear()
-        scheduleRewrite()
-    }
-
-    @Synchronized private fun scheduleRewrite() {
-        if (rewriteScheduled) return
-        rewriteScheduled = true
-        disk.execute {
-            val snapshot = synchronized(this) {
-                rewriteScheduled = false
-                entries.toList()
-            }
-            runCatching {
-                if (snapshot.isEmpty() && file.delete()) return@runCatching
-                file.writeText(snapshot.joinToString("") { Json.encodeToString(it) + "\n" })
-            }
-        }
-    }
-
-    @Synchronized fun record(
-        event: VoiceEvent, turnSeq: Long, reason: VoiceReason? = null, charCount: Int? = null,
-        utteranceMs: Long? = null, queueDepth: Int? = null, synthWaitMs: Long? = null, firstAudioMs: Long? = null,
-    ) {
-        val entry = VoiceDiagnostic((System.nanoTime() - start) / 1_000_000, turnSeq, event, reason,
-            charCount, utteranceMs, queueDepth, synthWaitMs, firstAudioMs)
-        add(entry)
-        // 写入与清空在同一串行队列执行，避免音频回调被磁盘阻塞。
-        if (entries.size == 500) scheduleRewrite()
-        else if (!rewriteScheduled) disk.execute {
-            runCatching { file.appendText(Json.encodeToString(entry) + "\n") }
-        }
-    }
-}
+enum class VoiceReason { silence, max_duration, recognition_final }
 
 @Serializable
 data class LiveVoiceSettings(
@@ -603,7 +519,6 @@ data class LiveVoiceSettings(
     val ttsModelId: String = "",
     val autoFallbackToSystemVoice: Boolean = true,
     val turnPace: VoiceTurnPace = VoiceTurnPace.STANDARD,
-    val diagnosticsEnabled: Boolean = false,
 ) {
     val allVoices: List<VoiceProfile>
         get() = customVoices + VoiceProfile.builtInPresets
@@ -863,7 +778,6 @@ class LiveVoiceSettingsStore private constructor(context: Context) {
     private val voicesDir = File(appContext.filesDir, "dsh_voices").apply { mkdirs() }
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
-    val diagnostics by lazy { LiveVoiceDiagnosticsStore(appContext.cacheDir, Executors.newSingleThreadExecutor()) }
     private val _state = MutableStateFlow(load())
     val state: StateFlow<LiveVoiceSettings> = _state.asStateFlow()
 

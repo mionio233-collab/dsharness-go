@@ -358,21 +358,6 @@ class AndroidLiveVoiceEngine(
     private var speechTimeout: Job? = null
     private var usedTool = false
     private var audioStarted = false
-    private var firstAudioRecorded = false
-    private var turnSeq = 0L
-    private var nextSeq = 0L
-    private var playbackSeq = 0L
-    private var queueDepth = 0
-    private val systemQueuedAt = mutableMapOf<String, Long>()
-
-    private fun record(
-        event: VoiceEvent, reason: VoiceReason? = null, charCount: Int? = null, utteranceMs: Long? = null,
-        queueDepth: Int? = null, synthWaitMs: Long? = null, firstAudioMs: Long? = null, seq: Long = turnSeq,
-    ) {
-        if (settingsStore.current.diagnosticsEnabled) {
-            settingsStore.diagnostics.record(event, seq, reason, charCount, utteranceMs, queueDepth, synthWaitMs, firstAudioMs)
-        }
-    }
 
     private fun clearMergeWindow() {
         lastUser = null
@@ -387,9 +372,11 @@ class AndroidLiveVoiceEngine(
         // 主线程放行等待者时可能立即追加新片段，先恢复被暂停的前缀。
         if (pausedSystemChunks.isNotEmpty() && !disposed && autoReadReplies && activeSpeakingTurnId != null && !audioStarted) {
             pausedSystemChunks.forEach {
-                enqueueTtsChunk(it.turnId, it.text, it.endCharOffset, it.lang, flush = false)
+                enqueueTtsChunk(it.turnId, it.text, it.endCharOffset, it.lang, flush = false, existingCompletion = it.completion)
             }
             pausedSystemChunks.clear()
+        } else {
+            discardPausedSystemChunks()
         }
         if (!disposed && !audioStarted) synchronized(playbackLock) {
             activeAudioTrack?.takeIf { it.playState == AudioTrack.PLAYSTATE_PAUSED }?.let { runCatching { it.play() } }
@@ -429,8 +416,6 @@ class AndroidLiveVoiceEngine(
         if (startedMs != null) return
         startedMs = onset
         resumeListeningJob?.cancel()
-        nextSeq++
-        record(VoiceEvent.utterance_start, seq = nextSeq)
         // 起声仅保留合并资格，等有效转写提交时再替换旧回复。
         if (watching) {
             watchTimeout?.cancel()
@@ -528,12 +513,19 @@ class AndroidLiveVoiceEngine(
     private fun discardRecognition() {
         startedMs = null
         interruptedInput = false
+        liveTranscript = ""
         clearMergeWindow()
-        if (audioStarted) {
-            startBargeInMonitorIfEligible(activeTurnGen)
-        } else {
-            phase = if (activeStreamJob?.isActive == true) LiveVoicePhase.THINKING else if (isMuted) LiveVoicePhase.MUTED else LiveVoicePhase.IDLE
-            if (!isMuted) scheduleResumeListening(220L)
+        when {
+            audioStarted -> {
+                phase = LiveVoicePhase.SPEAKING
+                startBargeInMonitorIfEligible(activeTurnGen)
+            }
+            activeStreamJob?.isActive == true -> phase = LiveVoicePhase.THINKING
+            isMuted -> phase = LiveVoicePhase.MUTED
+            else -> {
+                phase = LiveVoicePhase.IDLE
+                scheduleResumeListening(220L)
+            }
         }
     }
 
@@ -542,19 +534,9 @@ class AndroidLiveVoiceEngine(
         phase = LiveVoicePhase.SPEAKING
         if (audioStarted) return
         audioStarted = true
-        pausedSystemChunks.clear()
-        if (!firstAudioRecorded) {
-            firstAudioRecorded = true
-            record(VoiceEvent.tts_first_audio, firstAudioMs = SystemClock.elapsedRealtime() - submittedMs)
-        }
+        discardPausedSystemChunks()
         clearMergeWindow()
         if (startedMs == null) startBargeInMonitorIfEligible(activeTurnGen)
-    }
-
-    private fun playbackEnded(interrupted: Boolean = false) {
-        if (audioStarted) record(VoiceEvent.playback_stop, if (interrupted) VoiceReason.interrupted else VoiceReason.completed)
-        if (!interrupted) record(VoiceEvent.queue_drain, queueDepth = 0)
-        audioStarted = false
     }
 
     private var speechRecognizer: SpeechRecognizer? = null
@@ -653,7 +635,7 @@ class AndroidLiveVoiceEngine(
                     monitorRecorder = recorder
                 }
                 val frame = ShortArray(640) // 40ms @ 16kHz
-                val ringMaxFrames = 72 // 约 2.88 秒，保留内容门控解码期间的后续语音
+                val ringMaxFrames = 36 // 每帧 40 ms，插话最多回取 1.44 秒
                 val pcmRing = ArrayDeque<FloatArray>(ringMaxFrames + 1)
                 fun pushToRing(shorts: ShortArray, len: Int) {
                     val f = FloatArray(len) { shorts[it] / 32768f }
@@ -748,7 +730,7 @@ class AndroidLiveVoiceEngine(
                                 // Confirmed loudspeaker echo: restore volume smoothly & apply echo cooldown
                                 rampActivePlaybackVolume(from = 0.15f, to = 1.0f)
                                 noiseFloor = (noiseFloor + 0.025f).coerceAtMost(0.18f)
-                                withContext(Dispatchers.Main.immediate) { record(VoiceEvent.barge_in_echo_reject, VoiceReason.ratio) }
+                                runCatching { android.util.Log.d("DSH-LIVE", "降音后判为回声") }
                                 echoRejectCooldownUntilMs = SystemClock.elapsedRealtime() + 550L
                                 consecutiveHits = 0
                                 onsetRmsSamples.clear()
@@ -756,13 +738,10 @@ class AndroidLiveVoiceEngine(
                             }
 
                             // Stage 2: SenseVoice Content Gate (rejects AI voice / laughter / non-duckable TTS echo!)
-                            var contentConfirmed = true
+                            val assistantText = withContext(Dispatchers.Main.immediate) { activeEchoReference() }
                             var decodeFrames = 0
-                            if (senseVoiceInstalled) {
+                            val contentConfirmed = if (senseVoiceInstalled) {
                                 val snippet = snapshotRecentPcm(maxFrames = 24) // ~0.96s
-                                val assistantText = withContext(Dispatchers.Main.immediate) {
-                                    turns.lastOrNull { !it.isUser }?.fullText.orEmpty()
-                                }
                                 val decode = scope.async(Dispatchers.Default) {
                                     OnDeviceSenseVoiceRecognizer.transcribe(appContext, snippet)?.text?.trim().orEmpty()
                                 }
@@ -776,26 +755,24 @@ class AndroidLiveVoiceEngine(
                                     } else delay(20L)
                                 }
                                 val heard = decode.await()
-                                val newWords = LiveVoiceBargeInFilter.stripLeadingEcho(heard, assistantText)
-                                contentConfirmed = newWords.isNotEmpty() &&
-                                    LiveVoiceBargeInFilter.shouldTriggerBargeIn(newWords, assistantText)
-                            }
+                                LiveVoiceBargeInFilter.shouldTriggerBargeIn(heard, assistantText, playbackActive = true)
+                            } else true
 
                             if (contentConfirmed) {
                                 val initialAudio = if (senseVoiceInstalled) {
-                                    snapshotRecentPcm(maxFrames = (24 + decodeFrames).coerceAtMost(ringMaxFrames))
+                                    snapshotRecentPcm(maxFrames = (18 + decodeFrames).coerceAtMost(ringMaxFrames))
                                 } else null
                                 withContext(Dispatchers.Main.immediate) {
                                     if (!disposed && gen == activeTurnGen && phase == LiveVoicePhase.SPEAKING) {
-                                        record(VoiceEvent.barge_in_confirmed)
-                                        bargeInAndListen(initialAudio)
+                                        runCatching { android.util.Log.d("DSH-LIVE", "确认插话") }
+                                        bargeInAndListen(initialAudio, echoRefSnapshot = assistantText)
                                     }
                                 }
                                 break
                             } else {
                                 if (canDuck) rampActivePlaybackVolume(from = 0.15f, to = 1.0f)
                                 noiseFloor = (noiseFloor + 0.025f).coerceAtMost(0.18f)
-                                withContext(Dispatchers.Main.immediate) { record(VoiceEvent.barge_in_echo_reject, VoiceReason.content_echo) }
+                                runCatching { android.util.Log.d("DSH-LIVE", "插话内容判为回声") }
                                 echoRejectCooldownUntilMs = SystemClock.elapsedRealtime() + 600L
                                 consecutiveHits = 0
                                 onsetRmsSamples.clear()
@@ -847,9 +824,12 @@ class AndroidLiveVoiceEngine(
 
     private data class QueuedSystemChunk(
         val turnId: String, val endCharOffset: Int, val text: String, val lang: LiveDetectedLanguage,
+        val completion: CompletableDeferred<Unit>? = null,
     )
     private val pausedSystemChunks = mutableListOf<QueuedSystemChunk>()
     private val systemChunks = ConcurrentHashMap<String, QueuedSystemChunk>()
+    private val startedSystemUtteranceIds = ConcurrentHashMap.newKeySet<String>()
+    private val systemUtteranceCompletions = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private val pendingUtteranceIds = java.util.concurrent.ConcurrentLinkedQueue<String>()
     private var activeSpeakingTurnId: String? = null
     private var streamFinishedForSpeaking = true
@@ -858,9 +838,46 @@ class AndroidLiveVoiceEngine(
     private var sessionReplyLanguageOverride: LiveDetectedLanguage? = null
     private var disposed = false
 
-    // Barge-in leading-echo guard (mirrors iOS LiveVoiceExperienceView echoGuardText / echoGuardUntil)
-    private var echoGuardText: String = ""
-    private var echoGuardUntilMs: Long = 0L
+    private var echoGuardText = ""
+    private var echoGuardUntilMs = 0L
+    private var activePlayingChunkId: String? = null
+    private var activePlayingChunkText = ""
+    private var completedSpokenPrefix = ""
+
+    private fun completedEchoReference(): String = completedSpokenPrefix.ifBlank {
+        turns.lastOrNull { !it.isUser }?.let { it.visibleText.ifBlank { it.fullText } }.orEmpty()
+    }.trim().takeLast(160)
+
+    private fun activeEchoReference(): String = if (activePlayingChunkText.isNotEmpty()) {
+        completedSpokenPrefix.takeLast(80) + activePlayingChunkText
+    } else completedEchoReference()
+
+    private fun clearPlayingChunk() {
+        activePlayingChunkId = null
+        activePlayingChunkText = ""
+    }
+
+    private fun completePlayingChunk(chunkId: String, text: String) {
+        completedSpokenPrefix = (completedSpokenPrefix + text).takeLast(160)
+        if (activePlayingChunkId == chunkId) clearPlayingChunk()
+    }
+
+    private fun recordPostPlaybackEchoGuard() {
+        val finished = completedEchoReference()
+        if (finished.isNotEmpty()) {
+            echoGuardText = finished
+            echoGuardUntilMs = System.currentTimeMillis() + 3_500L
+        }
+    }
+
+    private fun finishPlayback() {
+        if (audioStarted || completedSpokenPrefix.isNotBlank()) recordPostPlaybackEchoGuard()
+        audioStarted = false
+        stopBargeInMonitor()
+        stopSpeakingPulse()
+        activeSpeakingTurnId = null
+        if (isMuted) phase = LiveVoicePhase.MUTED else scheduleResumeListening(450L)
+    }
 
     // Unified gapless 24kHz PCM playback pipeline (On-Device Kokoro / ZipVoice + Cloud Expressive TTS)
     private sealed interface StreamedAudioPayload {
@@ -901,45 +918,28 @@ class AndroidLiveVoiceEngine(
                     override fun onStart(utteranceId: String?) {
                         val id = utteranceId ?: return
                         mainHandler.post {
-                            if (disposed || !systemChunks.containsKey(id)) return@post
-                            systemQueuedAt.remove(id)?.let { queued ->
-                                record(VoiceEvent.tts_ready, queueDepth = pendingUtteranceIds.size,
-                                    synthWaitMs = SystemClock.elapsedRealtime() - queued)
-                            }
+                            if (disposed) return@post
+                            val chunk = systemChunks[id] ?: return@post
+                            startedSystemUtteranceIds.add(id)
+                            activePlayingChunkId = id
+                            activePlayingChunkText = chunk.text
                             audioBegan()
                             startSpeakingPulse()
-                            systemChunks[id]?.let { (turnId, targetEnd) ->
-                                animateRevealTo(turnId, targetEnd)
-                            }
+                            animateRevealTo(chunk.turnId, chunk.endCharOffset)
                         }
                     }
 
                     override fun onDone(utteranceId: String?) {
-                        val id = utteranceId ?: return
-                        mainHandler.post {
-                            if (disposed || !systemChunks.containsKey(id)) return@post
-                            systemQueuedAt.remove(id)
-                            systemChunks.remove(id)?.let { (turnId, targetEnd) ->
-                                snapRevealTo(turnId, targetEnd)
-                            }
-                            pendingUtteranceIds.remove(id)
-                            if (pendingUtteranceIds.isEmpty() && streamFinishedForSpeaking && cloudPlaybackJob?.isActive != true) {
-                                playbackEnded()
-                                stopBargeInMonitor()
-                                stopSpeakingPulse()
-                                activeSpeakingTurnId = null
-                                if (!isMuted && activeStreamJob?.isActive != true) {
-                                    scheduleResumeListening(420L)
-                                } else if (isMuted) {
-                                    phase = LiveVoicePhase.MUTED
-                                }
-                            }
-                        }
+                        finishSystemUtterance(utteranceId ?: return, succeeded = true)
                     }
 
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
-                        onDone(utteranceId)
+                        finishSystemUtterance(utteranceId ?: return, succeeded = false)
+                    }
+
+                    override fun onError(utteranceId: String?, errorCode: Int) {
+                        finishSystemUtterance(utteranceId ?: return, succeeded = false)
                     }
                 })
             }
@@ -974,8 +974,6 @@ class AndroidLiveVoiceEngine(
 
     fun startSession() {
         if (disposed) return
-        if (settingsStore.current.diagnosticsEnabled) settingsStore.diagnostics.resetSessionClock()
-        record(VoiceEvent.session_start)
         configureLiveAudioRouting()
         refreshActiveRoute()
         errorMessage = null
@@ -1007,12 +1005,15 @@ class AndroidLiveVoiceEngine(
     }
 
     /** Immediate user barge-in: records AI tail for echo stripping, stops active LLM + TTS, and opens mic cleanly. */
-    fun bargeInAndListen(initialAudio: FloatArray? = null) {
+    fun bargeInAndListen(initialAudio: FloatArray? = null, echoRefSnapshot: String? = null) {
         if (approval != null) return
-        val spokenSoFar = turns.lastOrNull { !it.isUser }?.visibleText?.trim().orEmpty()
-        if (audioStarted && spokenSoFar.isNotEmpty()) {
-            echoGuardText = spokenSoFar.takeLast(48)
+        val ref = echoRefSnapshot?.takeIf { it.isNotBlank() } ?: activeEchoReference()
+        if ((audioStarted || !echoRefSnapshot.isNullOrBlank()) && ref.isNotEmpty()) {
+            echoGuardText = ref
             echoGuardUntilMs = System.currentTimeMillis() + 8_000L
+        } else if (System.currentTimeMillis() >= echoGuardUntilMs) {
+            echoGuardText = ""
+            echoGuardUntilMs = 0L
         }
         interruptedInput = true
         cancelReply()
@@ -1102,8 +1103,6 @@ class AndroidLiveVoiceEngine(
                 rec.setRecognitionListener(object : RecognitionListener {
                     private var reason = VoiceReason.recognition_final
                     private var lastVoiceMs = 0L
-                    private var sawVoiceSignal = false
-                    private var endOfSpeechMs = 0L
                     private var endpoint: Job? = null
 
                     private fun finish(text: String) {
@@ -1112,13 +1111,7 @@ class AndroidLiveVoiceEngine(
                         speechTimeout?.cancel()
                         speechTimeout = null
                         if (text.isBlank()) discardRecognition()
-                        else submitUserUtterance(text, reason, startedMs?.let { start ->
-                            when {
-                                sawVoiceSignal && lastVoiceMs >= start -> lastVoiceMs - start
-                                endOfSpeechMs >= start -> endOfSpeechMs - start
-                                else -> SystemClock.elapsedRealtime() - start
-                            }
-                        })
+                        else submitUserUtterance(text, reason)
                     }
 
                     override fun onReadyForSpeech(params: Bundle?) {
@@ -1128,7 +1121,6 @@ class AndroidLiveVoiceEngine(
 
                     override fun onBeginningOfSpeech() {
                         if (id != recognitionId) return
-                        sawVoiceSignal = false
                         endpoint?.cancel()
                         endpoint = null
                         lastVoiceMs = SystemClock.elapsedRealtime()
@@ -1152,7 +1144,6 @@ class AndroidLiveVoiceEngine(
                         if (id != recognitionId) return
                         if (startedMs != null && rmsdB > 2f) {
                             lastVoiceMs = SystemClock.elapsedRealtime()
-                            sawVoiceSignal = true
                             if (endpoint == null) scheduleEndpointCheck()
                         }
                         val norm = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
@@ -1163,7 +1154,6 @@ class AndroidLiveVoiceEngine(
 
                     override fun onEndOfSpeech() {
                         if (id != recognitionId) return
-                        endOfSpeechMs = SystemClock.elapsedRealtime()
                         endpoint?.cancel()
                         speechTimeout?.cancel()
                         speechTimeout = null
@@ -1208,7 +1198,6 @@ class AndroidLiveVoiceEngine(
                         val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
                         if (partial.isEmpty() || partial == liveTranscript) return
                         lastVoiceMs = SystemClock.elapsedRealtime()
-                        sawVoiceSignal = true
                         onVoiceStart(lastVoiceMs)
                         ensureSpeechTimeout()
                         liveTranscript = partial
@@ -1343,19 +1332,32 @@ class AndroidLiveVoiceEngine(
         val now = SystemClock.elapsedRealtime()
         val fromVoice = reason != null
         val onset = if (fromVoice) startedMs else null
-        val seq = if (onset == null) ++nextSeq else nextSeq
         startedMs = null
         val continuation = fromVoice && onset != null && lastUser != null &&
             LiveVoiceEndpointPolicy.canMerge(submittedMs, onset, audioStarted, usedTool)
         val interrupted = (fromVoice && interruptedInput) || phase == LiveVoicePhase.SPEAKING
         interruptedInput = false
         var text = rawText.trim()
-        if (System.currentTimeMillis() < echoGuardUntilMs && echoGuardText.isNotEmpty()) {
-            text = LiveVoiceBargeInFilter.stripLeadingEcho(text, echoGuardText)
+        if (fromVoice && System.currentTimeMillis() < echoGuardUntilMs && echoGuardText.isNotEmpty()) {
+            val guardRef = echoGuardText
             echoGuardUntilMs = 0L
-            if (text.isEmpty()) record(VoiceEvent.barge_in_echo_reject)
+            echoGuardText = ""
+            fun dropEcho() {
+                runCatching { android.util.Log.d("DSH-LIVE", "丢弃整句识别回声") }
+                discardRecognition()
+            }
+
+            // 纯停和普通语句都先检查原句，纯停只按最近 80 字判断。
+            val pureStop = LiveVoiceBargeInFilter.isPureStopCommand(text)
+            if (LiveVoiceBargeInFilter.isLikelyAssistantEcho(text, guardRef)) return dropEcho()
+            if (!pureStop) {
+                text = LiveVoiceBargeInFilter.stripLeadingEcho(text, guardRef)
+                if (text.isBlank()) return dropEcho()
+                if (!LiveVoiceBargeInFilter.isPureStopCommand(text) &&
+                    LiveVoiceBargeInFilter.isLikelyAssistantEcho(text, guardRef)
+                ) return dropEcho()
+            }
         }
-        if (reason == VoiceReason.max_duration) record(VoiceEvent.long_utterance_cap, reason, utteranceMs = durationMs, seq = seq)
         if (text.isBlank() || (reason != null && text.none { it.isLetterOrDigit() })) {
             discardRecognition()
             return
@@ -1369,24 +1371,19 @@ class AndroidLiveVoiceEngine(
         errorMessage = null
         if (stop) {
             hintMessage = null
-            record(VoiceEvent.pure_stop, VoiceReason.pure_stop, seq = seq)
             if (!isMuted) startListening() else phase = LiveVoicePhase.MUTED
             return
         }
         val gen = activeTurnGen
         submittedMs = now
-        firstAudioRecorded = false
         usedTool = false
-        turnSeq = seq
         val user = previous?.continuedWith(spoken) ?: LiveVoiceTurn(isUser = true, fullText = spoken)
         text = user.fullText
         if (previous != null) {
             turns = turns.takeWhile { it.id != previous.id }
-            record(VoiceEvent.utterance_merged, charCount = text.length)
         }
         turns = (turns + user).takeLast(24)
         lastUser = if (fromVoice) user else null
-        record(VoiceEvent.utterance_commit, reason, spoken.length, durationMs)
 
         val userSpokenLang = LiveDetectedLanguage.detectFromTranscript(text, lastDetectedLanguage.bcp47)
         lastDetectedLanguage = userSpokenLang
@@ -1548,6 +1545,8 @@ class AndroidLiveVoiceEngine(
         )).takeLast(24)
 
         fun prepareSpeech() {
+            clearPlayingChunk()
+            completedSpokenPrefix = ""
             activeSpeakingTurnId = assistantTurnId.takeIf { autoReadReplies }
             streamFinishedForSpeaking = false
             if (useStreamPipeline && autoReadReplies) startCloudPlaybackLoop(gen, assistantTurnId)
@@ -1623,7 +1622,6 @@ class AndroidLiveVoiceEngine(
                     sources = sources,
                 )
             }
-            record(VoiceEvent.stream_end, charCount = finalClean.length)
             if (!reading()) {
                 streamFinishedForSpeaking = true
                 if (!isMuted) resumeListening() else phase = LiveVoicePhase.MUTED
@@ -1650,15 +1648,11 @@ class AndroidLiveVoiceEngine(
                 if (!enqueuedAny) {
                     snapRevealTo(assistantTurnId, finalClean.length)
                     activeSpeakingTurnId = null
-                    if (!isMuted) scheduleResumeListening(420L) else phase = LiveVoicePhase.MUTED
+                    if (!isMuted) scheduleResumeListening(450L) else phase = LiveVoicePhase.MUTED
                 }
             } else if (!enqueuedAny || !ttsReady || pendingUtteranceIds.isEmpty()) {
                 snapRevealTo(assistantTurnId, finalClean.length)
-                playbackEnded()
-                stopBargeInMonitor()
-                stopSpeakingPulse()
-                activeSpeakingTurnId = null
-                if (!isMuted) scheduleResumeListening(420L) else phase = LiveVoicePhase.MUTED
+                finishPlayback()
             }
         } catch (cancelled: CancellationException) {
             progressJob?.cancel()
@@ -1704,7 +1698,6 @@ class AndroidLiveVoiceEngine(
     }
 
     private fun startCloudPlaybackLoop(gen: Long, turnId: String) {
-        playbackSeq++
         stopCloudFlag.set(false)
         cloudPlaybackJob?.cancel()
         cloudQueueChannel?.close()
@@ -1712,6 +1705,7 @@ class AndroidLiveVoiceEngine(
         cloudQueueChannel = ch
         cloudPlaybackJob = scope.launch(Dispatchers.IO) {
             var track: AudioTrack? = null
+            var chunkSeq = 0L
             var trackSampleRate = 0
             try {
                 for (task in ch) {
@@ -1719,15 +1713,15 @@ class AndroidLiveVoiceEngine(
                     val synthResult = task.audioDeferred.await()
                     if (stopCloudFlag.get() || gen != activeTurnGen || disposed) break
 
+                    val chunkId = "stream-$gen-${++chunkSeq}"
                     val payload = synthResult.getOrNull()
                     if (payload is StreamedAudioPayload.RawPcm && payload.samples.isNotEmpty()) {
                         if (track == null || trackSampleRate != payload.sampleRate) {
                             track?.let { runCatching { it.stop(); it.release() } }
                             track = createStreamingTrack(payload.sampleRate, gen)
                             trackSampleRate = payload.sampleRate
-                            track?.let { startPcmPlayback(it, gen) }
                         }
-                        writePcmGaplessly(track, payload.samples, payload.sampleRate, gen, task.turnId, task.endOffset)
+                        writePcmGaplessly(track, payload.samples, payload.sampleRate, gen, task.turnId, task.endOffset, task.displayText, chunkId)
                         continue
                     }
 
@@ -1740,9 +1734,8 @@ class AndroidLiveVoiceEngine(
                                 track?.let { runCatching { it.stop(); it.release() } }
                                 track = createStreamingTrack(24_000, gen)
                                 trackSampleRate = 24_000
-                                track?.let { startPcmPlayback(it, gen) }
                             }
-                            writePcmGaplessly(track, pcm, 24_000, gen, task.turnId, task.endOffset)
+                            writePcmGaplessly(track, pcm, 24_000, gen, task.turnId, task.endOffset, task.displayText, chunkId)
                             continue
                         }
                     }
@@ -1752,7 +1745,7 @@ class AndroidLiveVoiceEngine(
                         track?.let { runCatching { it.stop(); it.release() } }
                         synchronized(playbackLock) { if (activeAudioTrack === track) activeAudioTrack = null }
                         track = null; trackSampleRate = 0
-                        playEncodedBytesSync(audio.bytes, gen, task.turnId, task.endOffset)
+                        playEncodedBytesSync(audio.bytes, gen, task.turnId, task.endOffset, task.displayText, chunkId)
                         continue
                     }
 
@@ -1769,16 +1762,17 @@ class AndroidLiveVoiceEngine(
                                 }
                             }
                         }
-                        withContext(Dispatchers.Main.immediate) {
-                            if (gen == activeTurnGen && !disposed) {
-                                awaitContinuation(gen)
-                                if (ttsReady) {
-                                    enqueueTtsChunk(task.turnId, task.displayText, task.endOffset, task.lang, flush = false)
-                                } else {
-                                    snapRevealTo(task.turnId, task.endOffset)
-                                }
+                        val fallbackDone = withContext(Dispatchers.Main.immediate) {
+                            if (gen != activeTurnGen || disposed) return@withContext null
+                            awaitContinuation(gen)
+                            if (ttsReady) {
+                                enqueueTtsChunk(task.turnId, task.displayText, task.endOffset, task.lang, flush = false)
+                            } else {
+                                snapRevealTo(task.turnId, task.endOffset)
+                                null
                             }
                         }
+                        fallbackDone?.await()
                     }
                 }
             } finally {
@@ -1804,23 +1798,16 @@ class AndroidLiveVoiceEngine(
                     }
                 }
                 withContext(Dispatchers.Main.immediate) {
-                    if (gen == activeTurnGen && !disposed && activeSpeakingTurnId == turnId && pendingUtteranceIds.isEmpty()) {
-                        playbackEnded()
-                        stopBargeInMonitor()
-                        updateAudioEnergy(0.16f, force = true)
-                        activeSpeakingTurnId = null
-                        if (!isMuted && activeStreamJob?.isActive != true) {
-                            scheduleResumeListening(420L)
-                        } else if (isMuted) {
-                            phase = LiveVoicePhase.MUTED
-                        }
+                    if (gen == activeTurnGen && !disposed && activeSpeakingTurnId == turnId &&
+                        pendingUtteranceIds.isEmpty() && pausedSystemChunks.isEmpty()
+                    ) {
+                        finishPlayback()
                     }
                 }
             }
         }
     }
 
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun enqueueStreamChunk(
         gen: Long,
         turnId: String,
@@ -1832,9 +1819,6 @@ class AndroidLiveVoiceEngine(
         onDeviceEngine: TtsEngineKind?,
     ) {
         val voice = settings.activeVoice
-        val pSeq = playbackSeq
-        val queuedAt = SystemClock.elapsedRealtime()
-        record(VoiceEvent.tts_enqueue, charCount = displayText.length, queueDepth = ++queueDepth)
         val synthesis = CoroutineScope(scope.coroutineContext + (cloudPlaybackJob ?: return))
         val deferred = if (onDeviceEngine != null) {
             synthesis.async(Dispatchers.IO) {
@@ -1868,17 +1852,6 @@ class AndroidLiveVoiceEngine(
                             lowLatency = true,
                         ),
                     )
-                }
-            }
-        }
-        deferred.invokeOnCompletion { cause ->
-            val wait = SystemClock.elapsedRealtime() - queuedAt
-            mainHandler.post {
-                if (pSeq == playbackSeq && gen == activeTurnGen && !disposed && activeSpeakingTurnId == turnId) {
-                    queueDepth = (queueDepth - 1).coerceAtLeast(0)
-                    if (cause == null && runCatching { deferred.getCompleted().isSuccess }.getOrDefault(false)) {
-                        record(VoiceEvent.tts_ready, queueDepth = queueDepth, synthWaitMs = wait)
-                    }
                 }
             }
         }
@@ -1919,8 +1892,10 @@ class AndroidLiveVoiceEngine(
     private suspend fun startPcmPlayback(track: AudioTrack, gen: Long) = withContext(Dispatchers.Main.immediate) {
         awaitContinuation(gen)
         synchronized(playbackLock) {
-            activeAudioTrack = track
-            track.play()
+            if (activeAudioTrack !== track) {
+                activeAudioTrack = track
+                track.play()
+            }
         }
     }
 
@@ -1931,9 +1906,14 @@ class AndroidLiveVoiceEngine(
         gen: Long,
         turnId: String,
         endOffset: Int,
+        displayText: String,
+        chunkId: String,
     ) {
         track ?: return
         val startOffset = withContext(Dispatchers.Main.immediate) {
+            startPcmPlayback(track, gen)
+            activePlayingChunkId = chunkId
+            activePlayingChunkText = displayText
             turns.firstOrNull { it.id == turnId }?.revealedLength ?: 0
         }
         val chunkFrames = (sampleRate / 20).coerceAtLeast(800) // 50ms chunks for smooth real-time energy & word reveal
@@ -1964,7 +1944,11 @@ class AndroidLiveVoiceEngine(
             }
         }
         withContext(Dispatchers.Main.immediate) {
-            if (gen == activeTurnGen && !disposed) snapRevealTo(turnId, endOffset)
+            if (gen == activeTurnGen && !disposed) {
+                if (pos > 0) completePlayingChunk(chunkId, displayText)
+                else if (activePlayingChunkId == chunkId) clearPlayingChunk()
+                snapRevealTo(turnId, endOffset)
+            }
         }
     }
 
@@ -1973,6 +1957,8 @@ class AndroidLiveVoiceEngine(
         gen: Long,
         turnId: String,
         endOffset: Int,
+        displayText: String = "",
+        chunkId: String = "stream-$gen-${UUID.randomUUID()}",
     ) {
         val tmp = File(appContext.cacheDir, "live-tts-${UUID.randomUUID()}.mp3")
         var mp: MediaPlayer? = null
@@ -1993,6 +1979,8 @@ class AndroidLiveVoiceEngine(
                 synchronized(playbackLock) {
                     if (stopCloudFlag.get()) throw CancellationException()
                     activeMediaPlayer = player
+                    activePlayingChunkId = chunkId
+                    activePlayingChunkText = displayText
                     player.start()
                 }
                 var began = false
@@ -2011,7 +1999,10 @@ class AndroidLiveVoiceEngine(
                     delay(25L)
                 }
                 stopSpeakingPulse()
-                if (gen == activeTurnGen && !disposed) snapRevealTo(turnId, endOffset)
+                if (gen == activeTurnGen && !disposed) {
+                    completePlayingChunk(chunkId, displayText)
+                    snapRevealTo(turnId, endOffset)
+                }
             }
         } catch (_: Exception) {
         } finally {
@@ -2027,15 +2018,52 @@ class AndroidLiveVoiceEngine(
         }
     }
 
+    private fun finishSystemUtterance(id: String, succeeded: Boolean) {
+        mainHandler.post {
+            val hadStarted = startedSystemUtteranceIds.remove(id)
+            val chunk = systemChunks.remove(id)
+            pendingUtteranceIds.remove(id)
+            val completion = systemUtteranceCompletions.remove(id)
+            try {
+                if (disposed || chunk == null) return@post
+                if (succeeded || hadStarted) {
+                    completePlayingChunk(id, chunk.text)
+                } else if (activePlayingChunkId == id) {
+                    clearPlayingChunk()
+                }
+                snapRevealTo(chunk.turnId, chunk.endCharOffset)
+                if (pendingUtteranceIds.isEmpty() && pausedSystemChunks.isEmpty() &&
+                    streamFinishedForSpeaking && cloudPlaybackJob?.isActive != true
+                ) {
+                    finishPlayback()
+                }
+            } finally {
+                completion?.complete(Unit)
+            }
+        }
+    }
+
     private fun clearSystemQueue() {
-        systemQueuedAt.clear()
         pendingUtteranceIds.clear()
         systemChunks.clear()
+        startedSystemUtteranceIds.clear()
+        systemUtteranceCompletions.values.forEach { it.complete(Unit) }
+        systemUtteranceCompletions.clear()
+    }
+
+    private fun discardPausedSystemChunks() {
+        pausedSystemChunks.forEach { it.completion?.complete(Unit) }
+        pausedSystemChunks.clear()
     }
 
     private fun pauseQueuedSystemTtsForContinuation() {
         if (audioStarted || pendingUtteranceIds.isEmpty()) return
-        pendingUtteranceIds.mapNotNullTo(pausedSystemChunks) { systemChunks[it] }
+        // 回退播放仍在等待原片段，先取走完成信号，避免清队列时提前放行下一段。
+        pendingUtteranceIds.mapNotNullTo(pausedSystemChunks) { id ->
+            val chunk = systemChunks[id] ?: return@mapNotNullTo null
+            if (activePlayingChunkId == id) clearPlayingChunk()
+            chunk.copy(completion = systemUtteranceCompletions.remove(id))
+        }
         clearSystemQueue()
         runCatching { tts?.stop() }
     }
@@ -2046,17 +2074,19 @@ class AndroidLiveVoiceEngine(
         endCharOffset: Int,
         lang: LiveDetectedLanguage,
         flush: Boolean,
-    ) {
-        val engine = tts ?: return
+        existingCompletion: CompletableDeferred<Unit>? = null,
+    ): CompletableDeferred<Unit>? {
+        val engine = tts
         val cleanChunk = LiveEmotionCue.stripCues(chunk)
-        if (!ttsReady || cleanChunk.isBlank()) return
+        if (engine == null || !ttsReady || cleanChunk.isBlank()) {
+            existingCompletion?.complete(Unit)
+            return null
+        }
         val settings = settingsStore.current
         val voice = settings.activeVoice
         val utteranceId = "live-${UUID.randomUUID().toString().take(8)}"
         systemChunks[utteranceId] = QueuedSystemChunk(turnId, endCharOffset, cleanChunk, lang)
         pendingUtteranceIds.add(utteranceId)
-        systemQueuedAt[utteranceId] = SystemClock.elapsedRealtime()
-        record(VoiceEvent.tts_enqueue, charCount = cleanChunk.length, queueDepth = pendingUtteranceIds.size)
         val effectiveLang = if (cleanChunk.trim().length >= 3) {
             LiveDetectedLanguage.detectFromTranscript(cleanChunk, lang.bcp47)
         } else lang
@@ -2064,18 +2094,26 @@ class AndroidLiveVoiceEngine(
             engine.language = effectiveLang.ttsLocale
             engine.setPitch(voice.pitch.coerceIn(0.65f, 1.4f))
             engine.setSpeechRate((settings.speechRate * voice.rateMultiplier).coerceIn(0.6f, 1.85f))
+            if (activePlayingChunkText.isEmpty()) {
+                activePlayingChunkId = utteranceId
+                activePlayingChunkText = cleanChunk
+            }
             engine.speak(cleanChunk, if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, utteranceId)
         }.getOrDefault(TextToSpeech.ERROR)
         if (status == TextToSpeech.ERROR) {
+            if (activePlayingChunkId == utteranceId) clearPlayingChunk()
             pendingUtteranceIds.remove(utteranceId)
-            systemQueuedAt.remove(utteranceId)
             systemChunks.remove(utteranceId)
             snapRevealTo(turnId, endCharOffset)
+            existingCompletion?.complete(Unit)
+            return null
         }
+        val done = existingCompletion ?: CompletableDeferred<Unit>()
+        systemUtteranceCompletions[utteranceId] = done
+        return done
     }
 
     private fun stopSpeakingOnly(markInterrupted: Boolean): Job? {
-        playbackSeq++
         val currentTurnId = activeSpeakingTurnId
         stopBargeInMonitor()
         stopCloudFlag.set(true)
@@ -2100,9 +2138,10 @@ class AndroidLiveVoiceEngine(
         } else null
         revealJob?.cancel()
         stopSpeakingPulse()
-        playbackEnded(interrupted = true)
-        queueDepth = 0
-        pausedSystemChunks.clear()
+        audioStarted = false
+        clearPlayingChunk()
+        completedSpokenPrefix = ""
+        discardPausedSystemChunks()
         clearSystemQueue()
         streamFinishedForSpeaking = true
         activeSpeakingTurnId = null

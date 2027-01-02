@@ -129,7 +129,6 @@ object LiveVoiceBargeInFilter {
     fun isPureStopCommand(raw: String): Boolean =
         raw.trim { it.isWhitespace() || it.category.name.endsWith("_PUNCTUATION") }.lowercase(Locale.ROOT) in stopCommands
 
-
     private val instantInterruptKeywords = setOf(
         "停", "等", "喂", "别", "换", "先", "打断", "停下", "等等", "不对", "不是", "好了", "够了", "闭嘴",
         "算了", "不用", "行了", "那个", "我想", "请问", "嗯", "别说", "暂停", "打住", "哈喽", "你好",
@@ -182,28 +181,190 @@ object LiveVoiceBargeInFilter {
         return if (normalizedSpeechTokens(rest).length >= 2 || isPureStopCommand(rest)) rest else trimmed
     }
 
-    fun shouldTriggerBargeIn(userPartial: String, assistantSpoken: String): Boolean {
-        val userNorm = normalizedSpeechTokens(userPartial)
-        if (userNorm.isEmpty()) return false
+    private val interruptCommands = setOf(
+        "停", "等", "别", "换", "打断", "停下", "等等", "等一下", "不对", "不是", "好了", "够了", "闭嘴",
+        "算了", "不用", "行了", "别说", "暂停", "打住", "stop", "wait", "hold", "pause", "no", "cancel",
+        "quiet", "待って", "止めて", "잠깐", "멈춰",
+    )
+
+    fun isInterruptCommand(text: String): Boolean =
+        isPureStopCommand(text) || normalizedSpeechTokens(text) in interruptCommands
+
+    private fun hasRecognizedSpeech(text: String) =
+        normalizedSpeechTokens(text).let { it.isNotEmpty() && it != "the" }
+
+    private val digits = "零一二三四五六七八九".withIndex().associate { it.value to it.index.toLong() } +
+        mapOf('〇' to 0L, '两' to 2L)
+    private val units = mapOf('十' to 10L, '百' to 100L, '千' to 1000L, '万' to 10000L)
+    private val numerals = Regex("[零〇一二两三四五六七八九十百千万]+")
+    private val controlTags = Regex("""<\|[^|]*\|>""")
+    private val temperatureUnit = Regex("℃|°c|摄氏度|℉|°f|华氏度")
+    private val percentage = Regex("""(\d+(?:\.\d+)?)%""")
+    private val decimalPoint = Regex("(?<=[0-9])点(?=[0-9])")
+    private val asciiRun = Regex("[a-z0-9]+")
+    private val whitespace = Regex("""\s+""")
+    // 延迟加载只暴露函数类型，避免无 Android 类的 JVM 在初始化过滤器时解析 ICU。
+    private val hanToLatin by lazy {
+        runCatching<(String) -> String> {
+            val converter = android.icu.text.Transliterator.getInstance("Han-Latin; NFD; [:Nonspacing Mark:] Remove; NFC")
+            converter::transliterate
+        }.getOrNull()
+    }
+
+    private fun decimalDigits(run: String): String {
+        fun literal() = buildString {
+            for (ch in run) append(digits[ch]?.toString() ?: ch.toString())
+        }
+        if (run.none { it in units }) return literal()
+
+        // 万前后各限一个四位节，节内单位严格递减，畸形串退回逐字转换。
+        var high = 0L
+        var section = 0L
+        var place = 10000L
+        var pending: Long? = null
+        var zero = false
+        for (ch in run) {
+            val digit = digits[ch]
+            if (digit != null) {
+                if (pending != null) return literal()
+                if (digit == 0L) {
+                    if (zero || high + section == 0L) return literal()
+                    zero = true
+                } else {
+                    pending = digit
+                }
+                continue
+            }
+            val unit = units.getValue(ch)
+            if (ch == '万') {
+                if (high != 0L || (zero && pending == null)) return literal()
+                high = (section + (pending ?: 0L)) * unit
+                if (high == 0L) return literal()
+                section = 0L
+            } else {
+                if (unit >= place || (pending == null && !(unit == 10L && section == 0L && !zero))) return literal()
+                section += (pending ?: 1L) * unit
+            }
+            place = unit
+            pending = null
+            zero = false
+        }
+        if (zero && pending == null) return literal()
+        // “一百五”省略十位单位，“一百零五”明确是个位。
+        return (high + section + (pending ?: 0L) * (if (zero) 1L else place / 10)).toString()
+    }
+
+    fun echoComparableTokens(text: String): String =
+        text.replace(controlTags, "").lowercase(Locale.ROOT)
+            .replace(temperatureUnit, "度")
+            .replace(percentage, "百分之$1")
+            .replace(numerals) { decimalDigits(it.value) }
+            .replace(decimalPoint, "")
+            .filter { it.isLetterOrDigit() }
+
+    fun phoneticSyllables(text: String): List<String> {
+        val comparable = echoComparableTokens(text)
+        if (comparable.none { it.code in 0x4E00..0x9FFF }) return emptyList()
+        val converter = hanToLatin ?: return emptyList()
+        // 分隔数字和拼音，避免“查一下”变成单个 cha1xia。
+        val spaced = comparable.replace(asciiRun) { " " + it.value + " " }
+        return converter(spaced).lowercase(Locale.ROOT).split(whitespace)
+            .map { token -> token.filter { it in 'a'..'z' || it in '0'..'9' } }
+            .filter { it.isNotEmpty() }
+    }
+
+    private fun isEchoedPureStop(userText: String, assistantSpoken: String): Boolean {
+        if (normalizedSpeechTokens(userText).length <= 1) return false
+        return echoComparableTokens(assistantSpoken).takeLast(80).contains(echoComparableTokens(userText))
+    }
+
+    private fun areSimilarSyllables(lhs: String, rhs: String): Boolean {
+        if (lhs == rhs) return true
+        val size = min(lhs.length, rhs.length)
+        if (size < 2) return false
+        if (lhs.startsWith(rhs) || rhs.startsWith(lhs)) return true
+        if (lhs.first() != rhs.first() || abs(lhs.length - rhs.length) > 1) return false
+        val difference = (0 until size).first { lhs[it] != rhs[it] }
+        val suffixLength = size - difference - if (lhs.length == rhs.length) 1 else 0
+        return lhs.takeLast(suffixLength) == rhs.takeLast(suffixLength)
+    }
+
+    private fun <T> pairOverlap(user: List<T>, assistant: List<T>): Double {
+        val pairs = assistant.zipWithNext().toHashSet()
+        return user.zipWithNext().count { it in pairs }.toDouble() / (user.size - 1)
+    }
+
+    private fun containsSublist(source: List<String>, target: List<String>) =
+        java.util.Collections.indexOfSubList(source, target) >= 0
+
+    fun isLikelyAssistantEcho(userText: String, assistantSpoken: String): Boolean {
+        val user = userText.trim()
+        if (!hasRecognizedSpeech(user)) return false
+        val aComp = echoComparableTokens(assistantSpoken)
+        if (aComp.length < 2) return false
+        if (isPureStopCommand(user)) return isEchoedPureStop(user, assistantSpoken)
+
+        // 先比整句，避免剥掉共同前缀后只剩单位或同音的“停”。
+        val fullUComp = echoComparableTokens(user)
+        if (fullUComp.length >= 2 && aComp.contains(fullUComp)) return true
+        val aSyl = phoneticSyllables(assistantSpoken)
+        val fullUSyl = phoneticSyllables(user)
+        if (fullUSyl.size >= 3 && containsSublist(aSyl, fullUSyl)) return true
+
+        val stripped = stripLeadingEcho(user, assistantSpoken)
+        if (!hasRecognizedSpeech(stripped)) return true
+        if (stripped != user && isPureStopCommand(stripped)) return isEchoedPureStop(stripped, assistantSpoken)
+
+        val target = LiveUtteranceSanitizer.recognizedInput(stripped, interrupted = true)
+        val uComp = echoComparableTokens(target)
+        if (uComp.length < 2) return false
+        if (aComp.contains(uComp)) return true
+        val uChars = uComp.toList()
+        val aChars = aComp.toList()
+        if (target != stripped) return uChars.size >= 4 && pairOverlap(uChars, aChars) >= 0.75
+
+        if (uChars.size == 3 && uChars[1].code >= 128) {
+            fun initial(ch: Char) = phoneticSyllables(ch.toString()).firstOrNull()?.firstOrNull()
+            val lead = initial(uChars[0])
+            if (lead != null && (1 until aChars.lastIndex).any { i ->
+                    aChars[i] == uChars[1] && aChars[i + 1] == uChars[2] && initial(aChars[i - 1]) == lead
+                }) return true
+        }
+        if (uChars.size >= 4 && pairOverlap(uChars, aChars) >= 0.65) return true
+        val uSyl = if (target == user) fullUSyl else phoneticSyllables(target)
+        if (uSyl.size >= 3 && containsSublist(aSyl, uSyl)) return true
+        if (uSyl.size >= 4 && pairOverlap(uSyl, aSyl) >= 0.65) return true
+        if (uSyl.size < 5 || aSyl.size < uSyl.size) return false
+        return (0..aSyl.size - uSyl.size).any { start ->
+            var exact = 0
+            for (offset in uSyl.indices) {
+                val lhs = uSyl[offset]
+                val rhs = aSyl[start + offset]
+                if (lhs == rhs) exact++ else if (!areSimilarSyllables(lhs, rhs)) return@any false
+            }
+            exact.toDouble() / uSyl.size >= 0.80
+        }
+    }
+
+    fun shouldTriggerBargeIn(userPartial: String, assistantSpoken: String, playbackActive: Boolean = false): Boolean {
+        if (!hasRecognizedSpeech(userPartial)) return false
+        if (isPureStopCommand(userPartial)) return !isEchoedPureStop(userPartial, assistantSpoken)
         val assistantNorm = normalizedSpeechTokens(assistantSpoken)
-        val recentAssistant = if (assistantNorm.length > 80) assistantNorm.takeLast(80) else assistantNorm
-        if (isPureStopCommand(userPartial)) return !(userNorm.length >= 2 && recentAssistant.contains(userNorm))
+        if (assistantNorm.isEmpty()) {
+            if (playbackActive) return isInterruptCommand(userPartial)
+            val uNorm = normalizedSpeechTokens(userPartial)
+            return uNorm in instantInterruptKeywords || uNorm.length >= 2
+        }
+        if (isLikelyAssistantEcho(userPartial, assistantSpoken)) return false
+        val newWords = stripLeadingEcho(userPartial, assistantSpoken)
+        if (!hasRecognizedSpeech(newWords)) return false
+        if (isPureStopCommand(newWords)) return !isEchoedPureStop(newWords, assistantSpoken)
+        val userNorm = normalizedSpeechTokens(newWords)
         if (userNorm in instantInterruptKeywords) {
-            if (recentAssistant.isNotEmpty() && recentAssistant.contains(userNorm) && userNorm.length <= 1) return false
-            return true
+            return !(userNorm.length <= 1 && assistantNorm.takeLast(80).contains(userNorm))
         }
         if (userNorm.length < 2) return false
-        if (assistantNorm.isEmpty()) return true
-        if (assistantNorm.contains(userNorm)) return false
-        if (userNorm.length >= 3) {
-            var matched = 0
-            val total = userNorm.length - 1
-            for (i in 0 until total) {
-                if (assistantNorm.contains(userNorm.substring(i, i + 2))) matched++
-            }
-            if (matched.toDouble() / total >= 0.65) return false
-        }
-        return true
+        return !isLikelyAssistantEcho(newWords, assistantSpoken)
     }
 }
 

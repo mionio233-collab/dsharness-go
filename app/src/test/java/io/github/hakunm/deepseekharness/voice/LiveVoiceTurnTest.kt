@@ -32,13 +32,12 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.*
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 
 private val unsupportedBodies = listOf(
     """{"error":{"param":"tools","code":"unknown_parameter","message":"Unknown field 'tools' in request schema"}}""",
@@ -57,13 +56,24 @@ private val unsupportedBodies = listOf(
     """{"error":{"message":"This parameter is unsupported","param":"tools","code":"unsupported_parameter"}}""",
 )
 
-class LiveVoiceTurnTest {
-    @get:Rule val cache = TemporaryFolder()
+private fun assertGenuineFollowUps() {
+    for ((heard, spoken) in listOf(
+        "去上海" to "今天上海多云", "北京明天天气" to "上海明天天气晴朗",
+        "停一下，上海明天天气怎么样" to "我来帮你查一下上海明天的天气",
+        "查南京天气" to "查北京天气", "去南京旅游" to "去北京旅游", "明天呢" to "明天多云",
+        "停一下" to "停一下" + "雨".repeat(81), "天气，停。" to "今天上海天气不错", "停" to "停一下",
+    )) {
+        assertFalse(heard, LiveVoiceBargeInFilter.isLikelyAssistantEcho(heard, spoken))
+        assertTrue(heard, LiveVoiceBargeInFilter.shouldTriggerBargeIn(heard, spoken))
+    }
+}
 
+class LiveVoiceTurnTest {
     @Test fun oldSettingsAndSemanticEndpoints() {
-        val settings = Json.decodeFromString<LiveVoiceSettings>("""{"playLiveChimes":false}""")
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val settings = json.decodeFromString<LiveVoiceSettings>("""{"playLiveChimes":false,"diagnosticsEnabled":true}""")
         assertFalse(settings.playLiveChimes)
-        assertFalse(settings.diagnosticsEnabled)
+        assertFalse("diagnosticsEnabled" in json.encodeToString(settings))
         assertEquals(VoiceTurnPace.STANDARD, settings.turnPace)
         assertEquals(900L, settings.turnPace.silenceMs)
         assertEquals(25, LiveVoiceEndpointPolicy.MAX_UTTERANCE_SECONDS)
@@ -253,58 +263,47 @@ class LiveVoiceTurnTest {
         }
     }
 
-    @Test fun diagnosticsCoalesceOverflowAndRespectClearWhileQueued() {
-        val queue = ArrayDeque<Runnable>()
-        val log = LiveVoiceDiagnosticsStore(cache.root) { queue.addLast(it) }
-        val file = cache.root.resolve("live-voice-diagnostics.jsonl")
-        repeat(499) { log.record(VoiceEvent.utterance_commit, it.toLong()) }
-        while (queue.isNotEmpty()) queue.removeFirst().run()
-        assertEquals(499, file.readLines().size)
-        repeat(120) { log.record(VoiceEvent.utterance_commit, 499L + it) }
-        assertEquals(1, queue.size)
-        queue.removeFirst().run()
-        assertEquals(500, file.readLines().size)
-        assertEquals(log.exportJsonl(), file.readText())
-        log.record(VoiceEvent.utterance_commit, 619)
-        log.clear()
-        log.record(VoiceEvent.utterance_commit, 620)
-        while (queue.isNotEmpty()) queue.removeFirst().run()
-        assertEquals(log.exportJsonl(), file.readText())
+    @Test fun comparableNumbersAndWeatherUnits() {
+        with(LiveVoiceBargeInFilter) {
+            for ((spoken, expected) in listOf(
+                "零〇一二两三四五六七八九" to "001223456789", "十" to "10", "十二" to "12",
+                "二十" to "20", "二十二" to "22", "一百" to "100", "一百零五" to "105", "一百五" to "150",
+                "两千零二十六" to "2026", "一万二千" to "12000", "两万" to "20000",
+                "万万万" to "万万万", "零十" to "0十", "一百二千" to "1百2千", "点心" to "点心",
+                "<|zh|><|NEUTRAL|>ABC三点五℉" to "abc35度", "22°F" to "22度", "22华氏度" to "22度",
+            )) assertEquals(spoken, expected, echoComparableTokens(spoken))
+        }
     }
 
-    @Test fun diagnosticsAreBoundedTypedAndClearable() {
-        val log = LiveVoiceDiagnosticsStore(cache.root)
-        log.resetSessionClock()
-        repeat(503) { log.record(VoiceEvent.utterance_commit, it.toLong(), VoiceReason.silence, 10, 900L, 2, 40L, 170L) }
-        assertEquals(500, log.entryCount())
-        val lines = log.exportJsonl().trimEnd().lines()
-        assertEquals(500, lines.size)
-        val allowed = setOf("relMs", "turnSeq", "event", "reason", "charCount", "utteranceMs", "queueDepth", "synthWaitMs", "firstAudioMs")
-        lines.forEachIndexed { i, line ->
-            val entry = Json.parseToJsonElement(line).jsonObject
-            assertEquals(allowed, entry.keys)
-            assertEquals((i + 3).toString(), entry.getValue("turnSeq").jsonPrimitive.content)
-            assertEquals("utterance_commit", entry.getValue("event").jsonPrimitive.content)
-            assertEquals("silence", entry.getValue("reason").jsonPrimitive.content)
-            assertTrue(entry.filterKeys { it !in setOf("event", "reason") }.values.all { !it.jsonPrimitive.isString })
+    @Test fun bothEchoGatesUseFullUtteranceAndRecentStops() {
+        with(LiveVoiceBargeInFilter) {
+            for ((heard, spoken) in listOf(
+                "今天气温二十二度" to "上海今天气温22°C，多云转晴", "气温22摄氏度" to "气温22℃",
+                "湿度百分之八十" to "湿度80%", "大约三点五公里" to "大约3.5公里",
+                "二零二六年" to "2026年", "一百零五" to "105", "一百五" to "150",
+                "一百五" to "150" + "雨".repeat(401), "停一下" to "请说停一下",
+            )) {
+                assertTrue(heard, isLikelyAssistantEcho(heard, spoken))
+                assertFalse(heard, shouldTriggerBargeIn(heard, spoken))
+            }
+            assertGenuineFollowUps()
         }
-        val disk = cache.root.resolve("live-voice-diagnostics.jsonl")
-        assertEquals(500, disk.readLines().size)
-        val resumed = LiveVoiceDiagnosticsStore(cache.root)
-        assertEquals(log.exportJsonl(), resumed.exportJsonl())
-        repeat(96) { resumed.record(VoiceEvent.utterance_commit, 503L + it) }
-        assertEquals(500, disk.readLines().size)
-        resumed.record(VoiceEvent.utterance_commit, 599L)
-        assertEquals(500, resumed.entryCount())
-        assertEquals(resumed.exportJsonl(), disk.readText())
-        disk.appendText("""{"event":"private","text":"not for export"}""")
-        val restored = LiveVoiceDiagnosticsStore(cache.root)
-        assertEquals(500, disk.readLines().size)
-        assertEquals(resumed.exportJsonl(), restored.exportJsonl())
-        restored.clear()
-        assertEquals(0, restored.entryCount())
-        assertEquals("", restored.exportJsonl())
-        assertFalse(disk.exists())
+    }
+
+    @Test fun missingReferenceOnlyAllowsInterruptCommandsDuringPlayback() {
+        with(LiveVoiceBargeInFilter) {
+            for (text in listOf("嗯", "那个", "请问", "你好", "hello", "hey", "今天下雨吗")) {
+                assertFalse(text, shouldTriggerBargeIn(text, "", playbackActive = true))
+                assertTrue(text, shouldTriggerBargeIn(text, ""))
+            }
+            for (text in listOf("停", "等一下", "stop talking", "待って", "멈춰")) {
+                assertTrue(text, shouldTriggerBargeIn(text, "", playbackActive = true))
+            }
+            for (text in listOf("The.", "…")) {
+                assertFalse(shouldTriggerBargeIn(text, "The"))
+                assertFalse(isLikelyAssistantEcho(text, "The"))
+            }
+        }
     }
 
     @Test fun slowPreviewKeepsListeningUntilTextOrDeadline() {
@@ -366,7 +365,7 @@ class LiveVoiceEngineTest {
     @Test fun pureStopIsLocalAndWeatherAppearsBeforeRouting() {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
         val settings = LiveVoiceSettingsStore.get(context)
-        settings.update { it.copy(playLiveChimes = false, diagnosticsEnabled = false) }
+        settings.update { it.copy(playLiveChimes = false) }
         val local = io.github.hakunm.deepseekharness.ui.LocalModeController(context)
         val engine = AndroidLiveVoiceEngine(context, local) { fail("不应提前申请定位") }
         try {
@@ -379,14 +378,10 @@ class LiveVoiceEngineTest {
             assertEquals(before.size + 1, engine.turns.size)
             assertEquals("上海明天天气怎么样", engine.turns.last().visibleText)
             assertTrue(engine.turns.last().isUser)
-            assertEquals(0, settings.diagnostics.entryCount())
-            settings.update { it.copy(diagnosticsEnabled = true) }
             engine.submitUserUtterance("Stop talking!")
             assertEquals(before.size + 1, engine.turns.size)
-            assertTrue(settings.diagnostics.exportJsonl().contains("pure_stop"))
         } finally {
             engine.dispose()
-            settings.diagnostics.clear()
         }
     }
 }
@@ -543,7 +538,7 @@ class LiveVoiceFlowTest {
         VoiceTestPlayer.position = 0
         VoiceTestPlayer.positionAtPause = 0
         VoiceTestPlayer.onPrepare = {}
-        settings.update { it.copy(playLiveChimes = false, diagnosticsEnabled = true) }
+        settings.update { it.copy(playLiveChimes = false) }
         local = io.github.hakunm.deepseekharness.ui.LocalModeController(context)
         engine = AndroidLiveVoiceEngine(context, local) { permission.request { launches++ } }
         engine.toggleAutoRead()
@@ -564,7 +559,6 @@ class LiveVoiceFlowTest {
         engine.dispose()
         AndroidLiveVoiceEngine.clearCloudBlock(TtsEngineKind.FISH_AUDIO)
         responses.offer(200 to answer)
-        settings.diagnostics.clear()
     }
 
     private fun until(expectError: Boolean = false, condition: () -> Boolean) {
@@ -683,6 +677,81 @@ class LiveVoiceFlowTest {
         assertNotNull(engine.errorMessage)
     }
 
+    @Test fun phoneticEchoesPreserveDigitBoundariesAndGenuineFollowUps() {
+        with(LiveVoiceBargeInFilter) {
+            assertEquals(listOf("bang", "nin", "cha", "1", "xia"), phoneticSyllables("帮您查一下"))
+            for ((heard, spoken) in listOf(
+                "多云转清" to "上海今天多云转晴", "帮您查一下" to "我可以帮你查一下",
+                "去餐停" to "去餐厅", "我太棒" to "哇，太棒了！",
+            )) {
+                assertTrue(heard, isLikelyAssistantEcho(heard, spoken))
+                assertFalse(heard, shouldTriggerBargeIn(heard, spoken, playbackActive = true))
+            }
+        }
+        assertGenuineFollowUps()
+    }
+
+    private fun assertSilentDrop(text: String) {
+        val before = engine.turns
+        val toasts = org.robolectric.shadows.ShadowToast.shownToastCount()
+        engine.submitUserUtterance(text, VoiceReason.recognition_final)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(before, engine.turns)
+        assertNull(job("activeStreamJob"))
+        assertTrue(requests.isEmpty())
+        assertNull(engine.errorMessage)
+        assertEquals(toasts, org.robolectric.shadows.ShadowToast.shownToastCount())
+        assertEquals("", engine.field("echoGuardText").get(engine))
+        assertEquals(0L, engine.field("echoGuardUntilMs").getLong(engine))
+    }
+
+    @Test fun bargeInKeepsFullChunkAndSnapshotAfterPlaybackEnds() {
+        val chunk = "150" + "雨".repeat(401)
+        engine.field("completedSpokenPrefix").set(engine, "前".repeat(120))
+        engine.field("activePlayingChunkText").set(engine, chunk)
+        beginPlayback()
+        engine.bargeInAndListen()
+        assertEquals("前".repeat(80) + chunk, engine.field("echoGuardText").get(engine))
+        assertSilentDrop("一百五")
+        engine.bargeInAndListen(echoRefSnapshot = "现在去餐厅")
+        assertSilentDrop("去餐停")
+        engine.bargeInAndListen(echoRefSnapshot = "你可以说停一下")
+        assertSilentDrop("停一下")
+        assertTrue(job("resumeListeningJob")?.isActive == true)
+    }
+
+    @Test
+    @org.robolectric.annotation.Config(shadows = [VoiceTestRecognizer::class])
+    fun playbackTailSurvivesLateTapAndReturnsQuietlyToListening() {
+        shadowOf(context).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        engine.field("completedSpokenPrefix").set(engine, "雨".repeat(170) + "气温22℃")
+        engine.javaClass.getDeclaredMethod("finishPlayback").apply { isAccessible = true }.invoke(engine)
+        val deadline = engine.field("echoGuardUntilMs").getLong(engine)
+        assertTrue(deadline > System.currentTimeMillis())
+        assertEquals(160, (engine.field("echoGuardText").get(engine) as String).length)
+        engine.bargeInAndListen()
+        assertEquals(deadline, engine.field("echoGuardUntilMs").getLong(engine))
+        assertSilentDrop("气温22摄氏度")
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(220, TimeUnit.MILLISECONDS)
+        VoiceTestRecognizer.listener.onReadyForSpeech(null)
+        assertEquals(LiveVoicePhase.LISTENING, engine.phase)
+    }
+
+    @Test fun typedInputBypassesGuardAndEchoDoesNotCancelItsRequest() {
+        engine.bargeInAndListen(echoRefSnapshot = "原问题")
+        engine.submitUserUtterance("原问题", reason = null)
+        assertEquals("原问题", engine.turns.single { it.isUser }.fullText)
+        request()
+        val original = requireNotNull(job("activeStreamJob"))
+        val before = engine.turns
+        engine.submitUserUtterance("原问题", VoiceReason.silence)
+        assertSame(original, job("activeStreamJob"))
+        assertTrue(original.isActive)
+        assertEquals(before, engine.turns)
+        assertEquals(LiveVoicePhase.THINKING, engine.phase)
+        finish()
+    }
+
     @Test fun stopPrefixSurvivesEchoUntilQuestionIsSubmitted() {
         val spoken = "今天不要忘记带伞"
         val heard = "不要说了，上海明天天气怎么样"
@@ -710,10 +779,8 @@ class LiveVoiceFlowTest {
             engine.field("echoGuardText").set(engine, spoken)
             engine.field("echoGuardUntilMs").setLong(engine, System.currentTimeMillis() + 8000)
             val before = engine.turns
-            settings.diagnostics.clear()
             engine.submitUserUtterance(heard, VoiceReason.silence)
             assertEquals(before, engine.turns)
-            assertTrue(settings.diagnostics.exportJsonl().contains("pure_stop"))
             assertNull(job("activeStreamJob"))
             assertTrue(requests.isEmpty())
         }
@@ -935,6 +1002,7 @@ class LiveVoiceFlowTest {
         }
         try {
             assertTrue(SenseVoiceModelManager.isInstalled(context))
+            engine.field("activePlayingChunkText").set(engine, "正在播报原回复")
             beginPlayback()
             until { cooled.count == 0L }
             shadowOf(android.os.Looper.getMainLooper()).idleFor(700, TimeUnit.MILLISECONDS)
@@ -1048,7 +1116,7 @@ class LiveVoiceFlowTest {
             listener.onEndOfSpeech()
             looper.idleFor(400, TimeUnit.MILLISECONDS)
             listener.onResults(transcript())
-            assertDuration(1800)
+            assertTrue(engine.turns.last { it.isUser }.fullText.endsWith("你好"))
             request()
             finish()
         }
@@ -1058,14 +1126,9 @@ class LiveVoiceFlowTest {
         putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("你好"))
     }
 
-    private fun assertDuration(ms: Long) {
-        val commit = settings.diagnostics.exportJsonl().lines().last { "utterance_commit" in it }
-        assertEquals(ms.toString(), Json.parseToJsonElement(commit).jsonObject["utteranceMs"].toString())
-    }
-
     @Test
     @org.robolectric.annotation.Config(shadows = [VoiceTestRecognizer::class])
-    fun systemAsrUsesLastRmsOrPartialForSilenceAndDuration() {
+    fun systemAsrUsesLastRmsOrPartialForSilence() {
         shadowOf(context).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
         val looper = shadowOf(android.os.Looper.getMainLooper())
         for (partial in listOf(false, true)) for ((pace, silence) in listOf(VoiceTurnPace.FAST to 650L, VoiceTurnPace.STANDARD to 900L, VoiceTurnPace.RELAXED to 1250L)) {
@@ -1084,7 +1147,7 @@ class LiveVoiceFlowTest {
             listener.onEndOfSpeech()
             looper.idleFor(400, TimeUnit.MILLISECONDS)
             listener.onResults(transcript())
-            assertDuration(300)
+            assertTrue(engine.turns.last { it.isUser }.fullText.endsWith("你好"))
             request()
             finish()
         }
@@ -1111,7 +1174,7 @@ class LiveVoiceFlowTest {
         listener.onEndOfSpeech()
         listener.onResults(transcript())
         assertNull(job("speechTimeout"))
-        assertTrue(settings.diagnostics.exportJsonl().lines().any { "utterance_commit" in it && "max_duration" in it })
+        assertEquals("你好", engine.turns.last { it.isUser }.fullText)
         request()
         finish()
     }
@@ -1318,8 +1381,61 @@ class LiveVoiceFlowTest {
 
     private fun queueSpeech(text: String = "原回复", endOffset: Int = text.length) {
         engine.javaClass.getDeclaredMethod("enqueueTtsChunk", String::class.java, String::class.java,
-            Integer.TYPE, LiveDetectedLanguage::class.java, java.lang.Boolean.TYPE).apply { isAccessible = true }
-            .invoke(engine, engine.turns.last().id, text, endOffset, LiveDetectedLanguage.ZH, false)
+            Integer.TYPE, LiveDetectedLanguage::class.java, java.lang.Boolean.TYPE, CompletableDeferred::class.java)
+            .apply { isAccessible = true }
+            .invoke(engine, engine.turns.last().id, text, endOffset, LiveDetectedLanguage.ZH, false, null)
+    }
+
+    private fun manualTtsCallbacks(systemOnly: Boolean = true): android.speech.tts.UtteranceProgressListener {
+        val tts = engine.field("tts").get(engine) as android.speech.tts.TextToSpeech
+        val shadow = if (systemOnly) enableSpeech() else shadowOf(tts).also {
+            it.onInitListener.onInit(android.speech.tts.TextToSpeech.SUCCESS)
+        }
+        val listener = requireNotNull(shadow.utteranceProgressListener)
+        tts.setOnUtteranceProgressListener(null)
+        return listener
+    }
+
+    private fun pendingSpeechIds() =
+        (engine.field("pendingUtteranceIds").get(engine) as Collection<*>).map { it as String }
+
+    @Test fun systemErrorBeforeFirstStartLeavesNoEchoGuard() {
+        val listener = manualTtsCallbacks()
+        engine.submitUserUtterance("原问题")
+        request()
+        finish()
+        listener.onError(pendingSpeechIds().single(), android.speech.tts.TextToSpeech.ERROR_SYNTHESIS)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertNull(engine.field("activePlayingChunkId").get(engine))
+        assertEquals("", engine.field("activePlayingChunkText").get(engine))
+        assertEquals("", engine.field("completedSpokenPrefix").get(engine))
+        assertEquals("", engine.field("echoGuardText").get(engine))
+        assertEquals(0L, engine.field("echoGuardUntilMs").getLong(engine))
+        assertNull(engine.field("activeSpeakingTurnId").get(engine))
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun systemErrorBeforeStartPreservesOnlyEarlierSpokenText() {
+        val listener = manualTtsCallbacks()
+        engine.submitUserUtterance("原问题")
+        request()
+        finish()
+        val first = pendingSpeechIds().single()
+        listener.onStart(first)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        val failed = "明天上海天气怎么样"
+        queueSpeech(failed)
+        assertEquals(first, engine.field("activePlayingChunkId").get(engine))
+        assertEquals("原回复", engine.field("activePlayingChunkText").get(engine))
+        val second = pendingSpeechIds().last()
+        listener.onDone(first)
+        listener.onError(second)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals("原回复", engine.field("completedSpokenPrefix").get(engine))
+        assertEquals("原回复", engine.field("echoGuardText").get(engine))
+        engine.submitUserUtterance(failed, VoiceReason.recognition_final)
+        assertTrue(request()["messages"]!!.jsonArray.last().toString().contains(failed))
+        finish()
     }
 
     @Test fun queuedSpeechStopsAndLateStartCannotReleaseWaitingTool() {
@@ -1351,6 +1467,7 @@ class LiveVoiceFlowTest {
         request()
         queueSpeech("第一句")
         queueSpeech("第二句", 6)
+        assertEquals("第一句", engine.field("activePlayingChunkText").get(engine))
         onset()
         val gate = job("continuationGate")!!
         assertTrue(tts.isStopped)
@@ -1398,8 +1515,9 @@ class LiveVoiceFlowTest {
         val writer = launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
             kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Unit> { continuation ->
                 engine.javaClass.getDeclaredMethod("writePcmGaplessly", AudioTrack::class.java, ShortArray::class.java,
-                    Integer.TYPE, java.lang.Long.TYPE, String::class.java, Integer.TYPE, kotlin.coroutines.Continuation::class.java)
-                    .apply { isAccessible = true }.invoke(engine, track, ShortArray(2400), 24000, gen, user.id, 0, continuation)
+                    Integer.TYPE, java.lang.Long.TYPE, String::class.java, Integer.TYPE, String::class.java,
+                    String::class.java, kotlin.coroutines.Continuation::class.java)
+                    .apply { isAccessible = true }.invoke(engine, track, ShortArray(2400), 24000, gen, user.id, 0, "原回复", "chunk-1", continuation)
             }
         }
         shadowOf(android.os.Looper.getMainLooper()).idleFor(160, TimeUnit.MILLISECONDS)
@@ -1669,11 +1787,6 @@ class LiveVoiceFlowTest {
         assertEquals(id, engine.turns.first().id)
         assertEquals("帮我查明天气温", engine.turns.first().visibleText)
         assertEquals(2, engine.turns.size)
-        val events = settings.diagnostics.exportJsonl().lines().filter { it.isNotBlank() }.map { Json.parseToJsonElement(it).jsonObject }
-        val seq = listOf("utterance_start", "long_utterance_cap", "utterance_commit").map { name ->
-            events.last { it["event"]!!.jsonPrimitive.content == name }["turnSeq"]
-        }
-        assertEquals(1, seq.distinct().size)
         onset()
         engine.submitUserUtterance("停一下，上海明天天气怎么样")
         assertEquals(listOf("帮我查明天气温", "上海明天天气怎么样"), engine.turns.filter { it.isUser }.map { it.visibleText })
@@ -1683,6 +1796,77 @@ class LiveVoiceFlowTest {
         VoiceTestCloud.calls.clear()
         settings.update { it.copy(ttsEngine = TtsEngineKind.FISH_AUDIO, ttsBaseUrl = "https://example.invalid", syncTextWithSpeech = false) }
         engine.toggleAutoRead()
+    }
+
+    @Test
+    @org.robolectric.annotation.Config(shadows = [VoiceTestCloud::class, VoiceTestTrack::class])
+    fun cloudPcmWaitsForSystemFallbackCompletion() = verifySystemFallback(resumeAfterNoise = false)
+
+    @Test
+    @org.robolectric.annotation.Config(shadows = [VoiceTestCloud::class, VoiceTestTrack::class])
+    fun cloudPcmWaitsForRequeuedSystemFallbackAfterNoise() = verifySystemFallback(resumeAfterNoise = true)
+
+    private fun verifySystemFallback(resumeAfterNoise: Boolean) {
+        enableCloud()
+        val listener = manualTtsCallbacks(systemOnly = false)
+        if (resumeAfterNoise) {
+            shadowOf(context).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+            engine.submitUserUtterance("原问题", reason = VoiceReason.silence)
+        } else {
+            engine.submitUserUtterance("原问题")
+        }
+        request()
+        val playback = requireNotNull(job("cloudPlaybackJob"))
+        engine.javaClass.declaredMethods.single { it.name == "enqueueStreamChunk" }.apply { isAccessible = true }
+            .invoke(engine, engine.field("activeTurnGen").getLong(engine), engine.turns.last().id,
+                "失败", "系统回退", 3, LiveDetectedLanguage.ZH, settings.current, null)
+        val first = requireNotNull(VoiceTestCloud.calls.poll(2, TimeUnit.SECONDS))
+        finish()
+        // 先让第二段合成完毕，再触发第一段失败，排除云端冷却和合成耗时的影响。
+        requireNotNull(VoiceTestCloud.calls.poll(2, TimeUnit.SECONDS)).countDown()
+        until { playback.children.count() == 1 }
+        first.countDown()
+        until { pendingSpeechIds().isNotEmpty() }
+        if (resumeAfterNoise) {
+            val original = pendingSpeechIds().single()
+            val completions = engine.field("systemUtteranceCompletions").get(engine) as Map<*, *>
+            val done = completions[original] as CompletableDeferred<*>
+            assertTrue(engine.field("watching").getBoolean(engine))
+            onset()
+            assertNotNull(job("continuationGate"))
+            assertTrue(pendingSpeechIds().isEmpty())
+            assertFalse(done.isCompleted)
+            assertEquals("", engine.field("activePlayingChunkText").get(engine))
+            cancelNoise()
+            assertNull(job("continuationGate"))
+            val resumed = pendingSpeechIds().single()
+            assertTrue(original != resumed)
+            assertSame(done, completions[resumed])
+            // 停止旧队列后迟到的回调不能放行下一段。
+            listener.onDone(original)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertFalse(done.isCompleted)
+            assertEquals("系统回退", engine.field("activePlayingChunkText").get(engine))
+            assertEquals("", engine.field("completedSpokenPrefix").get(engine))
+        }
+        val id = pendingSpeechIds().single()
+        listener.onStart(id)
+        until { engine.field("audioStarted").getBoolean(engine) }
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(250)
+        while (System.nanoTime() < deadline) {
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertNull(engine.field("activeAudioTrack").get(engine))
+            Thread.yield()
+        }
+        assertEquals(id, engine.field("activePlayingChunkId").get(engine))
+        assertEquals("系统回退", engine.field("activePlayingChunkText").get(engine))
+        assertEquals("", engine.field("completedSpokenPrefix").get(engine))
+        listener.onDone(id)
+        until { playback.isCompleted }
+        assertEquals("系统回退原回复", engine.field("completedSpokenPrefix").get(engine))
+        assertEquals("系统回退原回复", engine.field("echoGuardText").get(engine))
+        assertNull(engine.field("activePlayingChunkId").get(engine))
+        assertEquals("", engine.field("activePlayingChunkText").get(engine))
     }
 
     @Test
@@ -1710,7 +1894,8 @@ class LiveVoiceFlowTest {
         assertEquals(AudioTrack.PLAYSTATE_PLAYING, track.playState)
         until { playback.isCompleted }
         assertNull(currentTrack())
-        assertEquals(1, settings.diagnostics.exportJsonl().lines().count { "tts_ready" in it })
+        assertEquals("原回复", engine.field("echoGuardText").get(engine))
+        assertTrue(engine.field("echoGuardUntilMs").getLong(engine) > System.currentTimeMillis())
     }
 
     @Test
@@ -1734,18 +1919,18 @@ class LiveVoiceFlowTest {
         responses.put(200 to answer.replace("原回复", "失败"))
         until { VoiceTestCloud.calls.isNotEmpty() }
         val fresh = VoiceTestCloud.calls.remove()
-        fun depth() = engine.field("queueDepth").getInt(engine)
+        val current = requireNotNull(job("cloudPlaybackJob"))
         assertEquals(id, engine.field("activeSpeakingTurnId").get(engine))
-        assertEquals(1, depth())
+        assertTrue(current.isActive)
         oldCall.countDown()
         until { old.isCompleted }
         shadowOf(android.os.Looper.getMainLooper()).idle()
-        assertEquals(1, depth())
+        assertTrue(current.isActive)
         fresh.countDown()
         until { job("cloudPlaybackJob")!!.isCompleted }
         shadowOf(android.os.Looper.getMainLooper()).idle()
-        assertEquals(0, depth())
-        assertFalse(settings.diagnostics.exportJsonl().contains("tts_ready"))
+        assertTrue(current.isCompleted)
+        assertFalse("旧回复" in (engine.field("completedSpokenPrefix").get(engine) as String))
     }
 
     @Test fun approvalCancelsHttpWithoutWaitingForBlockedSynthesis() = runBlocking {
@@ -1821,7 +2006,7 @@ class LiveVoiceFlowTest {
         assertEquals("原回复", tts.lastSpokenText)
     }
 
-    @Test fun automaticApprovalPreservesOtherChatAndFirstAudioCount() {
+    @Test fun automaticApprovalPreservesOtherChatAndResetsPlayback() {
         enableSpeech()
         local.updatePermission(io.github.hakunm.deepseekharness.ui.LocalPermission.WorkspaceWrite)
         val other = "background-task"
@@ -1840,12 +2025,12 @@ class LiveVoiceFlowTest {
             request()
             finish()
             beginPlayback()
-            fun firstAudioCount() = settings.diagnostics.exportJsonl().lines().count { "tts_first_audio" in it }
-            assertEquals(1, firstAudioCount())
+            assertTrue(engine.field("audioStarted").getBoolean(engine))
             engine.submitUserUtterance("再查一次")
             request()
+            assertFalse(engine.field("audioStarted").getBoolean(engine))
             beginPlayback()
-            assertEquals(2, firstAudioCount())
+            assertTrue(engine.field("audioStarted").getBoolean(engine))
         } finally {
             ChatExecution.cancel(other)
         }
