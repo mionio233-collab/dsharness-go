@@ -194,7 +194,7 @@ public enum LiveWeatherQueryDetector {
         "今天", "今日", "明天", "明日", "后天", "昨天", "现在", "目前", "这会儿", "最近", "未来", "本周", "周末",
         "上午", "下午", "晚上", "今晚", "明早", "白天", "夜间",
         "春天", "夏天", "秋天", "冬天", "春季", "夏季", "秋季", "冬季",
-        "本地", "当地", "这里", "这边", "那里", "外面", "室外", "全国", "附近",
+        "本地", "当地", "这里", "这边", "那里", "外面", "室外", "全国", "附近", "我这里", "我这边", "我所在的位置",
         "什么", "怎么", "怎样", "如何", "哪里", "哪个", "为什么", "一下", "一点",
         "天气", "天氣", "气温", "氣溫", "温度", "溫度", "下雨", "下雪", "刮风",
         "请问", "帮我", "给我", "告诉", "问的", "问的是", "查一下", "看看", "还给我",
@@ -247,6 +247,7 @@ public enum LiveWeatherQueryDetector {
             ]
             for m in matches where m.numberOfRanges >= 2 {
                 var cand = ns.substring(with: m.range(at: 1))
+                if cand.hasSuffix("的") { cand.removeLast() }
                 var changed = true
                 while changed {
                     changed = false
@@ -290,11 +291,19 @@ public struct LiveWeatherService: Sendable {
         public let city: String
         public let region: String
 
-        public init(latitude: Double, longitude: Double, city: String, region: String) {
+        public let district: String?
+        public let street: String?
+        public let country: String?
+
+        public init(latitude: Double, longitude: Double, city: String, region: String,
+                    district: String? = nil, street: String? = nil, country: String? = nil) {
             self.latitude = latitude
             self.longitude = longitude
             self.city = city
             self.region = region
+            self.district = district
+            self.street = street
+            self.country = country
         }
     }
 
@@ -322,7 +331,7 @@ public struct LiveWeatherService: Sendable {
             throw CLError(.denied)
         }
         guard let mark, let location = mark.location, let zone = mark.timeZone else { throw CLError(.geocodeFoundNoResult) }
-        let coords = (city: mark.locality ?? mark.name ?? cityQuery ?? "", region: mark.administrativeArea ?? "")
+        let coords = (city: mark.locality ?? cityQuery ?? deviceLocation?.city ?? mark.administrativeArea ?? "", region: mark.administrativeArea ?? "")
         let service = WeatherService.shared
         let (current, hourly, daily) = try await service.weather(for: location, including: .current, .hourly, .daily)
         let attribution = try await service.attribution

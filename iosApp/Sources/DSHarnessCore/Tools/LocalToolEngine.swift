@@ -9,6 +9,199 @@ import ImageIO
 import Compression
 #endif
 
+public enum LocationPrivacyLevel: String, Codable, Sendable, Equatable {
+    case off, city, precise
+}
+
+public enum NativeToolCapability: String, Codable, Sendable, Equatable {
+    case locationAndWeather, deviceStatus, calendarAndReminders, systemActions, contacts, clipboard
+    // 预留 .health，待单独审核。
+}
+
+public enum NativeSystemAction: String, Codable, Sendable, CaseIterable {
+    case event = "create_calendar_event"
+    case reminder = "create_reminder"
+    case navigate = "navigate_maps"
+    case share = "share_text"
+    case shortcut = "run_shortcut"
+
+    public var capability: NativeToolCapability {
+        switch self {
+        case .event, .reminder: .calendarAndReminders
+        case .navigate, .share, .shortcut: .systemActions
+        }
+    }
+}
+
+public struct NativeCapabilitySettings: Codable, Sendable, Equatable {
+    public var locationAndWeather = true
+    public var locationPrivacy: LocationPrivacyLevel = .city
+    public var deviceStatus = true
+    public var calendarAndReminders = true
+    public var systemActions = true
+    public var contacts = false
+    public var clipboard = false
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        locationAndWeather = try c.decodeIfPresent(Bool.self, forKey: .locationAndWeather) ?? locationAndWeather
+        locationPrivacy = try c.decodeIfPresent(LocationPrivacyLevel.self, forKey: .locationPrivacy) ?? locationPrivacy
+        deviceStatus = try c.decodeIfPresent(Bool.self, forKey: .deviceStatus) ?? deviceStatus
+        calendarAndReminders = try c.decodeIfPresent(Bool.self, forKey: .calendarAndReminders) ?? calendarAndReminders
+        systemActions = try c.decodeIfPresent(Bool.self, forKey: .systemActions) ?? systemActions
+        contacts = try c.decodeIfPresent(Bool.self, forKey: .contacts) ?? contacts
+        clipboard = try c.decodeIfPresent(Bool.self, forKey: .clipboard) ?? clipboard
+    }
+
+    public var deviceLocationPrivacy: LocationPrivacyLevel { locationAndWeather ? locationPrivacy : .off }
+    public var allowsDeviceLocation: Bool { deviceLocationPrivacy != .off }
+
+    public struct LocationPayload: Codable, Sendable, Equatable {
+        public let country: String?
+        public let region: String
+        public let city: String
+        public let district: String?
+        public let street: String?
+        public let latitude: Double?
+        public let longitude: Double?
+    }
+
+    public func redactedLocationPayload(_ hint: LiveWeatherService.DeviceLocationHint) -> LocationPayload? {
+        guard allowsDeviceLocation else { return nil }
+        let precise = locationPrivacy == .precise
+        return LocationPayload(country: hint.country, region: hint.region, city: hint.city, district: hint.district,
+                               street: precise ? hint.street : nil, latitude: precise ? hint.latitude : nil,
+                               longitude: precise ? hint.longitude : nil)
+    }
+
+    public func enabledActions(allowNavigation: Bool) -> [NativeSystemAction] {
+        NativeSystemAction.allCases.filter { action in
+            if action == .navigate && !allowNavigation { return false }
+            return action.capability == .calendarAndReminders ? calendarAndReminders : systemActions
+        }
+    }
+
+    public func allows(_ tool: NativeTool, mode: ChatTaskMode, allowWrite: Bool) -> Bool {
+        switch tool {
+        case .places: return locationAndWeather
+        case .location: return mode != .workspace && allowsDeviceLocation
+        case .weather: return mode != .workspace && locationAndWeather
+        case .status: return mode != .workspace && deviceStatus
+        case .events, .reminders: return mode.allowsSystemActions && calendarAndReminders
+        case .contacts: return mode.allowsSystemActions && contacts
+        case .readClipboard: return mode.allowsSystemActions && clipboard
+        case .writeClipboard: return mode.allowsSystemActions && clipboard && allowWrite
+        case .action: return mode.allowsSystemActions && (calendarAndReminders || systemActions)
+        }
+    }
+}
+
+public enum NativeTool: String, Sendable, Codable, CaseIterable {
+    case location = "get_current_location"
+    case weather = "get_weather"
+    case places = "search_places"
+    case status = "get_device_status"
+    case events = "read_calendar_events"
+    case reminders = "read_reminders"
+    case contacts = "search_contacts"
+    case readClipboard = "read_clipboard"
+    case writeClipboard = "write_clipboard"
+    case action = "ios_system_action"
+}
+
+/// 仅在模型调用边界解析 JSON，审批和执行共用同一份已校验参数。
+public enum ParsedNativeToolArgs: Sendable {
+    case location, status, readClipboard
+    case weather(city: String?, tomorrow: Bool)
+    case events(start: Date, end: Date)
+    case reminders(includeCompleted: Bool)
+    case contacts(query: String)
+    case writeClipboard(text: String)
+    case action(NativeSystemAction, title: String, notes: String, date: Date?)
+    case places(query: String, location: String?, category: String)
+
+    private struct NativeArguments: Decodable {
+        let city: String?
+        enum Day: String, Decodable { case today, tomorrow }
+        let day: Day?
+        let startIso: Date?
+        let endIso: Date?
+        let daysAhead: Int?
+        let includeCompleted: Bool?
+        let query: String?
+        let text: String?
+        let location: String?
+        let category: String?
+        let action: NativeSystemAction?
+        let title: String?
+        let isoDate: Date?
+        let notes: String?
+    }
+
+    private struct InvalidArguments: LocalizedError {
+        let errorDescription: String?
+        init(_ message: String) { errorDescription = message }
+    }
+
+    public init(tool: NativeTool, json: String) throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        decoder.dateDecodingStrategy = .iso8601
+        // decodeIfPresent 会合并缺省和 null，只有缺省参数可以使用默认值。
+        let data = Data(json.utf8)
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              !object.values.contains(where: { $0 is NSNull }),
+              let args = try? decoder.decode(NativeArguments.self, from: data) else {
+            throw InvalidArguments("工具参数无效，请检查 JSON 对象、字段类型、动作名称、ISO 日期和天气日期。")
+        }
+        func trimmed(_ value: String?) -> String? {
+            guard let text = value?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+            return text
+        }
+        switch tool {
+        case .location: self = .location
+        case .status: self = .status
+        case .readClipboard: self = .readClipboard
+        case .weather: self = .weather(city: trimmed(args.city), tomorrow: args.day == .tomorrow)
+        case .reminders: self = .reminders(includeCompleted: args.includeCompleted ?? false)
+        case .events:
+            let start = args.startIso ?? Date()
+            let days = args.daysAhead ?? 7
+            guard days > 0, let end = args.endIso ?? Calendar.current.date(byAdding: .day, value: days, to: start),
+                  end > start else { throw InvalidArguments("请提供有效的日程起止时间或正整数 days_ahead。") }
+            self = .events(start: start, end: end)
+        case .contacts:
+            guard let query = trimmed(args.query), query.rangeOfCharacter(from: .alphanumerics) != nil else {
+                throw InvalidArguments("请在 query 中提供具体联系人姓名关键字。")
+            }
+            self = .contacts(query: query)
+        case .writeClipboard:
+            guard let text = args.text, trimmed(text) != nil else { throw InvalidArguments("缺少非空剪贴板文本 text。") }
+            self = .writeClipboard(text: text)
+        case .action:
+            guard let action = args.action, let title = trimmed(args.title) else {
+                throw InvalidArguments("缺少有效的 action 与非空 title。")
+            }
+            self = .action(action, title: title, notes: args.notes ?? "", date: args.isoDate)
+        case .places:
+            guard let query = trimmed(args.query) else { throw InvalidArguments("请提供非空地点关键词 query。") }
+            self = .places(query: query, location: LivePlaceQueryDetector.explicitArea(args.location), category: trimmed(args.category) ?? "")
+        }
+    }
+}
+
+/// 工具提供方只声明能力与执行入口，权限检查由调用端统一完成。
+public protocol AgentToolProvider: Sendable {
+    associatedtype Descriptor: Sendable
+    associatedtype Result: Sendable
+
+    var providerId: String { get }
+    var descriptors: [Descriptor] { get }
+    func execute(_ call: ToolCallPayload) async throws -> Result
+}
+
 public struct ToolCallRecord: Identifiable, Codable, Sendable, Equatable {
     public let id: String
     public let name: String
@@ -219,19 +412,17 @@ public struct LocalSandboxToolEngine: Sendable {
         return resolved.standardizedFileURL
     }
 
-    /// Strict allowlist of non-mutating, read-only local tools. Every other tool modifies local files,
-    /// writes generated deliverables, performs external network calls, or invokes iOS system actions.
+    /// 普通查询免询问，网络限制另行判断。隐私读取和变更均不列入此集合。
     public static let readOnlyToolNames: Set<String> = [
         "list_files",
         "read_file",
         "search_files",
-        "search_places",
         "web_search",
+        NativeTool.places.rawValue, NativeTool.weather.rawValue, NativeTool.status.rawValue,
     ]
 
     public static let highRiskToolNames: Set<String> = [
         "delete_file",
-        "ios_system_action",
     ]
 
     public static let workspaceMutatingToolNames: Set<String> = [
@@ -250,13 +441,18 @@ public struct LocalSandboxToolEngine: Sendable {
         "generate_video",
     ]
 
-    public func requiresUserApproval(toolName: String, permission: LocalPermissionMode) -> Bool {
+    private func isReadOnlyTool(_ name: String, locationPrivacy: LocationPrivacyLevel) -> Bool {
+        if name == NativeTool.places.rawValue { return locationPrivacy != .precise }
+        return Self.readOnlyToolNames.contains(name) || (name == NativeTool.location.rawValue && locationPrivacy == .city)
+    }
+
+    public func requiresUserApproval(toolName: String, permission: LocalPermissionMode, locationPrivacy: LocationPrivacyLevel = .city) -> Bool {
         let normalized = toolName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         switch permission {
         case .readOnly:
             return false // blocked outright by isBlockedByReadOnly
         case .ask:
-            return !Self.readOnlyToolNames.contains(normalized)
+            return !isReadOnlyTool(normalized, locationPrivacy: locationPrivacy)
         case .auto:
             return Self.highRiskToolNames.contains(normalized)
         case .fullAccess:
@@ -264,10 +460,10 @@ public struct LocalSandboxToolEngine: Sendable {
         }
     }
 
-    public func isBlockedByReadOnly(toolName: String, permission: LocalPermissionMode) -> Bool {
+    public func isBlockedByReadOnly(toolName: String, permission: LocalPermissionMode, locationPrivacy: LocationPrivacyLevel = .city) -> Bool {
         guard permission == .readOnly else { return false }
         let normalized = toolName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return !Self.readOnlyToolNames.contains(normalized)
+        return !isReadOnlyTool(normalized, locationPrivacy: locationPrivacy)
     }
 
     public static func terminalCommandRequiresApproval(_ commandLine: String, permission: LocalPermissionMode) -> Bool {
@@ -1329,10 +1525,11 @@ public struct LocalSandboxToolEngine: Sendable {
         hasBoundWorkspace: Bool = false,
         allowOfficeDocuments: Bool = false,
         allowPlaceSearch: Bool = false,
-        allowWebSearch: Bool = false
+        allowWebSearch: Bool = false,
+        allowNavigation: Bool = true,
+        nativeCapabilities: NativeCapabilitySettings? = nil
     ) -> [[String: Any]] {
-        let includeChatDirectTools = !taskMode.allowsTools && ((allowOfficeDocuments && allowWrite) || allowPlaceSearch || (allowWebSearch && allowNetwork))
-        guard taskMode.allowsTools || includeChatDirectTools else { return [] }
+        let settings = nativeCapabilities ?? NativeCapabilitySettings()
         var tools: [[String: Any]] = []
 
         if allowWebSearch && allowNetwork {
@@ -1359,7 +1556,7 @@ public struct LocalSandboxToolEngine: Sendable {
             ])
         }
 
-        if allowPlaceSearch {
+        if allowPlaceSearch && allowNetwork && settings.locationAndWeather {
             tools.append([
                 "type": "function",
                 "function": [
@@ -1374,7 +1571,7 @@ public struct LocalSandboxToolEngine: Sendable {
                             ],
                             "location": [
                                 "type": "string",
-                                "description": "Optional city, district, or landmark (e.g. '新宿', '厦门中山路', '成都太古里'). Omit or pass empty string to search around the user's current GPS location.",
+                                "description": "Optional city, district, or landmark (e.g. '新宿', '厦门中山路', '成都太古里'). Omit or pass empty string to search using the configured city or precise location.",
                             ],
                             "category": [
                                 "type": "string",
@@ -1462,6 +1659,33 @@ public struct LocalSandboxToolEngine: Sendable {
                     ],
                 ],
             ])
+        }
+
+        // 旧调用方的纯聊天和无人值守任务保留原工具范围。
+        if nativeCapabilities != nil || (taskMode.allowsSystemActions && allowSystemActions) {
+            func add(_ tool: NativeTool, _ description: String, _ properties: [String: Any] = [:], required: [String] = []) {
+                guard settings.allows(tool, mode: taskMode, allowWrite: allowWrite) else { return }
+                tools.append(["type": "function", "function": [
+                    "name": tool.rawValue, "description": description,
+                    "parameters": ["type": "object", "properties": properties, "required": required],
+                ]])
+            }
+            add(.location, "Get the current device location only when requested, at the user's chosen precision.")
+            if allowNetwork {
+                add(.weather, "Get weather and attach a forecast card. Omit city for local weather.", [
+                    "city": ["type": "string"], "day": ["type": "string", "enum": ["today", "tomorrow"]],
+                ])
+            }
+            add(.status, "Get local time, time zone, battery, charging, network and appearance.")
+            add(.events, "Read up to 20 calendar events in an ISO-8601 interval, default next 7 days.", [
+                "start_iso": ["type": "string"], "end_iso": ["type": "string"],
+                "days_ahead": ["type": "integer", "minimum": 1, "default": 7],
+            ])
+            add(.reminders, "Read up to 30 reminders.", ["include_completed": ["type": "boolean", "default": false]])
+            add(.contacts, "Find up to 10 contacts by a specific name. Never list all contacts.",
+                ["query": ["type": "string", "minLength": 1]], required: ["query"])
+            add(.readClipboard, "Read plain text from the clipboard.")
+            add(.writeClipboard, "Replace clipboard text.", ["text": ["type": "string"]], required: ["text"])
         }
 
         guard taskMode.allowsTools else { return tools }
@@ -1607,18 +1831,18 @@ public struct LocalSandboxToolEngine: Sendable {
             }
         }
 
-        if taskMode.allowsSystemActions && allowSystemActions {
+        if allowSystemActions && settings.allows(.action, mode: taskMode, allowWrite: allowWrite) {
             tools.append([
                 "type": "function",
                 "function": [
                     "name": "ios_system_action",
-                    "description": "Invoke an iOS native system capability: create_calendar_event, create_reminder, navigate_maps, share_text, or run_shortcut.",
+                    "description": "Invoke one of the enabled iOS system actions.",
                     "parameters": [
                         "type": "object",
                         "properties": [
                             "action": [
                                 "type": "string",
-                                "enum": ["create_calendar_event", "create_reminder", "navigate_maps", "share_text", "run_shortcut"],
+                                "enum": settings.enabledActions(allowNavigation: allowNavigation).map(\.rawValue),
                             ],
                             "title": ["type": "string", "description": "Event/reminder title, destination name, or Shortcut name"],
                             "notes": ["type": "string", "description": "Optional notes, share text, or Shortcut input"],
@@ -1644,7 +1868,9 @@ public struct LocalSandboxToolEngine: Sendable {
         hasBoundWorkspace: Bool = false,
         allowOfficeDocuments: Bool = false,
         allowPlaceSearch: Bool = false,
-        allowWebSearch: Bool = false
+        allowWebSearch: Bool = false,
+        allowNavigation: Bool = true,
+        nativeCapabilities: NativeCapabilitySettings? = nil
     ) -> Data? {
         let arr = toolsSchema(
             taskMode: taskMode,
@@ -1657,7 +1883,9 @@ public struct LocalSandboxToolEngine: Sendable {
             hasBoundWorkspace: hasBoundWorkspace,
             allowOfficeDocuments: allowOfficeDocuments,
             allowPlaceSearch: allowPlaceSearch,
-            allowWebSearch: allowWebSearch
+            allowWebSearch: allowWebSearch,
+            allowNavigation: allowNavigation,
+            nativeCapabilities: nativeCapabilities
         )
         guard !arr.isEmpty else { return nil }
         return try? JSONSerialization.data(withJSONObject: arr)

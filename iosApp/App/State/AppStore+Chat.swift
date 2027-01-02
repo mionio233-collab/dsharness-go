@@ -1,3 +1,5 @@
+import Contacts
+import Network
 import DSHarnessCore
 import EventKit
 import Foundation
@@ -732,16 +734,6 @@ extension AppStore {
         }
     }
 
-    private func requestLocalToolApproval(
-        toolName: String,
-        arguments: String,
-        convId: String,
-        workspaceTarget: WorkspaceBindingTarget
-    ) async -> Bool {
-        let req = buildLocalToolApprovalRequest(toolName: toolName, arguments: arguments, workspaceTarget: workspaceTarget)
-        return await presentLocalApprovalRequest(req, for: convId)
-    }
-
     func presentLocalApprovalRequest(_ req: LocalToolApprovalRequest, for convId: String) async -> Bool {
         #if canImport(UIKit)
         if activeConversation.id == convId {
@@ -774,11 +766,63 @@ extension AppStore {
         }
     }
 
+    private func nativeApprovalRequest(
+        toolName: String, arguments: String, request: ParsedNativeToolArgs
+    ) -> LocalToolApprovalRequest {
+        let summary: String
+        switch request {
+        case let .places(query, location, _):
+            let detailText = location.map { "\($0) · \(query)" } ?? query
+            return LocalToolApprovalRequest(
+                toolName: toolName,
+                title: t("请求检索地点"),
+                summary: location == nil && nativeCapabilitySettings.locationPrivacy == .precise
+                    ? t("允许使用精确位置检索附近地点，并将地点名称、分类和地址发送给当前模型吗？")
+                    : t("本机 Agent 请求检索地点与位置信息，是否允许？"),
+                detail: detailText,
+                targetPath: nil,
+                workspaceName: nil,
+                kind: .network,
+                isHighRisk: false
+            )
+
+        case let .action(action, title, _, _):
+            return LocalToolApprovalRequest(
+                toolName: toolName,
+                title: t("请求调用手机系统能力"),
+                summary: String(format: t("将执行 iOS 系统操作（%@）。"), action.rawValue),
+                detail: title,
+                targetPath: nil,
+                workspaceName: nil,
+                kind: .systemAction,
+                isHighRisk: true
+            )
+
+        case .location: summary = t("允许将精确位置（含经纬度和街道）发送给当前模型吗？")
+        case .events: summary = t("允许读取日历并将最多 20 条日程发送给当前模型吗？")
+        case .reminders: summary = t("允许读取提醒事项并将最多 30 条结果发送给当前模型吗？")
+        case .contacts: summary = t("允许按姓名搜索通讯录，并将最多 10 条联系人摘要发送给当前模型吗？")
+        case .readClipboard: summary = t("允许将剪贴板中的文本发送给当前模型吗？")
+        case .writeClipboard: summary = t("允许替换剪贴板中的文本吗？")
+        case .weather: summary = t("允许联网查询天气吗？未指定城市时会使用定位。")
+        case .status: summary = t("请求调用手机系统能力")
+        }
+        return LocalToolApprovalRequest(
+            toolName: toolName, title: t("请求调用手机系统能力"), summary: summary,
+            detail: arguments == "{}" ? "" : String(arguments.prefix(240)), targetPath: nil, workspaceName: nil,
+            kind: toolName == NativeTool.weather.rawValue ? .network : .systemAction, isHighRisk: false
+        )
+    }
+
     private func buildLocalToolApprovalRequest(
         toolName: String,
         arguments: String,
+        native: ParsedNativeToolArgs?,
         workspaceTarget: WorkspaceBindingTarget
     ) -> LocalToolApprovalRequest {
+        if let native {
+            return nativeApprovalRequest(toolName: toolName, arguments: arguments, request: native)
+        }
         let args = (try? JSONSerialization.jsonObject(with: Data(arguments.utf8)) as? [String: Any]) ?? [:]
         let wsName = boundWorkspaceDisplay(for: workspaceTarget)?.name ?? t("默认沙箱工作区")
         let normalized = toolName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -885,21 +929,6 @@ extension AppStore {
                 isHighRisk: false
             )
 
-        case "search_places":
-            let query = ((args["query"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let loc = ((args["location"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let detailText = loc.isEmpty ? query : "\(loc) · \(query)"
-            return LocalToolApprovalRequest(
-                toolName: toolName,
-                title: t("请求检索地点"),
-                summary: "本机 Agent 请求检索地点与位置信息，是否允许？",
-                detail: detailText,
-                targetPath: nil,
-                workspaceName: nil,
-                kind: .network,
-                isHighRisk: false
-            )
-
         case "http_get":
             let url = ((args["url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             return LocalToolApprovalRequest(
@@ -911,20 +940,6 @@ extension AppStore {
                 workspaceName: nil,
                 kind: .network,
                 isHighRisk: false
-            )
-
-        case "ios_system_action":
-            let action = ((args["action"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let actionTitle = ((args["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            return LocalToolApprovalRequest(
-                toolName: toolName,
-                title: t("请求调用手机系统能力"),
-                summary: "将执行 iOS 系统操作（\(action.isEmpty ? "系统能力" : action)）。",
-                detail: actionTitle,
-                targetPath: nil,
-                workspaceName: nil,
-                kind: .systemAction,
-                isHighRisk: true
             )
 
         default:
@@ -1272,8 +1287,10 @@ extension AppStore {
         // 任务范围固定，范围内的操作再按执行时的权限决定是否审批。
         let allowWrite = !liveVoiceMode && convTaskMode != .chat
         let allowNetwork = !liveVoiceMode
-        let allowPlaceSearchForTurn = !liveVoiceMode && LivePlaceQueryDetector.shouldEnablePlaceSearchTool(for: text)
-        let toolsPayloadData: Data?
+        let placeSearchRequested = !liveVoiceMode && LivePlaceQueryDetector.shouldEnablePlaceSearchTool(for: text)
+        var allowPlaceSearchForTurn: Bool { placeSearchRequested && nativeCapabilitySettings.locationAndWeather }
+        let allowNavigation = !LivePlaceQueryDetector.isMapToolExplicitlyDisallowed(in: text)
+        let hasBoundWorkspace: Bool
         let effectiveEffort: ReasoningEffort
         let effectiveFastBoost: Bool
         let maxTokensOverride: Int?
@@ -1283,13 +1300,14 @@ extension AppStore {
                 turnLanguage: liveTurnLanguage,
                 isUserLocked: liveLanguageUserLocked
             )
-            toolsPayloadData = nil
+            hasBoundWorkspace = false
             effectiveEffort = .off
             effectiveFastBoost = true
             // 默认仍按语音提示词简短回答，为用户明确要求的详答预留空间。
             maxTokensOverride = 1024
         } else {
             let bound = boundWorkspaceDisplay(for: convBoundFolderId)
+            hasBoundWorkspace = bound != nil
             let boundDesc: String
             if let bound {
                 boundDesc = "bound workspace: \(bound.name) (\(bound.isExternal ? "real iOS external directory" : "isolated sandbox directory"))"
@@ -1304,7 +1322,7 @@ extension AppStore {
                 placeGuidance = " Only when the user explicitly asks to locate nearby/city physical stores, restaurants, or navigation destinations, you may call `search_places` at most once (never repeatedly in a loop, and NEVER when the user asks not to use maps or is researching a company/topic online)."
             }
             var sysParts: [String] = [
-                "You are DSHarness Go on iOS (task mode: \(convTaskMode.label), permission: \(convPermissionMode.labelZh), \(boundDesc)). Current local date & time: \(currentLocalTimeStr). Answer concisely in the user's language. When tools are provided and helpful (searching the web with `web_search`, reading specific web pages with `http_get`, creating Office documents, reading/writing workspace files, generating media, or running iOS system actions), call them directly. For company research, news, facts, documentation, products, people, or any online information query, use `web_search` (and `http_get` if you need details from a specific URL).\(placeGuidance) Whenever the user asks for a Word document (.docx), PowerPoint presentation (.pptx), or Excel spreadsheet (.xlsx), ALWAYS call `create_office_document` directly so the user receives a real downloadable, in-app previewable Office file card (never claim you cannot create Word/PPT/Excel files or ask the user to manually copy HTML). The root path \"\" in list_files/read_file/search_files/write_file ALREADY points directly to this bound workspace folder (pass relative filenames like \"notes.txt\", not \"\(bound?.name ?? "workspace")/notes.txt\"). When creating interactive HTML/SVG/CSV deliverables without write_file, provide a self-contained fenced block."
+                "You are DSHarness Go on iOS (task mode: \(convTaskMode.label), permission: \(convPermissionMode.labelZh), \(boundDesc)). Current local date & time: \(currentLocalTimeStr). Answer concisely in the user's language. When tools are provided and helpful (searching the web with `web_search`, reading specific web pages with `http_get`, creating Office documents, reading/writing workspace files, generating media, or using available native tools), call them only as needed. Use device location only on request. For company research, news, facts, documentation, products, people, or any online information query, use `web_search` (and `http_get` if you need details from a specific URL).\(placeGuidance) Whenever the user asks for a Word document (.docx), PowerPoint presentation (.pptx), or Excel spreadsheet (.xlsx), ALWAYS call `create_office_document` directly so the user receives a real downloadable, in-app previewable Office file card (never claim you cannot create Word/PPT/Excel files or ask the user to manually copy HTML). The root path \"\" in list_files/read_file/search_files/write_file ALREADY points directly to this bound workspace folder (pass relative filenames like \"notes.txt\", not \"\(bound?.name ?? "workspace")/notes.txt\"). When creating interactive HTML/SVG/CSV deliverables without write_file, provide a self-contained fenced block."
             ]
             if bound != nil || convTaskMode.allowsWorkspaceTools {
                 let manifest = withBoundWorkspaceRoot(target: .explicit(convBoundFolderId)) { root in
@@ -1326,19 +1344,6 @@ extension AppStore {
                 sysParts.append(inst)
             }
             systemPrompt = sysParts.joined(separator: "\n\n")
-            toolsPayloadData = LocalSandboxToolEngine.toolsSchemaData(
-                taskMode: convTaskMode,
-                allowWrite: allowWrite,
-                allowNetwork: allowNetwork,
-                allowImage: multimodalSettings.image.isConfigured,
-                allowMusic: multimodalSettings.music.isConfigured,
-                allowVideo: multimodalSettings.video.isConfigured,
-                allowSystemActions: systemToolsEnabled,
-                hasBoundWorkspace: bound != nil,
-                allowOfficeDocuments: allowWrite,
-                allowPlaceSearch: allowPlaceSearchForTurn,
-                allowWebSearch: allowNetwork
-            )
             effectiveEffort = reasoningEffort
             effectiveFastBoost = fastBoost
             maxTokensOverride = nil
@@ -1381,8 +1386,6 @@ extension AppStore {
                         )
                         extraTurns.append(.user(content: "已收集到足够资料并达到本轮工具检索上限。请立即基于以上已获取的全部信息，直接向用户输出完整、详实、结构清晰的最终回答，不要再调用任何工具。"))
                     }
-                    let roundToolsPayloadData: Data? = isFinalSynthesisRound ? nil : toolsPayloadData
-
                     var roundContent = ""
                     var roundReasoning = ""
                     var roundTools: [ToolCallPayload] = []
@@ -1450,12 +1453,27 @@ extension AppStore {
 
                     while true {
                         do {
+                            let attemptToolsPayloadData: Data? = (liveVoiceMode || isFinalSynthesisRound) ? nil : LocalSandboxToolEngine.toolsSchemaData(
+                                taskMode: convTaskMode,
+                                allowWrite: allowWrite,
+                                allowNetwork: allowNetwork,
+                                allowImage: multimodalSettings.image.isConfigured,
+                                allowMusic: multimodalSettings.music.isConfigured,
+                                allowVideo: multimodalSettings.video.isConfigured,
+                                allowSystemActions: systemToolsEnabled,
+                                hasBoundWorkspace: hasBoundWorkspace,
+                                allowOfficeDocuments: allowWrite,
+                                allowPlaceSearch: allowPlaceSearchForTurn,
+                                allowWebSearch: allowNetwork,
+                                allowNavigation: allowNavigation,
+                                nativeCapabilities: nativeCapabilitySettings
+                            )
                             let stream = await chatClient.streamCompletion(
                                 provider: provider,
                                 apiKey: apiKey,
                                 messages: history,
                                 extraToolTurns: extraTurns,
-                                toolsJSONData: roundToolsPayloadData,
+                                toolsJSONData: attemptToolsPayloadData,
                                 systemPrompt: effectiveSystemPrompt,
                                 effort: effectiveEffort,
                                 fastBoost: effectiveFastBoost,
@@ -1568,7 +1586,7 @@ extension AppStore {
                         )
 
                         let normalizedCallName = call.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                        let result: (output: String, deliveredFile: DeliveredFile?, deliveredPlaces: [PlaceCardItem], succeeded: Bool)
+                        let result: AgentToolResult
                         if turnToolRecords.count >= maxTotalToolCalls {
                             // Keep OpenAI/Anthropic wire protocol 100% valid by returning a toolResult for every toolCallId,
                             // while stopping runaway 100+ tool-call loops so the next iteration immediately synthesizes the answer.
@@ -1576,13 +1594,15 @@ extension AppStore {
                                 "error: 已达到本轮最大工具调用次数上限（\(maxTotalToolCalls) 次），未执行该操作。请立即基于已获取信息输出完整回答。",
                                 nil,
                                 [],
+                                nil,
                                 false
                             )
-                        } else if normalizedCallName == "search_places" && !allowPlaceSearchForTurn {
+                        } else if normalizedCallName == "search_places" && !placeSearchRequested {
                             result = (
                                 "error: 当前对话未开启或已明确禁止调用地图工具，请改用 web_search 联网搜索或直接回答，不要再次调用 search_places。",
                                 nil,
                                 [],
+                                nil,
                                 false
                             )
                         } else if normalizedCallName == "search_places" && placeSearchCallsInTurn >= 1 {
@@ -1590,6 +1610,7 @@ extension AppStore {
                                 "error: 本轮已调用过一次地点检索，请直接使用已有地点结果总结回答，不要重复调用 search_places。",
                                 nil,
                                 [],
+                                nil,
                                 false
                             )
                         } else {
@@ -1599,6 +1620,8 @@ extension AppStore {
                             result = await executeAgentTool(
                                 call: call,
                                 permission: convPermissionMode,
+                                taskMode: convTaskMode,
+                                allowNavigation: allowNavigation,
                                 allowWrite: allowWrite,
                                 allowNetwork: allowNetwork,
                                 allowImage: multimodalSettings.image.isConfigured,
@@ -1626,6 +1649,7 @@ extension AppStore {
                         }
                         updateAssistantMessage(convId: convId, messageId: assistantId) { msg in
                             msg.toolCalls.append(rec)
+                            if let card = result.weatherCard { msg.weatherCard = card }
                             if let file = result.deliveredFile, !msg.deliveredFiles.contains(where: { $0.relativePath == file.relativePath }) {
                                 msg.deliveredFiles.append(file)
                             }
@@ -1815,9 +1839,14 @@ extension AppStore {
         }
     }
 
+    typealias AgentToolResult = (output: String, deliveredFile: DeliveredFile?, deliveredPlaces: [PlaceCardItem],
+                                 weatherCard: LiveWeatherCardSnapshot?, succeeded: Bool)
+
     func executeAgentTool(
         call: ToolCallPayload,
         permission: LocalPermissionMode,
+        taskMode: ChatTaskMode = .smart,
+        allowNavigation: Bool = true,
         automation: Bool = false,
         allowWrite: Bool,
         allowNetwork: Bool,
@@ -1826,142 +1855,287 @@ extension AppStore {
         allowVideo: Bool = false,
         convId: String? = nil,
         workspaceTarget: WorkspaceBindingTarget
-    ) async -> (output: String, deliveredFile: DeliveredFile?, deliveredPlaces: [PlaceCardItem], succeeded: Bool) {
+    ) async -> AgentToolResult {
         let targetConvId = convId ?? activeConversation.id
         let normalizedTool = call.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let isNetworkTool = ["http_get", "web_search", "search_places"].contains(normalizedTool)
+        let isNetworkTool = ["http_get", "web_search", "search_places", "get_weather"].contains(normalizedTool)
         let isMutatingTool = LocalSandboxToolEngine.workspaceMutatingToolNames.contains(normalizedTool)
 
+        let settings = nativeCapabilitySettings
+        let request: ParsedNativeToolArgs?
+        var locationPrivacy = settings.locationPrivacy
+        if let native = NativeTool(rawValue: normalizedTool) {
+            guard !automation || native == .places else {
+                return ("error: 后台任务不允许调用此手机能力。", nil, [], nil, false)
+            }
+            do {
+                request = try ParsedNativeToolArgs(tool: native, json: call.arguments)
+            } catch {
+                return ("error: " + error.localizedDescription, nil, [], nil, false)
+            }
+            if case .places(_, let location, _)? = request {
+                if location != nil {
+                    // 指定地区不读取设备位置。
+                    locationPrivacy = .off
+                } else if !settings.allowsDeviceLocation {
+                    return ("error: 当前未开启定位，请先开启定位能力或在参数中指定城市或地区名称。", nil, [], nil, false)
+                } else if automation && locationPrivacy == .precise {
+                    return ("error: 后台任务不允许读取精确位置。", nil, [], nil, false)
+                }
+            }
+            guard settings.allows(native, mode: taskMode, allowWrite: allowWrite) else {
+                return ("error: 当前任务未开放该工具，或手机能力、定位权限已关闭。", nil, [], nil, false)
+            }
+            if sandboxEngine.isBlockedByReadOnly(toolName: normalizedTool, permission: permissionMode, locationPrivacy: locationPrivacy) {
+                return ("error: 只读模式禁止隐私读取和系统变更。", nil, [], nil, false)
+            }
+            if case .weather(nil, _)? = request, !settings.allowsDeviceLocation {
+                return ("error: 定位已关闭，请指定城市。", nil, [], nil, false)
+            }
+            if case let .action(action, _, _, _)? = request,
+               !settings.enabledActions(allowNavigation: allowNavigation).contains(action) {
+                return ("error: 当前系统动作未启用或本轮禁止使用地图。", nil, [], nil, false)
+            }
+        } else {
+            request = nil
+        }
         if !allowWrite && isMutatingTool {
-            return ("error: 当前任务未开启文件写入权限。", nil, [], false)
+            return ("error: 当前任务未开启文件写入权限。", nil, [], nil, false)
         }
         if !allowNetwork && isNetworkTool {
-            return ("error: 当前任务未开启联网权限。", nil, [], false)
+            return ("error: 当前任务未开启联网权限。", nil, [], nil, false)
         }
         var effectiveExecPermission = permission
         if automation {
             // Unattended background automations MUST fail closed strictly without interactive UI prompts.
-            if sandboxEngine.isBlockedByReadOnly(toolName: normalizedTool, permission: permission)
+            if sandboxEngine.isBlockedByReadOnly(toolName: normalizedTool, permission: permission, locationPrivacy: locationPrivacy)
                 || (permission == .readOnly && isNetworkTool) {
-                return ("error: 当前权限模式为「只读」，已拦截 \(call.name)。", nil, [], false)
+                return ("error: 当前权限模式为「只读」，已拦截 \(call.name)。", nil, [], nil, false)
             }
-            if sandboxEngine.requiresUserApproval(toolName: normalizedTool, permission: permission) {
-                return ("error: 自动化任务无法执行需人工审批的操作", nil, [], false)
+            if sandboxEngine.requiresUserApproval(toolName: normalizedTool, permission: permission, locationPrivacy: locationPrivacy) {
+                return ("error: 自动化任务无法执行需人工审批的操作", nil, [], nil, false)
             }
         } else {
             // Interactive user chat: re-read live permissionMode so tapping "允许并切为自动" immediately unlocks
-            // subsequent tool calls in the same turn, and ALWAYS prompt the user instead of hard-failing in ReadOnly!
+            // subsequent tool calls in the same turn.
             let liveMode = permissionMode
             effectiveExecPermission = liveMode
             let blockedByReadOnly = (liveMode == .readOnly)
-                && (sandboxEngine.isBlockedByReadOnly(toolName: normalizedTool, permission: .readOnly) || isNetworkTool)
-            let needsAskApproval = sandboxEngine.requiresUserApproval(toolName: normalizedTool, permission: liveMode)
+                && (sandboxEngine.isBlockedByReadOnly(toolName: normalizedTool, permission: .readOnly, locationPrivacy: locationPrivacy) || isNetworkTool)
+            let needsAskApproval = sandboxEngine.requiresUserApproval(toolName: normalizedTool, permission: liveMode, locationPrivacy: locationPrivacy)
 
             if blockedByReadOnly || needsAskApproval {
-                let approved = await requestLocalToolApproval(
+                let approval = buildLocalToolApprovalRequest(
                     toolName: normalizedTool,
                     arguments: call.arguments,
-                    convId: targetConvId,
+                    native: request,
                     workspaceTarget: workspaceTarget
                 )
-                guard approved else {
-                    return ("error: 用户拒绝执行工具 \(call.name)。", nil, [], false)
+                guard await presentLocalApprovalRequest(approval, for: targetConvId) else {
+                    return ("error: 用户拒绝执行工具 \(call.name)。", nil, [], nil, false)
                 }
                 // User explicitly granted this invocation (or switched mode to Auto); allow LocalSandboxToolEngine to execute it.
+                if request != nil && (settings != nativeCapabilitySettings ||
+                    sandboxEngine.isBlockedByReadOnly(toolName: normalizedTool, permission: permissionMode, locationPrivacy: locationPrivacy)) {
+                    return ("error: 审批期间手机能力或权限已变更。", nil, [], nil, false)
+                }
                 effectiveExecPermission = (permissionMode == .readOnly) ? .auto : permissionMode
             }
         }
 
+        if let request {
+            return await executeNativeTool(request)
+        }
         let args = (try? JSONSerialization.jsonObject(with: Data(call.arguments.utf8)) as? [String: Any]) ?? [:]
         switch call.name {
-        case "search_places":
-            let query = (args["query"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let location = (args["location"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let category = (args["category"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard !query.isEmpty else {
-                return ("error: query is required", nil, [], false)
-            }
-            // Fast MapKit-only lookup for text chat (no nested enrichWithFlashModel LLM call or web scraping hang).
-            let places = await LivePlaceSearchService.shared.searchMapKitPlaces(
-                query: query,
-                locationQuery: location,
-                fallbackCategory: category,
-                maxCount: 3
-            )
-            if !places.isEmpty {
-                let summaryLines = places.enumerated().map { idx, p in
-                    "\(idx + 1). \(p.name) (\(p.category)) — \(p.address)" + (p.formattedDistance.map { " [\($0)]" } ?? "")
-                }.joined(separator: "\n")
-                return (
-                    "Found \(places.count) places (attached as a collapsed compact bar beneath your reply):\n\(summaryLines)\nAnswer concisely using these results without calling search_places again.",
-                    nil,
-                    places,
-                    true
-                )
-            }
-            return ("No places matched '\(query)' via MapKit; answer concisely or use web_search instead.", nil, [], true)
-
         case "generate_image":
-            guard allowImage else { return ("error: 尚未配置生图模型或未开启生图权限", nil, [], false) }
+            guard allowImage else { return ("error: 尚未配置生图模型或未开启生图权限", nil, [], nil, false) }
             let prompt = (args["prompt"] as? String) ?? ""
             let size = (args["size"] as? String) ?? "1024x1024"
             do {
                 let file = try await generateImageToWorkspace(prompt: prompt, size: size, workspaceTarget: workspaceTarget)
-                return ("Generated image saved to workspace: \(file.name)", file, [], true)
+                return ("Generated image saved to workspace: \(file.name)", file, [], nil, true)
             } catch {
-                return ("error: \(error.localizedDescription)", nil, [], false)
+                return ("error: \(error.localizedDescription)", nil, [], nil, false)
             }
 
         case "generate_music":
-            guard allowMusic else { return ("error: 未开启音乐生成权限", nil, [], false) }
+            guard allowMusic else { return ("error: 未开启音乐生成权限", nil, [], nil, false) }
             let prompt = (args["prompt"] as? String) ?? ""
             let lyrics = args["lyrics"] as? String
             do {
                 let file = try await generateMusicToWorkspace(prompt: prompt, lyrics: lyrics, workspaceTarget: workspaceTarget)
-                return ("Generated music track saved to workspace: \(file.name)", file, [], true)
+                return ("Generated music track saved to workspace: \(file.name)", file, [], nil, true)
             } catch {
-                return ("error: \(error.localizedDescription)", nil, [], false)
+                return ("error: \(error.localizedDescription)", nil, [], nil, false)
             }
 
         case "generate_video":
-            guard allowVideo else { return ("error: 未开启视频生成权限", nil, [], false) }
+            guard allowVideo else { return ("error: 未开启视频生成权限", nil, [], nil, false) }
             let prompt = (args["prompt"] as? String) ?? ""
             do {
                 let file = try await generateVideoToWorkspace(prompt: prompt, convId: targetConvId, workspaceTarget: workspaceTarget)
-                return ("Generated video saved to workspace: \(file.name)", file, [], true)
+                return ("Generated video saved to workspace: \(file.name)", file, [], nil, true)
             } catch {
-                return ("error: \(error.localizedDescription)", nil, [], false)
+                return ("error: \(error.localizedDescription)", nil, [], nil, false)
             }
-
-        case "ios_system_action":
-            guard systemToolsEnabled else { return ("error: 系统动作总开关未启用", nil, [], false) }
-            let res = await executeIOSSystemAction(args: args)
-            return (res.output, res.deliveredFile, [], res.succeeded)
 
         default:
             let res = await withBoundWorkspaceRootAsync(target: workspaceTarget) { root in
                 let engine = LocalSandboxToolEngine(workspaceRoot: root)
                 return await engine.executeTool(name: call.name, argumentsJSON: call.arguments, permission: effectiveExecPermission)
             }
-            return (res.output, res.deliveredFile, [], res.succeeded)
+            return (res.output, res.deliveredFile, [], nil, res.succeeded)
         }
     }
 
-    private func executeIOSSystemAction(args: [String: Any]) async -> (output: String, deliveredFile: DeliveredFile?, succeeded: Bool) {
-        let action = (args["action"] as? String) ?? ""
-        let title = (args["title"] as? String) ?? ""
-        let notes = (args["notes"] as? String) ?? ""
-        let isoDate = args["iso_date"] as? String
+    private func executeNativeTool(_ request: ParsedNativeToolArgs) async -> AgentToolResult {
+        func failure(_ message: String) -> AgentToolResult { ("error: " + message, nil, [], nil, false) }
+        func success(_ text: String) -> AgentToolResult { (text, nil, [], nil, true) }
+        do {
+            switch request {
+            case .location:
+                let privacy = nativeCapabilitySettings.locationPrivacy
+                guard let hint = await LivePlaceSearchService.shared.resolveCurrentDeviceLocationHint(language: languagePreference, allowDeviceLocation: { self.nativeCapabilitySettings.allowsDeviceLocation }),
+                      privacy == nativeCapabilitySettings.locationPrivacy,
+                      let payload = nativeCapabilitySettings.redactedLocationPayload(hint),
+                      !payload.city.isEmpty || payload.latitude != nil else {
+                    return failure("无法获取当前位置，请检查定位权限、定位精度和网络。")
+                }
+                return success(String(decoding: try JSONEncoder().encode(payload), as: UTF8.self))
+            case let .weather(city, tomorrow):
+                var hint: LiveWeatherService.DeviceLocationHint?
+                if city == nil {
+                    hint = await LivePlaceSearchService.shared.resolveCurrentDeviceLocationHint(language: languagePreference, allowDeviceLocation: { self.nativeCapabilitySettings.allowsDeviceLocation })
+                    guard hint != nil else { return failure("无法定位，请授权定位或指定城市。") }
+                }
+                let card = try await LiveWeatherService().fetchWeather(
+                    cityQuery: city, asksTomorrow: tomorrow, language: languagePreference, deviceLocation: hint
+                )
+                return (card.spokenSummary, nil, [], card, true)
+            case .status:
+                return success(await deviceStatus())
+            case let .events(start, end):
+                let events = EKEventStore()
+                guard try await events.requestFullAccessToEvents() else { return failure("未获得日历读取权限，请在系统设置中授权。") }
+                let predicate = events.predicateForEvents(withStart: start, end: end, calendars: nil)
+                let rows = events.events(matching: predicate).sorted { $0.startDate < $1.startDate }.prefix(20).map {
+                    "\($0.startDate.ISO8601Format()) – \($0.endDate.ISO8601Format()) \($0.title ?? "")"
+                }
+                return success(rows.isEmpty ? "没有匹配的日程。" : rows.joined(separator: "\n"))
+            case let .reminders(includeCompleted):
+                let events = EKEventStore()
+                guard try await events.requestFullAccessToReminders() else { return failure("未获得提醒事项权限，请在系统设置中授权。") }
+                let predicate = includeCompleted
+                    ? events.predicateForReminders(in: nil)
+                    : events.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: nil)
+                let rows: [String]? = await withCheckedContinuation { continuation in
+                    events.fetchReminders(matching: predicate) { reminders in
+                        continuation.resume(returning: reminders?.prefix(30).map {
+                            let due = $0.dueDateComponents?.date?.ISO8601Format() ?? ""
+                            return "\($0.isCompleted ? "已完成" : "未完成") \($0.title ?? "") \(due)"
+                        })
+                    }
+                }
+                guard let rows else { return failure("读取提醒事项失败，请检查权限。") }
+                return success(rows.isEmpty ? "没有匹配的提醒事项。" : rows.joined(separator: "\n"))
+            case let .contacts(query):
+                let contacts = CNContactStore()
+                if CNContactStore.authorizationStatus(for: .contacts) == .notDetermined {
+                    _ = try await contacts.requestAccess(for: .contacts)
+                }
+                let access = CNContactStore.authorizationStatus(for: .contacts)
+                guard access == .authorized || access == .limited else { return failure("未获得通讯录权限，请在系统设置中授权。") }
+                let request = CNContactFetchRequest(keysToFetch: [
+                    CNContactFormatter.descriptorForRequiredKeys(for: .fullName),
+                    CNContactPhoneNumbersKey as CNKeyDescriptor, CNContactEmailAddressesKey as CNKeyDescriptor,
+                ])
+                request.predicate = CNContact.predicateForContacts(matchingName: query)
+                var rows: [String] = []
+                try contacts.enumerateContacts(with: request) { contact, stop in
+                    let name = CNContactFormatter.string(from: contact, style: .fullName)
+                    let phone = contact.phoneNumbers.first?.value.stringValue
+                    let email = contact.emailAddresses.first?.value as String?
+                    rows.append([name, phone, email].compactMap { $0 }.joined(separator: " · "))
+                    if rows.count == 10 { stop.pointee = true }
+                }
+                return success(rows.isEmpty ? "没有匹配的联系人。" : rows.joined(separator: "\n"))
+            case .readClipboard:
+                guard let text = UIPasteboard.general.string else { return failure("剪贴板没有文本或未允许粘贴。") }
+                return success(text)
+            case let .writeClipboard(text):
+                UIPasteboard.general.string = text
+                return success("已写入剪贴板。")
+            case let .action(action, title, notes, date):
+                let result = await executeIOSSystemAction(action: action, title: title, notes: notes, isoDate: date)
+                return (result.output, result.deliveredFile, [], nil, result.succeeded)
+            case let .places(query, location, category):
+                // Fast MapKit-only lookup for text chat (no nested enrichWithFlashModel LLM call or web scraping hang).
+                let places = await LivePlaceSearchService.shared.searchMapKitPlaces(
+                    query: query,
+                    locationQuery: location,
+                    fallbackCategory: category,
+                    maxCount: 3,
+                    locationPrivacy: { self.nativeCapabilitySettings.deviceLocationPrivacy }
+                )
+                if !places.isEmpty {
+                    let summaryLines = places.enumerated().map { idx, p in
+                        "\(idx + 1). \(p.name) (\(p.category)) — \(p.address)"
+                    }.joined(separator: "\n")
+                    return (
+                        "Found \(places.count) places (attached as a collapsed compact bar beneath your reply):\n\(summaryLines)\nAnswer concisely using these results without calling search_places again.",
+                        nil,
+                        places,
+                        nil,
+                        true
+                    )
+                }
+                return ("No places matched '\(query)' via MapKit; answer concisely or use web_search instead.", nil, [], nil, true)
+            }
+        } catch {
+            return failure("调用手机能力失败，请检查系统权限和网络。\(error.localizedDescription)")
+        }
+    }
 
+    private func deviceStatus() async -> String {
+        let monitor = NWPathMonitor()
+        defer { monitor.cancel() }
+        var network = "离线"
+        for await path in monitor {
+            if path.status == .satisfied {
+                if path.usesInterfaceType(.wifi) { network = "Wi-Fi" }
+                else if path.usesInterfaceType(.cellular) { network = "蜂窝网络" }
+                else if path.usesInterfaceType(.wiredEthernet) { network = "以太网" }
+                else { network = "其他" }
+            }
+            break
+        }
+        let device = UIDevice.current
+        let previous = device.isBatteryMonitoringEnabled
+        device.isBatteryMonitoringEnabled = true
+        defer { device.isBatteryMonitoringEnabled = previous }
+        let battery = device.batteryLevel < 0 ? "未知" : "\(Int((device.batteryLevel * 100).rounded()))%"
+        let charging = switch device.batteryState {
+        case .charging: "充电中"
+        case .full: "已充满"
+        case .unplugged: "未充电"
+        default: "未知"
+        }
+        let style = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.traitCollection.userInterfaceStyle
+        return "本地时间 \(Date().formatted()) · \(TimeZone.current.identifier) · 电量 \(battery) · \(charging) · \(network) · \(style == .dark ? "深色" : "浅色")"
+    }
+
+    private func executeIOSSystemAction(action: NativeSystemAction, title: String, notes: String, isoDate: Date?) async
+        -> (output: String, deliveredFile: DeliveredFile?, succeeded: Bool) {
         switch action {
-        case "create_calendar_event":
+        case .event:
             let eventStore = EKEventStore()
             let granted = (try? await eventStore.requestFullAccessToEvents()) ?? false
             guard granted else { return ("error: 日历权限未授予，请在「设置 → 手机能力」开启日历权限。", nil, false) }
             let ev = EKEvent(eventStore: eventStore)
-            ev.title = title.isEmpty ? "DSHarness 日程" : title
+            ev.title = title
             ev.notes = notes
-            let start = isoDate.flatMap { ISO8601DateFormatter().date(from: $0) } ?? Date().addingTimeInterval(3600)
+            let start = isoDate ?? Date().addingTimeInterval(3600)
             ev.startDate = start
             ev.endDate = start.addingTimeInterval(3600)
             ev.calendar = eventStore.defaultCalendarForNewEvents
@@ -1972,15 +2146,15 @@ extension AppStore {
                 return ("error: 创建日程失败：\(error.localizedDescription)", nil, false)
             }
 
-        case "create_reminder":
+        case .reminder:
             let eventStore = EKEventStore()
             let granted = (try? await eventStore.requestFullAccessToReminders()) ?? false
             guard granted else { return ("error: 提醒事项权限未授予，请在「设置 → 手机能力」开启提醒事项权限。", nil, false) }
             let rem = EKReminder(eventStore: eventStore)
-            rem.title = title.isEmpty ? "DSHarness 提醒" : title
+            rem.title = title
             rem.notes = notes
             rem.calendar = eventStore.defaultCalendarForNewReminders()
-            if let due = isoDate.flatMap({ ISO8601DateFormatter().date(from: $0) }) {
+            if let due = isoDate {
                 rem.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: due)
             }
             do {
@@ -1990,7 +2164,7 @@ extension AppStore {
                 return ("error: 创建提醒失败：\(error.localizedDescription)", nil, false)
             }
 
-        case "navigate_maps":
+        case .navigate:
             #if canImport(UIKit)
             var parts = URLComponents(string: "maps://")
             parts?.queryItems = [URLQueryItem(name: "q", value: title)]
@@ -2000,7 +2174,7 @@ extension AppStore {
             #endif
             return ("error: 无法唤起地图", nil, false)
 
-        case "run_shortcut":
+        case .shortcut:
             #if canImport(UIKit)
             var parts = URLComponents(string: "shortcuts://run-shortcut")
             var items = [URLQueryItem(name: "name", value: title)]
@@ -2014,7 +2188,7 @@ extension AppStore {
             #endif
             return ("error: 无法唤起快捷指令", nil, false)
 
-        case "share_text":
+        case .share:
             let payload = notes.isEmpty ? title : notes
             #if canImport(UIKit)
             if var host = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
@@ -2026,13 +2200,8 @@ extension AppStore {
                 host.present(sheet, animated: true)
                 return ("已打开系统分享面板", nil, true)
             }
-            UIPasteboard.general.string = payload
-            showToast("没有活跃窗口，已复制到剪贴板")
             #endif
-            return ("未打开分享面板，已复制到剪贴板", nil, false)
-
-        default:
-            return ("error: 不支持的系统动作 \(action)", nil, false)
+            return ("error: 没有可用于分享的活跃窗口。", nil, false)
         }
     }
 

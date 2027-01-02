@@ -1,3 +1,5 @@
+import Contacts
+import CoreLocation
 import AVFoundation
 import DSHarnessCore
 import EventKit
@@ -7,11 +9,6 @@ import SwiftUI
 import UniformTypeIdentifiers
 import UserNotifications
 
-/// Full Android-parity iOS Capabilities, Permissions & Mobile Skills (`SKILL.md`) hub:
-/// - Real `systemToolsEnabled` switch controlling `ios_system_action` tool injection
-/// - 7 tappable live system permissions (Mic / Speech / Camera / Notifications / Calendar / Reminders / Photos) with colored-dot glass pill badges + `scenePhase` auto-refresh
-/// - First-time iOS Privacy & Sandbox Boundary disclosure Sheet
-/// - `SKILL.md` GitHub/HTTPS URL download, `.fileImporter` local import, tap-to-edit & single-skill toggle!
 struct SystemCapabilitiesView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var colorScheme
@@ -30,6 +27,10 @@ struct SystemCapabilitiesView: View {
     @State private var notifGranted = false
     @State private var calendarGranted = false
     @State private var remindersGranted = false
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var locationManager = CLLocationManager()
+    @State private var locationGranted = false
+    @State private var contactsGranted = false
     @State private var photosGranted = false
 
     var body: some View {
@@ -41,17 +42,8 @@ struct SystemCapabilitiesView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    // 1. iOS System Action Switch (ACTUALLY gates `ios_system_action` in AppStore.sendMessage!)
                     VStack(alignment: .leading, spacing: 10) {
-                        Toggle(isOn: Binding(get: { store.systemToolsEnabled }, set: { store.setSystemToolsEnabled($0) })) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(store.t("启用 iOS 系统直达与 Siri 快捷指令"))
-                                    .font(.subheadline.weight(.bold))
-                                Text(store.t("开启后模型可直接调用日历、提醒事项、Apple 地图导航、分享与快捷指令；关闭则完全不向模型暴露系统动作工具。"))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                        capabilityControls
                         Button {
                             showPrivacySheet = true
                         } label: {
@@ -105,7 +97,30 @@ struct SystemCapabilitiesView: View {
                             }
                         }
                         Divider().padding(.leading, 52)
+                        permRow(icon: "location.fill", title: store.t("定位权限"), granted: locationGranted) {
+                            guard store.nativeCapabilitySettings.allowsDeviceLocation else {
+                                store.showToast(store.t("请先在上方开启对应的手机能力"))
+                                return
+                            }
+                            locationManager.requestWhenInUseAuthorization()
+                        }
+                        Divider().padding(.leading, 52)
+                        permRow(icon: "person.crop.circle", title: store.t("通讯录权限"), granted: contactsGranted) {
+                            guard store.nativeCapabilitySettings.contacts else {
+                                store.showToast(store.t("请先在上方开启对应的手机能力"))
+                                return
+                            }
+                            Task {
+                                _ = try? await CNContactStore().requestAccess(for: .contacts)
+                                await refreshPermissions()
+                            }
+                        }
+                        Divider().padding(.leading, 52)
                         permRow(icon: "calendar", title: store.t("日历（AI 直建日程）"), granted: calendarGranted) {
+                            guard store.nativeCapabilitySettings.calendarAndReminders else {
+                                store.showToast(store.t("请先在上方开启对应的手机能力"))
+                                return
+                            }
                             Task {
                                 _ = try? await EKEventStore().requestFullAccessToEvents()
                                 await refreshPermissions()
@@ -113,6 +128,10 @@ struct SystemCapabilitiesView: View {
                         }
                         Divider().padding(.leading, 52)
                         permRow(icon: "checklist", title: store.t("提醒事项（AI 直建待办）"), granted: remindersGranted) {
+                            guard store.nativeCapabilitySettings.calendarAndReminders else {
+                                store.showToast(store.t("请先在上方开启对应的手机能力"))
+                                return
+                            }
                             Task {
                                 _ = try? await EKEventStore().requestFullAccessToReminders()
                                 await refreshPermissions()
@@ -227,6 +246,9 @@ struct SystemCapabilitiesView: View {
         .navigationTitle(store.t("手机能力与 AI 技能"))
         .navigationBarTitleDisplayMode(.inline)
         .task { await refreshPermissions() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await refreshPermissions() } }
+        }
         .onChange(of: store.refreshSystemPermissionsTrigger) { _, _ in
             Task { await refreshPermissions() }
         }
@@ -270,6 +292,31 @@ struct SystemCapabilitiesView: View {
                 }
             }
         }
+    }
+
+    private var capabilityControls: some View {
+        @Bindable var store = store
+        let settings = $store.nativeCapabilitySettings
+        return VStack(alignment: .leading, spacing: 12) {
+            Text(store.t("大模型可调用的本机能力")).font(.headline)
+            Toggle(store.t("位置与天气"), isOn: settings.locationAndWeather)
+            Picker(store.t("定位精度"), selection: settings.locationPrivacy) {
+                Text(store.t("关闭")).tag(LocationPrivacyLevel.off)
+                Text(store.t("仅城市区级")).tag(LocationPrivacyLevel.city)
+                Text(store.t("精确街道坐标")).tag(LocationPrivacyLevel.precise)
+            }
+            .pickerStyle(.segmented)
+            .disabled(!store.nativeCapabilitySettings.locationAndWeather)
+            Toggle(store.t("设备状态"), isOn: settings.deviceStatus)
+            Toggle(store.t("日程与提醒读写"), isOn: settings.calendarAndReminders)
+            Toggle(store.t("系统动作"), isOn: settings.systemActions)
+            Toggle(store.t("通讯录只读检索"), isOn: settings.contacts)
+            Toggle(store.t("剪贴板读写"), isOn: settings.clipboard)
+            Toggle(store.t("Apple 健康（下版本审核后开放）"), isOn: .constant(false))
+                .disabled(true)
+                .foregroundStyle(.secondary)
+        }
+        .font(.subheadline)
     }
 
     private func permRow(icon: String, title: String, granted: Bool, onTap: @escaping () -> Void) -> some View {
@@ -323,6 +370,10 @@ struct SystemCapabilitiesView: View {
     }
 
     private func refreshPermissions() async {
+        let location = locationManager.authorizationStatus
+        locationGranted = location == .authorizedAlways || location == .authorizedWhenInUse
+        let contacts = CNContactStore.authorizationStatus(for: .contacts)
+        contactsGranted = contacts == .authorized || contacts == .limited
         micGranted = AVAudioApplication.shared.recordPermission == .granted
         speechGranted = SFSpeechRecognizer.authorizationStatus() == .authorized
         cameraGranted = AVCaptureDevice.authorizationStatus(for: .video) == .authorized

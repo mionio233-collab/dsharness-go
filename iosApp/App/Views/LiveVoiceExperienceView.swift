@@ -781,8 +781,20 @@ struct DSHLiveVoiceView: View {
             recorder.playLiveChime(.thinking)
         }
 
+        func promptForCity() {
+            let message = store.t("请开启定位能力或说出城市名称")
+            let id = store.appendLiveLocalExchange(userText: text, assistantText: message)
+            isFetchingLiveCard = false
+            if autoReadReplies {
+                speakFullDirectSummary(messageId: id, text: message, language: replyTargetLang ?? userSpokenLang, userSpokenLang: userSpokenLang)
+            } else if !isMuted {
+                startContinuousListening()
+            }
+        }
+
         // P2: Native Live Weather Card fast path (honors user's explicit reply language override too!)
-        if let weatherQuery = LiveWeatherQueryDetector.detect(in: text) {
+        if store.nativeCapabilitySettings.locationAndWeather,
+           let weatherQuery = LiveWeatherQueryDetector.detect(in: text) {
             isFetchingLiveCard = !recorder.liveAudioInterrupted
             let weatherOutputLang = replyTargetLang ?? userSpokenLang
             if isFetchingLiveCard && !isMuted {
@@ -793,10 +805,15 @@ struct DSHLiveVoiceView: View {
                 )
             }
             liveWeatherTask = Task {
-                // When user didn't name a city ("今天的天气怎么样"), resolve real CoreLocation GPS FIRST
-                // so a VPN/proxy IP (e.g. Tokyo) never overrides the user's true city (e.g. Xiamen)!
+                guard !Task.isCancelled else { return }
+                guard store.nativeCapabilitySettings.allowsDeviceLocation || weatherQuery.cityQuery != nil else {
+                    promptForCity()
+                    return
+                }
                 let deviceLoc: LiveWeatherService.DeviceLocationHint? = (weatherQuery.cityQuery == nil)
-                    ? await LivePlaceSearchService.shared.resolveCurrentDeviceLocationHint(language: weatherOutputLang.appLanguage)
+                    ? await LivePlaceSearchService.shared.resolveCurrentDeviceLocationHint(
+                        language: weatherOutputLang.appLanguage, allowDeviceLocation: { store.nativeCapabilitySettings.allowsDeviceLocation }
+                    )
                     : nil
                 do {
                     let snapshot = try await weatherService.fetchWeather(
@@ -824,6 +841,9 @@ struct DSHLiveVoiceView: View {
                     guard !Task.isCancelled else { return }
                     let message: String
                     switch error {
+                    case CLError.geocodeFoundNoResult where !store.nativeCapabilitySettings.allowsDeviceLocation:
+                        promptForCity()
+                        return
                     case WeatherError.permissionDenied:
                         message = store.t("当前安装包未启用 Apple WeatherKit 签名权限，暂无法获取天气")
                     case CLError.denied:
@@ -841,7 +861,11 @@ struct DSHLiveVoiceView: View {
         }
 
         // P2b: ChatGPT-style Interactive Place Recommendation Cards (Apple MapKit / 高德 POI + Flash highlights + Multi-Map Jump!)
-        if let placeQuery = LivePlaceQueryDetector.detect(in: text) {
+        if store.nativeCapabilitySettings.locationAndWeather,
+           let placeQuery = LivePlaceQueryDetector.detect(in: text),
+           !(LivePlaceQueryDetector.explicitArea(placeQuery.locationQuery) == nil &&
+             store.nativeCapabilitySettings.deviceLocationPrivacy == .precise &&
+             (store.permissionMode == .readOnly || store.permissionMode == .ask)) {
             isFetchingLiveCard = !recorder.liveAudioInterrupted
             let placeOutputLang = replyTargetLang ?? userSpokenLang
             let activeRoute = store.liveVoiceSessionRouteOverride ?? store.resolvedLiveVoiceRoute
@@ -854,6 +878,11 @@ struct DSHLiveVoiceView: View {
                 )
             }
             livePlaceTask = Task {
+                guard !Task.isCancelled else { return }
+                guard store.nativeCapabilitySettings.allowsDeviceLocation || LivePlaceQueryDetector.explicitArea(placeQuery.locationQuery) != nil else {
+                    promptForCity()
+                    return
+                }
                 let result = await LivePlaceSearchService.shared.searchAndEnrichPlaces(
                     userPrompt: text,
                     query: placeQuery.searchKeyword,
@@ -861,7 +890,8 @@ struct DSHLiveVoiceView: View {
                     categoryLabel: placeQuery.categoryLabel,
                     replyLanguage: placeOutputLang,
                     flashRoute: routeKey.isEmpty ? nil : activeRoute,
-                    flashApiKey: routeKey.isEmpty ? nil : routeKey
+                    flashApiKey: routeKey.isEmpty ? nil : routeKey,
+                    locationPrivacy: { store.nativeCapabilitySettings.deviceLocationPrivacy }
                 )
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
@@ -885,6 +915,10 @@ struct DSHLiveVoiceView: View {
                     } else {
                         guard isFetchingLiveCard else { return }
                         isFetchingLiveCard = false
+                        if !store.nativeCapabilitySettings.allowsDeviceLocation {
+                            promptForCity()
+                            return
+                        }
                         if placeQuery.locationQuery == nil {
                             store.showToast(store.t("请开启定位权限或说出城市名称"))
                         }

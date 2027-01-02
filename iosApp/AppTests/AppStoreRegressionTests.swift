@@ -294,6 +294,96 @@ final class AppStoreRegressionTests: XCTestCase {
         return store
     }
 
+    func testNativeSettingsMigrateAndPersistIndependently() throws {
+        isolatedDefaults.set(false, forKey: "dsh.ios.systemToolsEnabled")
+        let store = makeIsolatedStore()
+        XCTAssertFalse(store.nativeCapabilitySettings.calendarAndReminders)
+        XCTAssertFalse(store.nativeCapabilitySettings.systemActions)
+        XCTAssertTrue(store.nativeCapabilitySettings.deviceStatus)
+        store.nativeCapabilitySettings.calendarAndReminders = true
+        store.nativeCapabilitySettings.locationPrivacy = .off
+        let data = try XCTUnwrap(isolatedDefaults.data(forKey: "dsh.ios.nativeCapabilities.v1"))
+        XCTAssertEqual(try JSONDecoder().decode(NativeCapabilitySettings.self, from: data), store.nativeCapabilitySettings)
+        let restored = makeIsolatedStore()
+        XCTAssertEqual(restored.nativeCapabilitySettings, store.nativeCapabilitySettings)
+        restored.setSystemToolsEnabled(true)
+        XCTAssertTrue(restored.nativeCapabilitySettings.calendarAndReminders)
+        XCTAssertTrue(restored.nativeCapabilitySettings.systemActions)
+        XCTAssertEqual(restored.nativeCapabilitySettings.locationPrivacy, .off)
+    }
+
+    func testNearbyPlaceApprovalUsesParsedAreaAndLivePrivacy() async throws {
+        let store = makeIsolatedStore()
+        let convId = store.activeConversation.id
+        func search(_ json: String, automation: Bool = false) async -> AppStore.AgentToolResult {
+            await store.executeAgentTool(
+                call: ToolCallPayload(id: "nearby", name: "search_places", arguments: json),
+                permission: store.permissionMode, automation: automation, allowWrite: false, allowNetwork: true,
+                allowImage: false, convId: convId, workspaceTarget: .explicit(nil)
+            )
+        }
+        let nearby = #"{"query":"咖啡"}"#
+        store.setPermissionMode(.readOnly)
+        for enabled in [true, false] {
+            store.nativeCapabilitySettings.locationAndWeather = enabled
+            store.nativeCapabilitySettings.locationPrivacy = enabled ? .off : .precise
+            for args in [nearby, #"{"query":"咖啡","location":"  "}"#] {
+                let result = await search(args)
+                XCTAssertEqual(result.output, "error: 当前未开启定位，请先开启定位能力或在参数中指定城市或地区名称。")
+                XCTAssertTrue(store.pendingLocalApprovalsByConv.isEmpty)
+            }
+        }
+        store.nativeCapabilitySettings.locationAndWeather = true
+        store.nativeCapabilitySettings.locationPrivacy = .precise
+        let blocked = await search(nearby)
+        XCTAssertTrue(blocked.output.contains("只读"))
+        store.setPermissionMode(.auto)
+        let background = await search(nearby, automation: true)
+        XCTAssertTrue(background.output.contains("后台"))
+        XCTAssertTrue(store.pendingLocalApprovalsByConv.isEmpty)
+
+        store.setPermissionMode(.ask)
+        let task = Task { await search(nearby) }
+        defer { task.cancel() }
+        let deadline = Date().addingTimeInterval(2)
+        while store.pendingLocalApprovalsByConv[convId] == nil && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let request = try XCTUnwrap(store.pendingLocalApprovalsByConv[convId])
+        XCTAssertEqual(request.toolName, "search_places")
+        store.resolveLocalApproval(approved: false, for: convId)
+        let denied = await task.value
+        XCTAssertFalse(denied.succeeded)
+    }
+
+    func testNativeToolExecutionRejectsUnavailableScopesBeforeOSAccess() async {
+        let store = makeIsolatedStore()
+        store.nativeCapabilitySettings.locationPrivacy = .off
+        store.nativeCapabilitySettings.calendarAndReminders = false
+        store.nativeCapabilitySettings.clipboard = true
+        store.setPermissionMode(.auto)
+        func invoke(_ name: String, _ args: String = "{}", automation: Bool = false) async -> AppStore.AgentToolResult {
+            await store.executeAgentTool(
+                call: ToolCallPayload(id: name, name: name, arguments: args),
+                permission: store.permissionMode, allowNavigation: false, automation: automation, allowWrite: false,
+                allowNetwork: true, allowImage: false, workspaceTarget: .explicit(nil)
+            )
+        }
+        let denied = [
+            await invoke("get_current_location"), await invoke("get_weather"),
+            await invoke("search_contacts", #"{"query":"甲"}"#),
+            await invoke("ios_system_action", #"{"action":"create_reminder","title":"test"}"#),
+            await invoke("ios_system_action", #"{"action":"navigate_maps","title":"test"}"#),
+            await invoke("write_clipboard", #"{"text":"test"}"#),
+            await invoke("read_clipboard", automation: true),
+        ]
+        XCTAssertTrue(denied.allSatisfy { !$0.succeeded && $0.weatherCard == nil })
+        store.setPermissionMode(.readOnly)
+        let blocked = await invoke("read_clipboard")
+        XCTAssertTrue(blocked.output.contains("只读"))
+        XCTAssertTrue(store.pendingLocalApprovalsByConv.isEmpty)
+    }
+
     // MARK: - P0 #1: Multi-Session Workspace Isolation
 
     func testMultiSessionWorkspaceIsolation() {
@@ -1661,9 +1751,14 @@ extension AppStoreRegressionTests {
 
     @MainActor
     func testTransientNetworkDropAutoRetriesAndRecoversCleanly() async throws {
-        let server = try LocalRawChatMockServer { attempt, _ in
+        let store = makeIsolatedStore()
+        store.nativeCapabilitySettings.deviceStatus = true
+        let capturedBodies = OSAllocatedUnfairLock(initialState: [String]())
+        let server = try LocalRawChatMockServer { attempt, body in
+            capturedBodies.withLock { $0.append(body) }
             if attempt == 1 {
                 // Simulate sudden TCP drop when user locks screen or switches apps (-1005 networkConnectionLost)
+                Task { @MainActor in store.nativeCapabilitySettings.deviceStatus = false }
                 return .dropConnection
             }
             let okSSE = """
@@ -1679,7 +1774,6 @@ extension AppStoreRegressionTests {
         try await server.start()
         defer { server.stop() }
 
-        let store = makeIsolatedStore()
         let provider = ApiProviderProfile(
             id: "mock-retry",
             name: "MockRetry",
@@ -1701,6 +1795,10 @@ extension AppStoreRegressionTests {
             try? await Task.sleep(for: .milliseconds(50))
         }
 
+        let bodies = capturedBodies.withLock { $0 }
+        XCTAssertGreaterThanOrEqual(bodies.count, 2)
+        XCTAssertEqual(bodies.first?.contains("\"get_device_status\""), true)
+        XCTAssertEqual(bodies.last?.contains("\"get_device_status\""), false)
         let assistant = store.conversations.first(where: { $0.id == convId })?.messages.last
         XCTAssertEqual(assistant?.content, "recovered-after-drop")
         XCTAssertNil(assistant?.errorBanner, "Auto-recovered drop must not show an error banner")

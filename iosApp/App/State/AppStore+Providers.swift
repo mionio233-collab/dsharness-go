@@ -140,8 +140,10 @@ extension AppStore {
     }
 
     func setSystemToolsEnabled(_ enabled: Bool) {
-        systemToolsEnabled = enabled
-        userDefaults.set(enabled, forKey: Keys.systemToolsEnabled)
+        var settings = nativeCapabilitySettings
+        settings.systemActions = enabled
+        settings.calendarAndReminders = enabled
+        nativeCapabilitySettings = settings
     }
 
 }

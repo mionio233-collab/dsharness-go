@@ -102,18 +102,8 @@ extension AppStore {
             sysParts.append("## Skill: \(skill.name)\n\(skill.content)")
         }
         let canWriteImages = task.allowWrite && task.allowImageGeneration && multimodalSettings.image.isConfigured
-        let allowPlaceSearchForTask = task.allowNetwork && LivePlaceQueryDetector.shouldEnablePlaceSearchTool(for: task.prompt)
-        let toolsPayloadData = LocalSandboxToolEngine.toolsSchemaData(
-            taskMode: .smart,
-            allowWrite: task.allowWrite,
-            allowNetwork: task.allowNetwork,
-            allowImage: canWriteImages,
-            allowMusic: false,
-            allowVideo: false,
-            allowSystemActions: false,
-            allowPlaceSearch: allowPlaceSearchForTask,
-            allowWebSearch: task.allowNetwork
-        )
+        let placeSearchRequested = task.allowNetwork && LivePlaceQueryDetector.shouldEnablePlaceSearchTool(for: task.prompt)
+        var allowPlaceSearchForTask: Bool { placeSearchRequested && nativeCapabilitySettings.locationAndWeather && permissionMode != .readOnly }
 
         let autoKeepAliveToken = "auto-\(run.id.prefix(8))"
         if enableSystemSideEffects {
@@ -137,6 +127,17 @@ extension AppStore {
             for roundIdx in 0..<(maxAutoRounds + 1) {
                 if Task.isCancelled { throw CancellationError() }
                 let isFinalSynthesis = !extraTurns.isEmpty && (roundIdx == maxAutoRounds || toolRecords.count >= maxAutoToolCalls)
+                let roundToolsPayloadData = isFinalSynthesis ? nil : LocalSandboxToolEngine.toolsSchemaData(
+                    taskMode: .smart,
+                    allowWrite: task.allowWrite,
+                    allowNetwork: task.allowNetwork,
+                    allowImage: canWriteImages,
+                    allowMusic: false,
+                    allowVideo: false,
+                    allowSystemActions: false,
+                    allowPlaceSearch: allowPlaceSearchForTask,
+                    allowWebSearch: task.allowNetwork
+                )
                 if isFinalSynthesis {
                     extraTurns.append(.user(content: "已达到工具检索上限，请立即基于以上资料直接输出完整报告，不要再调用工具。"))
                 }
@@ -149,7 +150,7 @@ extension AppStore {
                     apiKey: key,
                     messages: [ChatMessage(role: .user, content: task.prompt)],
                     extraToolTurns: extraTurns,
-                    toolsJSONData: isFinalSynthesis ? nil : toolsPayloadData,
+                    toolsJSONData: roundToolsPayloadData,
                     systemPrompt: sysParts.joined(separator: "\n\n"),
                     effort: .medium,
                     fastBoost: false
@@ -170,13 +171,15 @@ extension AppStore {
                 for call in roundTools {
                     if Task.isCancelled { throw CancellationError() }
                     let t0 = Date()
-                    let res: (output: String, deliveredFile: DeliveredFile?, deliveredPlaces: [PlaceCardItem], succeeded: Bool)
+                    let res: AgentToolResult
                     if toolRecords.count >= maxAutoToolCalls {
-                        res = ("error: 已达到最大工具调用上限，未执行该操作。请基于已有资料直接输出完整报告。", nil, [], false)
+                        res = ("error: 已达到最大工具调用上限，未执行该操作。请基于已有资料直接输出完整报告。", nil, [], nil, false)
+                    } else if call.name.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == "search_places" && (!placeSearchRequested || permissionMode == .readOnly) {
+                        res = ("error: 本任务未启用地图检索。", nil, [], nil, false)
                     } else {
                         res = await executeAgentTool(
                             call: call,
-                            permission: .auto,
+                            permission: permissionMode == .readOnly ? .readOnly : .auto,
                             automation: true,
                             allowWrite: task.allowWrite,
                             allowNetwork: task.allowNetwork,

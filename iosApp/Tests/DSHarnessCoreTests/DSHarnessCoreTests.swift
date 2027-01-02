@@ -987,6 +987,9 @@ struct DSHarnessCoreTests {
         #expect(geoCands.contains(where: { $0.caseInsensitiveCompare("Xiamen") == .orderedSame }))
         let cqCands = LiveWeatherService.geocodingCandidates(for: "重庆")
         #expect(cqCands.contains(where: { $0.caseInsensitiveCompare("Chongqing") == .orderedSame }))
+        for local in ["今天的天气怎么样", "附近的天气", "我这里的天气"] {
+            #expect(LiveWeatherQueryDetector.detect(in: local)?.cityQuery == nil)
+        }
         let w2 = LiveWeatherQueryDetector.detect(in: "今天天气")
         #expect(w2 != nil && w2?.cityQuery == nil)
         let w3 = LiveWeatherQueryDetector.detect(in: "weather in Tokyo tomorrow")
@@ -1390,7 +1393,7 @@ struct DSHarnessCoreTests {
         #expect(engine.requiresUserApproval(toolName: "write_file", permission: .auto) == false)
         #expect(engine.requiresUserApproval(toolName: "create_office_document", permission: .auto) == false)
         #expect(engine.requiresUserApproval(toolName: "delete_file", permission: .auto) == true)
-        #expect(engine.requiresUserApproval(toolName: "ios_system_action", permission: .auto) == true)
+        #expect(engine.requiresUserApproval(toolName: "ios_system_action", permission: .auto) == false)
 
         // FullAccess mode: never prompts
         #expect(engine.requiresUserApproval(toolName: "write_file", permission: .fullAccess) == false)
@@ -2528,10 +2531,15 @@ extension DSHarnessCoreTests {
         let files = try #require(FileManager.default.enumerator(at: root.appendingPathComponent("App"),
                                                                  includingPropertiesForKeys: nil))
         let calls = try NSRegularExpression(pattern: #"(?:store|L10n)\.t\(\s*("(?:[^"\\]|\\["\\nrt])*")"#)
+        let storeCalls = try NSRegularExpression(pattern: #"(?<![.\w])t\(\s*("(?:[^"\\]|\\["\\nrt])*")"#)
         var required = Set<String>()
         for case let file as URL in files where file.pathExtension == "swift" {
             let text = try String(contentsOf: file, encoding: .utf8) as NSString
-            for match in calls.matches(in: text as String, range: NSRange(location: 0, length: text.length)) {
+            let isAppStore = file.deletingLastPathComponent().lastPathComponent == "State" &&
+                (file.lastPathComponent == "AppStore.swift" || file.lastPathComponent.hasPrefix("AppStore+"))
+            let range = NSRange(location: 0, length: text.length)
+            let bareCalls = isAppStore ? storeCalls.matches(in: text as String, range: range) : []
+            for match in calls.matches(in: text as String, range: range) + bareCalls {
                 let literal = text.substring(with: match.range(at: 1))
                 required.insert(try JSONDecoder().decode(String.self, from: Data(literal.utf8)))
             }
@@ -2540,11 +2548,12 @@ extension DSHarnessCoreTests {
         let source = try String(contentsOf: root.appendingPathComponent("Sources/DSHarnessCore/Design/LocalizationTables.swift"), encoding: .utf8)
         let sections = source.components(separatedBy: "static let ").dropFirst()
         #expect(sections.count == 6)
-        let formats = try NSRegularExpression(pattern: #"%(@|\.1f|%)"#)
+        let formats = try NSRegularExpression(pattern: #"%(?:%|(?:\d+\$)?[-+ #0]*(?:\d+|\*)?(?:\.(?:\d+|\*))?(?:hh|ll|[hlqztjL])?[@diuoxXfFeEgGaAcCsSp])"#)
         func parameters(_ text: String) -> [String] {
             formats.matches(in: text, range: NSRange(text.startIndex..., in: text))
                 .map { (text as NSString).substring(with: $0.range) }
         }
+        var referenceKeys: Set<String>?
         for section in sections {
             let name = String(section.prefix { $0 != ":" })
             var keys = Set<String>()
@@ -2556,6 +2565,9 @@ extension DSHarnessCoreTests {
                     #expect(parameters(key) == parameters(value), "\(name) 格式不匹配 \(key)")
                 }
             }
+            #expect(keys.contains("请先在上方开启对应的手机能力"))
+            if let referenceKeys { #expect(keys == referenceKeys, "\(name) 键集合不一致") }
+            else { referenceKeys = keys }
             #expect(required.subtracting(keys).isEmpty, "\(name) 缺失 \(required.subtracting(keys).sorted())")
         }
     }
@@ -3207,5 +3219,131 @@ extension DSHarnessCoreTests {
             fromRawMarkdown: "好！先看[1]。[break] 再读[happy](https://a.b)。", spokenCharCount: 0, flushAll: true
         )
         #expect(plain.chunks == ["好！", "先看[1]。[break] 再读happy。"])
+    }
+}
+
+extension DSHarnessCoreTests {
+    @Test("手机能力缺省值、旧数据解码和定位分级")
+    func nativeSettingsPrivacy() throws {
+        var settings = NativeCapabilitySettings()
+        #expect(settings.locationAndWeather && settings.deviceStatus && settings.calendarAndReminders && settings.systemActions)
+        #expect(!settings.contacts && !settings.clipboard && settings.locationPrivacy == .city)
+        let decoder = JSONDecoder()
+        #expect(try decoder.decode(NativeCapabilitySettings.self, from: Data("{}".utf8)) == settings)
+        let partial = try decoder.decode(NativeCapabilitySettings.self, from: Data(#"{"systemActions":false,"contacts":true}"#.utf8))
+        #expect(!partial.systemActions && partial.contacts && partial.calendarAndReminders && partial.locationPrivacy == .city)
+        #expect(try decoder.decode(NativeCapabilitySettings.self, from: JSONEncoder().encode(partial)) == partial)
+        let hint = LiveWeatherService.DeviceLocationHint(latitude: 31, longitude: 121, city: "上海", region: "上海",
+                                                        district: "黄浦区", street: "南京路", country: "中国")
+        let city = try #require(settings.redactedLocationPayload(hint))
+        let json = try JSONDecoder().decode([String: String].self, from: JSONEncoder().encode(city))
+        #expect(json == ["country": "中国", "region": "上海", "city": "上海", "district": "黄浦区"])
+        settings.locationPrivacy = .off
+        #expect(settings.redactedLocationPayload(hint) == nil)
+        settings.locationPrivacy = .precise
+        let precise = try #require(settings.redactedLocationPayload(hint))
+        #expect(precise.street == "南京路" && precise.latitude == 31 && precise.longitude == 121)
+        settings.locationAndWeather = false
+        #expect(settings.redactedLocationPayload(hint) == nil)
+    }
+
+    @Test("原生工具下发遵守任务、开关、地图和联网范围")
+    func nativeSchemaScope() throws {
+        var settings = NativeCapabilitySettings()
+        func schema(_ mode: ChatTaskMode = .smart, write: Bool = true, network: Bool = true,
+                    places: Bool = true) -> [String: [String: Any]] {
+            let entries = LocalSandboxToolEngine.toolsSchema(
+                taskMode: mode, allowWrite: write, allowNetwork: network, allowImage: false, allowMusic: false,
+                allowVideo: false, allowSystemActions: true, allowPlaceSearch: places, nativeCapabilities: settings
+            )
+            var result: [String: [String: Any]] = [:]
+            for entry in entries {
+                if let f = entry["function"] as? [String: Any], let name = f["name"] as? String,
+                   NativeTool(rawValue: name) != nil { result[name] = f["parameters"] as? [String: Any] }
+            }
+            return result
+        }
+        func actions() -> [String] {
+            let properties = schema()["ios_system_action"]?["properties"] as? [String: Any]
+            return (properties?["action"] as? [String: Any])?["enum"] as? [String] ?? []
+        }
+        #expect(Set(schema().keys) == ["get_current_location", "get_weather", "get_device_status", "search_places",
+                                      "read_calendar_events", "read_reminders", "ios_system_action"])
+        #expect(schema(.workspace, places: false).isEmpty)
+        for prompt in ["我在哪里？", "不要调用地图，告诉我当前位置"] {
+            let names = schema(.chat, places: LivePlaceQueryDetector.shouldEnablePlaceSearchTool(for: prompt))
+            #expect(names["search_places"] == nil && names["get_current_location"] != nil)
+        }
+        settings.contacts = true
+        settings.clipboard = true
+        #expect(Set(schema(.phone).keys) == Set(NativeTool.allCases.map(\.rawValue)))
+        #expect(schema()["search_contacts"]?["required"] as? [String] == ["query"])
+        #expect(schema()["write_clipboard"]?["required"] as? [String] == ["text"])
+        #expect(schema(write: false)["write_clipboard"] == nil && schema(write: false)["read_clipboard"] != nil)
+        #expect(schema(network: false)["get_weather"] == nil && schema(network: false)["search_places"] == nil)
+        settings.locationPrivacy = .off
+        #expect(schema()["get_current_location"] == nil && schema()["get_weather"] != nil)
+        settings.locationAndWeather = false
+        settings.deviceStatus = false
+        settings.calendarAndReminders = false
+        #expect(actions() == ["navigate_maps", "share_text", "run_shortcut"])
+        #expect(Set(schema().keys) == ["search_contacts", "read_clipboard", "write_clipboard", "ios_system_action"])
+        settings.systemActions = false
+        #expect(schema()["ios_system_action"] == nil)
+        settings.calendarAndReminders = true
+        #expect(actions() == ["create_calendar_event", "create_reminder"])
+    }
+
+    @Test("原生隐私读取与系统变更遵循四档审批")
+    func nativeToolApprovals() {
+        let engine = LocalSandboxToolEngine(workspaceRoot: FileManager.default.temporaryDirectory)
+        for privacy in [LocationPrivacyLevel.city, .precise] {
+            for mode in LocalPermissionMode.allCases {
+                let blocked = engine.isBlockedByReadOnly(toolName: "get_current_location", permission: mode, locationPrivacy: privacy)
+                let approval = engine.requiresUserApproval(toolName: "get_current_location", permission: mode, locationPrivacy: privacy)
+                #expect(engine.isBlockedByReadOnly(toolName: "search_places", permission: mode, locationPrivacy: privacy) == blocked)
+                #expect(engine.requiresUserApproval(toolName: "search_places", permission: mode, locationPrivacy: privacy) == approval)
+                #expect(blocked == (privacy == .precise && mode == .readOnly))
+                #expect(approval == (privacy == .precise && mode == .ask))
+            }
+        }
+        let queries = ["get_weather", "get_device_status", "search_places", "web_search"]
+        let sensitive = ["read_calendar_events", "read_reminders", "search_contacts", "read_clipboard",
+                         "write_clipboard", "ios_system_action"]
+        for tool in queries + sensitive {
+            for mode in LocalPermissionMode.allCases {
+                #expect(engine.isBlockedByReadOnly(toolName: tool, permission: mode) == (mode == .readOnly && sensitive.contains(tool)))
+                #expect(engine.requiresUserApproval(toolName: tool, permission: mode) == (mode == .ask && sensitive.contains(tool)))
+            }
+        }
+    }
+
+    @Test("原生工具参数在审批之前完成解析")
+    func nativeToolArguments() throws {
+        for tool in NativeTool.allCases {
+            #expect(throws: (any Error).self) { try ParsedNativeToolArgs(tool: tool, json: "[]") }
+        }
+        let invalid: [(NativeTool, String)] = [
+            (.reminders, #"{"include_completed":null}"#), (.places, #"{"query":"咖啡","location":null}"#),
+            (.weather, #"{"city":null}"#), (.events, #"{"days_ahead":null}"#),
+            (.contacts, "{}"), (.contacts, #"{"query":" * "}"#), (.places, #"{"query":" "}"#),
+            (.writeClipboard, "{}"), (.writeClipboard, #"{"text":false}"#), (.writeClipboard, #"{"text":" "}"#),
+            (.action, #"{"title":"test"}"#), (.action, #"{"action":"share_text","title":" "}"#),
+            (.events, #"{"days_ahead":0}"#), (.events, #"{"start_iso":"bad"}"#),
+            (.events, #"{"start_iso":"2027-01-02T00:00:00Z","end_iso":"2027-01-01T00:00:00Z"}"#),
+            (.weather, #"{"day":"yesterday"}"#), (.reminders, #"{"include_completed":"true"}"#),
+        ]
+        for (tool, json) in invalid {
+            #expect(throws: (any Error).self) { try ParsedNativeToolArgs(tool: tool, json: json) }
+        }
+        for json in [#"{"query":"咖啡"}"#, #"{"query":"咖啡","location":"  "}"#, #"{"query":"咖啡","location":"Nearby"}"#] {
+            guard case .places(_, nil, _) = try ParsedNativeToolArgs(tool: .places, json: json) else {
+                Issue.record("附近查询必须按本机定位审批")
+                continue
+            }
+        }
+        let parsed = try ParsedNativeToolArgs(tool: .writeClipboard, json: #"{"text":" test "}"#)
+        guard case let .writeClipboard(text) = parsed else { Issue.record("工具类型错误"); return }
+        #expect(text == " test ")
     }
 }

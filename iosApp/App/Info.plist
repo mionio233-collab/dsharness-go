@@ -65,12 +65,14 @@
 	<true/>
 	<key>UIFileSharingEnabled</key>
 	<true/>
+	<key>NSContactsUsageDescription</key>
+	<string>仅在你开启通讯录能力并明确查询时，按关键字检索匹配的联系人，绝不上传整本通讯录。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>用于在实时语音与对话中为你推荐附近的美食、游玩地点，并支持一键跳转高德等地图导航。</string>
+	<string>用于按需查询当前位置、当地天气和附近地点，并支持地图导航。</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>用于通过 AI 系统动作工具在你的日历中创建日程事件。</string>
+	<string>用于通过 AI 系统动作工具读取和创建日历日程。</string>
 	<key>NSCalendarsUsageDescription</key>
-	<string>用于通过 AI 系统动作工具在你的日历中创建日程事件。</string>
+	<string>用于通过 AI 系统动作工具读取和创建日历日程。</string>
 	<key>NSCameraUsageDescription</key>
 	<string>用于扫描电脑端 DSHarness Go 互联插件的配对二维码或账号登录二维码。</string>
 	<key>NSLocalNetworkUsageDescription</key>
@@ -82,9 +84,9 @@
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>用于将分享快照卡与内置看图器中的图片保存到系统相册。</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>用于通过 AI 系统动作工具创建系统提醒事项。</string>
+	<string>用于通过 AI 系统动作工具读取和创建系统提醒事项。</string>
 	<key>NSRemindersUsageDescription</key>
-	<string>用于通过 AI 系统动作工具创建系统提醒事项。</string>
+	<string>用于通过 AI 系统动作工具读取和创建系统提醒事项。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>用于将你的语音实时转写为对话文字。</string>
 	<key>UIApplicationSceneManifest</key>

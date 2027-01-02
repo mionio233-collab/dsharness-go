@@ -264,6 +264,13 @@ public enum LiveUtteranceSanitizer {
 /// Detects natural-language food, nightlife, attraction, café, and "fun places nearby / in <city>" queries
 /// across Chinese, English, Japanese, and Korean so Live Voice can surface interactive place cards instantly.
 public enum LivePlaceQueryDetector {
+    /// 附近的别名与省略地区共用定位审批，指定地区不回退到 GPS。
+    public static func explicitArea(_ location: String?) -> String? {
+        guard let area = location?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !["", "附近", "nearby", "near me"].contains(area.lowercased()) else { return nil }
+        return area
+    }
+
     public struct Detection: Sendable, Equatable {
         /// Optional explicit city/district/landmark (e.g. `"新宿"`, `"厦门中山路"`, `"成都太古里"`). `nil` means user's current GPS location.
         public let locationQuery: String?
@@ -366,6 +373,9 @@ public enum LivePlaceQueryDetector {
     public static func shouldEnablePlaceSearchTool(for rawPrompt: String) -> Bool {
         let trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !isMapToolExplicitlyDisallowed(in: trimmed) else { return false }
+        if trimmed.range(of: #"^(?:请问|告诉我)?我(?:现在|目前|当前)?在哪(?:里|儿)?[呢啊吗？?。]*$"#, options: .regularExpression) != nil {
+            return false
+        }
         if detect(in: trimmed) != nil { return true }
 
         let lower = trimmed.lowercased()

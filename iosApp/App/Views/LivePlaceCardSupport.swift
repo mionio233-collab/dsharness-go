@@ -12,7 +12,7 @@ import UIKit
 @MainActor
 final class OneShotLocationFetcher: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
-    private var continuation: CheckedContinuation<CLLocation?, Never>?
+    private var continuations: [(continuation: CheckedContinuation<CLLocation?, Never>, allowed: @MainActor () -> Bool)] = []
     private var timeoutTask: Task<Void, Never>?
 
     override init() {
@@ -21,7 +21,8 @@ final class OneShotLocationFetcher: NSObject, CLLocationManagerDelegate {
         manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
     }
 
-    func fetchCurrentLocation(timeoutSeconds: Double = 4.2) async -> CLLocation? {
+    func fetchCurrentLocation(timeoutSeconds: Double = 4.2, allowed: @escaping @MainActor () -> Bool) async -> CLLocation? {
+        guard allowed() else { return nil }
         let status = manager.authorizationStatus
         if status == .denied || status == .restricted {
             return nil
@@ -32,18 +33,22 @@ final class OneShotLocationFetcher: NSObject, CLLocationManagerDelegate {
             return cached
         }
         return await withCheckedContinuation { cont in
-            self.continuation = cont
+            // 多个会话同时定位时共用一次系统请求。
+            continuations.append((cont, allowed))
+            guard continuations.count == 1 else { return }
             if status == .notDetermined {
                 // Allow up to 20s while the iOS system Location Permission dialog is displayed on screen;
                 // once user taps Allow, `locationManagerDidChangeAuthorization` resets timeout to 4.2s for the GPS fix!
                 self.timeoutTask = Task { [weak self] in
                     try? await Task.sleep(for: .seconds(20.0))
+                    guard !Task.isCancelled else { return }
                     self?.finish(with: self?.manager.location)
                 }
                 manager.requestWhenInUseAuthorization()
             } else {
                 self.timeoutTask = Task { [weak self] in
                     try? await Task.sleep(for: .seconds(timeoutSeconds))
+                    guard !Task.isCancelled else { return }
                     self?.finish(with: self?.manager.location)
                 }
                 manager.requestLocation()
@@ -54,20 +59,24 @@ final class OneShotLocationFetcher: NSObject, CLLocationManagerDelegate {
     private func finish(with location: CLLocation?) {
         timeoutTask?.cancel()
         timeoutTask = nil
-        guard let cont = continuation else { return }
-        continuation = nil
-        cont.resume(returning: location)
+        for pending in continuations { pending.continuation.resume(returning: pending.allowed() ? location : nil) }
+        continuations.removeAll()
     }
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         let status = manager.authorizationStatus
         Task { @MainActor [weak self] in
-            guard let self, self.continuation != nil else { return }
+            guard let self, !self.continuations.isEmpty else { return }
             switch status {
             case .authorizedWhenInUse, .authorizedAlways:
+                guard self.continuations.contains(where: { $0.allowed() }) else {
+                    self.finish(with: nil)
+                    return
+                }
                 self.timeoutTask?.cancel()
                 self.timeoutTask = Task { [weak self] in
                     try? await Task.sleep(for: .seconds(4.2))
+                    guard !Task.isCancelled else { return }
                     self?.finish(with: self?.manager.location)
                 }
                 self.manager.requestLocation()
@@ -109,8 +118,10 @@ final class LivePlaceSearchService {
     private init() {}
 
     /// Resolves the phone's real GPS coordinate + reverse-geocoded city/region (immune to VPN/proxy IP location!).
-    func resolveCurrentDeviceLocationHint(language: AppLanguagePreference) async -> LiveWeatherService.DeviceLocationHint? {
-        guard let gps = await locationFetcher.fetchCurrentLocation(timeoutSeconds: 3.6) else {
+    func resolveCurrentDeviceLocationHint(
+        language: AppLanguagePreference, allowDeviceLocation: @escaping @MainActor () -> Bool
+    ) async -> LiveWeatherService.DeviceLocationHint? {
+        guard allowDeviceLocation(), let gps = await locationFetcher.fetchCurrentLocation(timeoutSeconds: 3.6, allowed: allowDeviceLocation) else {
             return nil
         }
         let coord = gps.coordinate
@@ -126,22 +137,22 @@ final class LivePlaceSearchService {
         }
         let geocoder = CLGeocoder()
         let placemark = try? await geocoder.reverseGeocodeLocation(gps, preferredLocale: Locale(identifier: localeId)).first
+        guard allowDeviceLocation() else { return nil }
         let city = placemark?.locality ?? placemark?.subAdministrativeArea ?? placemark?.administrativeArea ?? ""
-        let region = [placemark?.country, placemark?.administrativeArea]
-            .compactMap { $0 }
-            .filter { !$0.isEmpty && $0 != city }
-            .joined(separator: " ")
         return LiveWeatherService.DeviceLocationHint(
             latitude: coord.latitude,
             longitude: coord.longitude,
             city: city,
-            region: region
+            region: placemark?.administrativeArea ?? "",
+            district: placemark?.subAdministrativeArea.flatMap { $0.isEmpty || $0 == city ? nil : $0 },
+            street: placemark?.thoroughfare ?? placemark?.subLocality,
+            country: placemark?.country
         )
     }
 
     /// Searches real verified places via Apple MapKit (`AutoNavi/高德` in Mainland China, Apple Maps globally),
     /// enriches thumbnails (`og:image` / Wikipedia) concurrently, and optionally asks the user's fast Flash model
-    /// to write natural ChatGPT-style per-venue recommendations + unified spoken intro mentioning the #1 closest venue.
+    /// to write natural ChatGPT-style per-venue recommendations + unified spoken intro mentioning the #1 recommended venue.
     func searchAndEnrichPlaces(
         userPrompt: String,
         query: String,
@@ -149,13 +160,15 @@ final class LivePlaceSearchService {
         categoryLabel: String,
         replyLanguage: LiveDetectedLanguage,
         flashRoute: LiveVoiceModelRouteCandidate?,
-        flashApiKey: String?
+        flashApiKey: String?,
+        locationPrivacy: @escaping @MainActor () -> LocationPrivacyLevel
     ) async -> LivePlaceSearchResult? {
         let rawPlaces = await searchMapKitPlaces(
             query: query,
             locationQuery: locationQuery,
             fallbackCategory: categoryLabel,
-            maxCount: 4
+            maxCount: 4,
+            locationPrivacy: locationPrivacy
         )
         guard !rawPlaces.isEmpty else { return nil }
 
@@ -246,47 +259,38 @@ final class LivePlaceSearchService {
         count: Int,
         language: LiveDetectedLanguage
     ) -> String {
-        let distText = topPlace.formattedDistance
         if let ai = aiIntro {
-            // If the AI intro already naturally mentions the closest venue, use it verbatim!
+            // If the AI intro already naturally mentions the first venue, use it verbatim!
             let baseName = Self.cleanVenueNameForSpeech(topPlace.name, language: .en)
             if ai.localizedCaseInsensitiveContains(spokenTopName) || ai.localizedCaseInsensitiveContains(baseName) {
                 return ai
             }
             switch language {
             case .en:
-                let distClause = distText.map { " (about \($0) away)" } ?? ""
-                return "\(ai) The closest spot is \(spokenTopName)\(distClause) — tap any card below to navigate."
+                return "\(ai) The first suggestion is \(spokenTopName) — tap any card below to navigate."
             case .ja:
-                let distClause = distText.map { "（約\($0)）" } ?? ""
-                return "\(ai) 一番近いのは\(spokenTopName)\(distClause)です。下のカードから地図で開けます。"
+                return "\(ai) 最初のおすすめは\(spokenTopName)です。下のカードから地図で開けます。"
             case .ko:
-                let distClause = distText.map { " (약 \($0))" } ?? ""
-                return "\(ai) 가장 가까운 곳은 \(spokenTopName)\(distClause)입니다. 아래 카드를 눌러 지도로 이동하세요."
+                return "\(ai) 첫 번째 추천 장소는 \(spokenTopName)입니다. 아래 카드를 눌러 지도로 이동하세요."
             default:
-                let distClause = distText.map { "（约\($0)）" } ?? ""
-                return "\(ai) 最近的是\(topPlace.name)\(distClause)，点击下方卡片即可直接导航。"
+                return "\(ai) 第一家是\(topPlace.name)，点击下方卡片即可直接导航。"
             }
         }
         let loc = locationQuery?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         switch language {
         case .en:
             let area = loc.isEmpty ? "nearby" : "around \(loc)"
-            let distClause = distText.map { " (about \($0) away)" } ?? ""
-            return "Found \(count) great spots \(area). The closest one is \(spokenTopName)\(distClause) — tap any card below to open in maps."
+            return "Found \(count) great spots \(area). The first suggestion is \(spokenTopName) — tap any card below to open in maps."
         case .ja:
             let area = loc.isEmpty ? "近く" : "\(loc)周辺"
-            let distClause = distText.map { "（約\($0)）" } ?? ""
-            return "\(area)でおすすめを\(count)件見つけました。一番近いのは\(spokenTopName)\(distClause)です。下のカードをタップして地図で開けます。"
+            return "\(area)でおすすめを\(count)件見つけました。最初のおすすめは\(spokenTopName)です。下のカードをタップして地図で開けます。"
         case .ko:
             let area = loc.isEmpty ? "근처" : "\(loc) 주변"
-            let distClause = distText.map { " (약 \($0))" } ?? ""
-            return "\(area)에서 \(count)곳을 찾았어요. 가장 가까운 곳은 \(spokenTopName)\(distClause)입니다."
+            return "\(area)에서 \(count)곳을 찾았어요. 첫 번째 추천 장소는 \(spokenTopName)입니다."
         default:
             let area = loc.isEmpty ? "你附近" : "\(loc)一带"
             let cat = categoryLabel.isEmpty ? "地点" : categoryLabel
-            let distClause = distText.map { "（距你约\($0)）" } ?? ""
-            return "为你找到\(area)\(count)个不错的\(cat)，最近的是\(topPlace.name)\(distClause)，点击下方卡片即可跳转高德或系统地图。"
+            return "为你找到\(area)\(count)个不错的\(cat)，第一家是\(topPlace.name)，点击下方卡片即可跳转高德或系统地图。"
         }
     }
 
@@ -305,57 +309,33 @@ final class LivePlaceSearchService {
         query: String,
         locationQuery: String?,
         fallbackCategory: String = "",
-        maxCount: Int = 5
+        maxCount: Int = 5,
+        locationPrivacy: @escaping @MainActor () -> LocationPrivacyLevel
     ) async -> [PlaceCardItem] {
-        // 1. Determine search center (explicit district/city vs live GPS)
-        var userGPS: CLLocation?
-        var userComparisonLocation: CLLocation?
-        var targetRegion: MKCoordinateRegion?
-
-        var trimmedLoc = locationQuery?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let isExplicitKnownArea = LivePlaceQueryDetector.isKnownAreaName(trimmedLoc)
-
-        // Always grab live GPS when no known distant city was named (enables geo-sanity check against bogus location matches!)
-        if trimmedLoc.isEmpty || trimmedLoc == "附近" || trimmedLoc.lowercased() == "nearby" || trimmedLoc.lowercased() == "near me" || !isExplicitKnownArea {
-            if let gps = await locationFetcher.fetchCurrentLocation() {
-                userGPS = gps
+        let area = LivePlaceQueryDetector.explicitArea(locationQuery)
+        let trimmedLoc = area ?? ""
+        let privacy = locationPrivacy()
+        let targetRegion: MKCoordinateRegion
+        var refLocation: CLLocation?
+        if let area {
+            guard let region = await resolveAreaRegion(query: area, cityOnly: false) else { return [] }
+            targetRegion = region
+        } else {
+            // 异步期间档位变化即终止，不能把城市查询升级为未经审批的精确查询。
+            let allowed: @MainActor () -> Bool = { privacy != .off && locationPrivacy() == privacy }
+            guard allowed(), let gps = await locationFetcher.fetchCurrentLocation(allowed: allowed), allowed() else { return [] }
+            switch privacy {
+            case .city:
+                guard let city = try? await CLGeocoder().reverseGeocodeLocation(gps).first?.locality,
+                      !city.isEmpty, allowed(),
+                      let region = await resolveAreaRegion(query: city, cityOnly: true), allowed() else { return [] }
+                targetRegion = region
+            case .precise:
                 let aligned = MapNavigationURLBuilder.wgs84ToGCJ02(latitude: gps.coordinate.latitude, longitude: gps.coordinate.longitude)
-                userComparisonLocation = CLLocation(latitude: aligned.lat, longitude: aligned.lon)
-            }
-        }
-
-        if !trimmedLoc.isEmpty && trimmedLoc != "附近" && trimmedLoc.lowercased() != "nearby" && trimmedLoc.lowercased() != "near me" {
-            if let resolved = await resolveAreaRegion(query: trimmedLoc) {
-                // Geo-sanity guard: if an unknown/ambiguous location string resolved >150km away from the user's real GPS
-                // (e.g. ASR filler accidentally matching Taipei), discard it and stick to the user's real GPS neighborhood!
-                if !isExplicitKnownArea, let ref = userComparisonLocation {
-                    let dist = ref.distance(from: CLLocation(latitude: resolved.center.latitude, longitude: resolved.center.longitude))
-                    if dist > 150_000 {
-                        trimmedLoc = ""
-                    } else {
-                        targetRegion = resolved
-                    }
-                } else {
-                    targetRegion = resolved
-                }
-            }
-        }
-
-        if targetRegion == nil {
-            if let ref = userComparisonLocation {
-                targetRegion = MKCoordinateRegion(
-                    center: ref.coordinate,
-                    span: MKCoordinateSpan(latitudeDelta: 0.045, longitudeDelta: 0.045)
-                )
-            } else if let gps = await locationFetcher.fetchCurrentLocation() {
-                userGPS = gps
-                let aligned = MapNavigationURLBuilder.wgs84ToGCJ02(latitude: gps.coordinate.latitude, longitude: gps.coordinate.longitude)
-                userComparisonLocation = CLLocation(latitude: aligned.lat, longitude: aligned.lon)
-                targetRegion = MKCoordinateRegion(
-                    center: CLLocationCoordinate2D(latitude: aligned.lat, longitude: aligned.lon),
-                    span: MKCoordinateSpan(latitudeDelta: 0.045, longitudeDelta: 0.045)
-                )
-            } else {
+                let center = CLLocationCoordinate2D(latitude: aligned.lat, longitude: aligned.lon)
+                refLocation = CLLocation(latitude: center.latitude, longitude: center.longitude)
+                targetRegion = MKCoordinateRegion(center: center, span: MKCoordinateSpan(latitudeDelta: 0.045, longitudeDelta: 0.045))
+            case .off:
                 return []
             }
         }
@@ -389,17 +369,15 @@ final class LivePlaceSearchService {
         var seenKeys = Set<String>()
 
         // Search tight 4.5km neighborhood first; if fewer than 2 hits (e.g. suburban area), auto-expand to 16km!
-        var regionsToTry: [MKCoordinateRegion?] = [targetRegion]
-        if let reg = targetRegion {
-            regionsToTry.append(MKCoordinateRegion(
-                center: reg.center,
-                span: MKCoordinateSpan(latitudeDelta: max(reg.span.latitudeDelta * 3.5, 0.16), longitudeDelta: max(reg.span.longitudeDelta * 3.5, 0.16))
-            ))
-        }
-
-        for reg in regionsToTry {
+        let expanded = MKCoordinateRegion(
+            center: targetRegion.center,
+            span: MKCoordinateSpan(latitudeDelta: max(targetRegion.span.latitudeDelta * 3.5, 0.16),
+                                   longitudeDelta: max(targetRegion.span.longitudeDelta * 3.5, 0.16))
+        )
+        for reg in [targetRegion, expanded] {
             for q in queries {
                 let items = await runMKLocalSearch(query: q, region: reg)
+                guard area != nil || locationPrivacy() == privacy else { return [] }
                 for item in items {
                     guard let rawName = item.name?.trimmingCharacters(in: .whitespacesAndNewlines),
                           !rawName.isEmpty else { continue }
@@ -418,7 +396,6 @@ final class LivePlaceSearchService {
         }
 
         // For nearby GPS queries, sort strictly by real distance ascending so the closest KFC/Starbucks is ALWAYS #1!
-        let refLocation = userComparisonLocation ?? userGPS
         var mapped: [PlaceCardItem] = collected.map { item in
             let coord = item.placemark.coordinate
             let name = item.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? L10n.t("推荐地点", lang: AppStore.savedLanguage)
@@ -462,9 +439,13 @@ final class LivePlaceSearchService {
         return Array(mapped.prefix(maxCount))
     }
 
-    private func resolveAreaRegion(query: String) async -> MKCoordinateRegion? {
+    private func resolveAreaRegion(query: String, cityOnly: Bool) async -> MKCoordinateRegion? {
         let req = MKLocalSearch.Request()
         req.naturalLanguageQuery = query
+        if cityOnly {
+            req.resultTypes = .address
+            req.addressFilter = MKAddressFilter(including: .locality)
+        }
         let search = MKLocalSearch(request: req)
         guard let resp = try? await search.start(), let first = resp.mapItems.first else {
             return nil
@@ -601,7 +582,7 @@ final class LivePlaceSearchService {
         }
 
         let listLines = places.enumerated().map { idx, p in
-            "[\(idx)] \(p.name) | cat=\(p.category) | addr=\(p.address)" + (p.formattedDistance.map { " | dist=\($0)" } ?? "")
+            "[\(idx)] \(p.name) | cat=\(p.category) | addr=\(p.address)"
         }.joined(separator: "\n")
 
         let langRule = replyLanguage.llmReplyDirective(isUserLocked: true)
@@ -612,34 +593,34 @@ final class LivePlaceSearchService {
                 \(langRule)
                 すべての JSON の値（intro, summary, tip）は必ず自然な日本語のみで書いてください（中国語は一切使わないこと）。
                 Return ONLY valid compact JSON (no Markdown fences, no extra prose):
-                {"intro":"一番近いおすすめスポット名に自然に触れた1〜2文の日本語紹介","items":[{"index":0,"summary":"その場所の魅力を1文の日本語で紹介（20〜45文字）","tip":"短い補足（例: 家族向け・約1.2km）"}]}
+                {"intro":"最初のおすすめスポット名に自然に触れた1〜2文の日本語紹介","items":[{"index":0,"summary":"その場所の魅力を1文の日本語で紹介（20〜45文字）","tip":"短い補足（例: 家族向け）"}]}
                 """
             case .en:
                 return """
                 \(langRule)
                 ALL JSON values (intro, summary, tip) MUST be written strictly in natural English ONLY (never Chinese).
                 Return ONLY valid compact JSON (no Markdown fences, no extra prose):
-                {"intro":"one crisp conversational English intro naturally mentioning the #1 closest spot","items":[{"index":0,"summary":"one vivid 12-28 word English highlight describing why this spot fits the request","tip":"short English badge like 'Family-friendly' or '2.0km away'"}]}
+                {"intro":"one crisp conversational English intro naturally mentioning the #1 recommended spot","items":[{"index":0,"summary":"one vivid 12-28 word English highlight describing why this spot fits the request","tip":"short English badge like 'Family-friendly'"}]}
                 """
             case .ko:
                 return """
                 \(langRule)
                 모든 JSON 값(intro, summary, tip)은 반드시 자연스러운 한국어로만 작성하세요.
                 Return ONLY valid compact JSON (no Markdown fences, no extra prose):
-                {"intro":"가장 가까운 추천 장소를 자연스럽게 언급한 한 문장 한국어 안내","items":[{"index":0,"summary":"장소의 매력을 한 문장 한국어로 설명","tip":"짧은 태그 (예: 가족 추천 · 약 1.2km)"}]}
+                {"intro":"첫 번째 추천 장소를 자연스럽게 언급한 한 문장 한국어 안내","items":[{"index":0,"summary":"장소의 매력을 한 문장 한국어로 설명","tip":"짧은 태그 (예: 가족 추천)"}]}
                 """
             default:
                 return """
                 \(langRule)
                 所有 JSON 字段（intro、summary、tip）请使用自然中文口语。
                 Return ONLY valid compact JSON (no Markdown fences, no extra prose):
-                {"intro":"一句话自然口语开场推荐，自然提到最近的第1家店名","items":[{"index":0,"summary":"一句话亮点描述（18-40字，含特色或出行建议）","tip":"短标签，如'适合亲子'或'距你 320m'"}]}
+                {"intro":"一句话自然口语开场推荐，自然提到第1家店名","items":[{"index":0,"summary":"一句话亮点描述（18-40字，含特色或出行建议）","tip":"短标签，如'适合亲子'"}]}
                 """
             }
         }()
         let sys = """
         \(localizedSchemaPrompt)
-        Never invent fake addresses or phone numbers; only enrich the exact indexed places provided.
+        Do not mention distances. Never invent fake addresses or phone numbers; only enrich the exact indexed places provided.
         """
         let userMsg = "User asked: \(userPrompt)\nVerified real places:\n\(listLines)"
 

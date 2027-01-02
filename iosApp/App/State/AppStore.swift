@@ -96,6 +96,7 @@ final class AppStore {
         static let taskMode = "dsh.ios.taskMode"
         static let language = "dsh.ios.language"
         static let mobileSkills = "dsh.ios.mobileSkills.v1"
+        static let nativeCapabilities = "dsh.ios.nativeCapabilities.v1"
         static let systemToolsEnabled = "dsh.ios.systemToolsEnabled"
         static let petPositionX = "dsh.ios.petPosX"
         static let petPositionY = "dsh.ios.petPosY"
@@ -269,7 +270,15 @@ final class AppStore {
     var automationTasks: [AutomationTaskItem] = []
     var automationRuns: [AutomationRunRecord] = []
     var mobileSkills: [MobileSkill] = []
-    var systemToolsEnabled: Bool = true
+    var nativeCapabilitySettings = NativeCapabilitySettings() {
+        didSet {
+            userDefaults.set(try? JSONEncoder().encode(nativeCapabilitySettings), forKey: Keys.nativeCapabilities)
+            userDefaults.set(systemToolsEnabled, forKey: Keys.systemToolsEnabled)
+        }
+    }
+    var systemToolsEnabled: Bool {
+        nativeCapabilitySettings.systemActions || nativeCapabilitySettings.calendarAndReminders
+    }
 
     // MARK: - Appearance, Language & Plugins
     var visualTheme: AppVisualTheme = .liquidClear
@@ -1096,7 +1105,12 @@ final class AppStore {
         fastBoost = ud.bool(forKey: Keys.fastBoost)
         if let raw = ud.string(forKey: Keys.permissionMode), let p = LocalPermissionMode(rawValue: raw) { permissionMode = p }
         if ud.object(forKey: Keys.autoCheckUpdate) != nil { autoCheckUpdates = ud.bool(forKey: Keys.autoCheckUpdate) }
-        if ud.object(forKey: Keys.systemToolsEnabled) != nil { systemToolsEnabled = ud.bool(forKey: Keys.systemToolsEnabled) }
+        if let data = ud.data(forKey: Keys.nativeCapabilities),
+           let settings = try? JSONDecoder().decode(NativeCapabilitySettings.self, from: data) {
+            nativeCapabilitySettings = settings
+        } else if ud.object(forKey: Keys.systemToolsEnabled) != nil {
+            setSystemToolsEnabled(ud.bool(forKey: Keys.systemToolsEnabled))
+        }
         if let repo = ud.string(forKey: Keys.updateRepo), !repo.isEmpty { updateRepo = repo }
         if let raw = ud.string(forKey: Keys.localModelSource), let s = ModelDownloadSource(rawValue: raw) { localModelSource = s }
         activeLocalChatModelId = ud.string(forKey: Keys.activeLocalChatModel)
