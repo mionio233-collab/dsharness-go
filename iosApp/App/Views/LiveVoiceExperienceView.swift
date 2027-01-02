@@ -33,7 +33,6 @@ struct DSHLiveVoiceView: View {
     @State private var activeStreamHasEnqueuedAudio = false
     @State private var isFetchingLiveCard = false
     @State private var directSpokenMessageIds: Set<String> = []
-    @State private var interruptedTextByMessageId: [String: String] = [:]
     /// What the assistant was saying right when the user voice-interrupted: the barge-in pre-roll can carry the
     /// AI's last words into the user's transcript, so they are stripped from the next committed utterance.
     @State private var echoGuardText: String = ""
@@ -66,7 +65,7 @@ struct DSHLiveVoiceView: View {
         let phase: VisualPhase = {
             if isFetchingLiveCard { return .thinking }
             if speaker.isActivelyPlayingAudio { return .speaking }
-            if store.isStreaming || speaker.speakingMessageId != nil { return .thinking }
+            if (store.isStreaming && activeLiveReplyId != nil) || speaker.speakingMessageId != nil { return .thinking }
             if recorder.isRecording { return .listening }
             if isMuted { return .muted }
             return .idle
@@ -330,6 +329,11 @@ struct DSHLiveVoiceView: View {
             recorder.onVoiceBargeIn = { captured in
                 bargeInFromVoice(capturedTranscript: captured)
             }
+            recorder.onLiveAudioInterrupted = {
+                // 系统已撤销播放缓冲，保留文字流，不再等旧音频的完成回调。
+                stopLivePlayback()
+                return !isMuted
+            }
             speaker.onFinishSpeaking = {
                 guard !isMuted, !store.isStreaming, !isFetchingLiveCard, !recorder.isRecording else { return }
                 resumeListeningTask?.cancel()
@@ -374,40 +378,30 @@ struct DSHLiveVoiceView: View {
             recorder.bargeInSensitivity = nextSens
         }
         .onChange(of: latestAssistant?.content ?? "") { _, _ in
-            guard autoReadReplies,
-                  !isFetchingLiveCard,
-                  let reply = store.activeConversation.messages.last(where: { $0.role == .assistant }),
-                  reply.id == activeLiveReplyId,
-                  !directSpokenMessageIds.contains(reply.id),
-                  !reply.content.isEmpty else { return }
+            guard store.isStreaming, autoReadReplies, let reply = latestAssistant,
+                  reply.id == activeLiveReplyId, !reply.content.isEmpty else { return }
             drainReadySpeechChunks(for: reply, flushAll: false)
         }
-        .onChange(of: store.isStreaming) { wasStreaming, nowStreaming in
-            guard wasStreaming, !nowStreaming else { return }
-            let reply = store.activeConversation.messages.last(where: { $0.role == .assistant })
-            if autoReadReplies, let reply, reply.id == activeLiveReplyId, !directSpokenMessageIds.contains(reply.id), !reply.content.isEmpty {
+        // 即使首帧和末帧在一次 SwiftUI 刷新内到达，也按回复 ID 收尾一次。
+        .onChange(of: store.isStreaming ? nil : latestAssistant?.id) { _, completedId in
+            guard let completedId, completedId == activeLiveReplyId,
+                  !directSpokenMessageIds.contains(completedId), let reply = latestAssistant else { return }
+            if autoReadReplies, !reply.content.isEmpty {
                 drainReadySpeechChunks(for: reply, flushAll: true)
-                if activeStreamHasEnqueuedAudio {
-                    speaker.finishLiveStream()
-                    return
-                }
-            } else if activeStreamHasEnqueuedAudio {
-                speaker.finishLiveStream()
-                return
             }
-            if !isMuted && !isFetchingLiveCard && !recorder.isRecording {
-                resumeListeningTask?.cancel()
-                resumeListeningTask = Task {
-                    try? await Task.sleep(for: .milliseconds(80))
-                    guard !Task.isCancelled, !isMuted, !store.isStreaming, !recorder.isRecording, speaker.speakingMessageId == nil else { return }
-                    startContinuousListening()
-                }
+            if activeStreamHasEnqueuedAudio {
+                speaker.finishLiveStream()
+            } else if !isMuted && !recorder.isRecording {
+                startContinuousListening()
             }
         }
         .onChange(of: autoReadReplies) { _, enabled in
             if !enabled {
                 speaker.stop()
                 activeStreamHasEnqueuedAudio = false
+                if !isMuted && !store.isStreaming && !isFetchingLiveCard && !recorder.isRecording {
+                    startContinuousListening()
+                }
             }
         }
         .onDisappear {
@@ -613,12 +607,10 @@ struct DSHLiveVoiceView: View {
                 && store.liveVoiceSettings.syncTextWithSpeech
                 && autoReadReplies
                 && !speaker.isActivelyPlayingAudio
+                && (speaker.speakingMessageId != msg.id || speaker.revealedSpokenText.isEmpty)
                 && (store.isStreaming || speaker.speakingMessageId == msg.id)
 
             let displayText: String = {
-                if let truncated = interruptedTextByMessageId[msg.id], !truncated.isEmpty {
-                    return truncated
-                }
                 if isCurrentLiveTurn && store.liveVoiceSettings.syncTextWithSpeech && autoReadReplies {
                     if speaker.isActivelyPlayingAudio || speaker.speakingMessageId == msg.id {
                         return speaker.revealedSpokenText
@@ -662,7 +654,8 @@ struct DSHLiveVoiceView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .buttonStyle(.plain)
-                } else if let errBanner = msg.errorBanner, !errBanner.isEmpty {
+                }
+                if let errBanner = msg.errorBanner, !errBanner.isEmpty {
                     Text(errBanner)
                         .font(.caption)
                         .foregroundStyle(.red)
@@ -780,13 +773,9 @@ struct DSHLiveVoiceView: View {
         let replyTargetLang = resolution.effectiveReplyLanguage
         activeTurnLanguage = replyTargetLang ?? userSpokenLang
 
-        resumeListeningTask?.cancel()
-        liveWeatherTask?.cancel()
-        livePlaceTask?.cancel()
-        speaker.stop()
+        // 键盘也能在播报中提交。先结束上一轮，再决定本轮走卡片还是模型。
+        interruptLiveReply(cancelStream: true)
         _ = recorder.finishTurnKeepingWarmEngine()
-        spokenCharOffset = 0
-        activeStreamHasEnqueuedAudio = false
 
         if store.liveVoiceSettings.playLiveChimes {
             recorder.playLiveChime(.thinking)
@@ -794,9 +783,9 @@ struct DSHLiveVoiceView: View {
 
         // P2: Native Live Weather Card fast path (honors user's explicit reply language override too!)
         if let weatherQuery = LiveWeatherQueryDetector.detect(in: text) {
-            isFetchingLiveCard = true
+            isFetchingLiveCard = !recorder.liveAudioInterrupted
             let weatherOutputLang = replyTargetLang ?? userSpokenLang
-            if !isMuted {
+            if isFetchingLiveCard && !isMuted {
                 recorder.startBargeInMonitoring(
                     locale: userSpokenLang.speechLocale,
                     language: store.languagePreference,
@@ -817,12 +806,12 @@ struct DSHLiveVoiceView: View {
                         deviceLocation: deviceLoc
                     )
                     guard !Task.isCancelled else { return }
-                    isFetchingLiveCard = false
                     let assistantId = store.appendLiveLocalExchange(
                         userText: text,
                         assistantText: snapshot.spokenSummary, weatherCard: snapshot
                     )
-                    activeLiveReplyId = assistantId
+                    guard isFetchingLiveCard else { return }
+                    isFetchingLiveCard = false
                     if store.liveVoiceSettings.playLiveChimes {
                         recorder.playLiveChime(.cardReady)
                     }
@@ -833,7 +822,6 @@ struct DSHLiveVoiceView: View {
                     }
                 } catch {
                     guard !Task.isCancelled else { return }
-                    isFetchingLiveCard = false
                     let message: String
                     switch error {
                     case WeatherError.permissionDenied:
@@ -843,7 +831,9 @@ struct DSHLiveVoiceView: View {
                     default:
                         message = error.localizedDescription
                     }
-                    activeLiveReplyId = store.appendLiveLocalExchange(userText: text, assistantText: message)
+                    _ = store.appendLiveLocalExchange(userText: text, assistantText: message)
+                    guard isFetchingLiveCard else { return }
+                    isFetchingLiveCard = false
                     if !isMuted { startContinuousListening() }
                 }
             }
@@ -852,11 +842,11 @@ struct DSHLiveVoiceView: View {
 
         // P2b: ChatGPT-style Interactive Place Recommendation Cards (Apple MapKit / 高德 POI + Flash highlights + Multi-Map Jump!)
         if let placeQuery = LivePlaceQueryDetector.detect(in: text) {
-            isFetchingLiveCard = true
+            isFetchingLiveCard = !recorder.liveAudioInterrupted
             let placeOutputLang = replyTargetLang ?? userSpokenLang
             let activeRoute = store.liveVoiceSessionRouteOverride ?? store.resolvedLiveVoiceRoute
             let routeKey = store.loadApiKey(for: activeRoute.provider.id)
-            if !isMuted {
+            if isFetchingLiveCard && !isMuted {
                 recorder.startBargeInMonitoring(
                     locale: userSpokenLang.speechLocale,
                     language: store.languagePreference,
@@ -875,14 +865,15 @@ struct DSHLiveVoiceView: View {
                 )
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
-                    isFetchingLiveCard = false
+                    guard !Task.isCancelled else { return }
                     if let result, !result.places.isEmpty {
                         let assistantId = store.appendLiveLocalExchange(
                             userText: text,
                             assistantText: result.introText,
                             places: result.places
                         )
-                        activeLiveReplyId = assistantId
+                        guard isFetchingLiveCard else { return }
+                        isFetchingLiveCard = false
                         if store.liveVoiceSettings.playLiveChimes {
                             recorder.playLiveChime(.cardReady)
                         }
@@ -892,6 +883,8 @@ struct DSHLiveVoiceView: View {
                             startContinuousListening()
                         }
                     } else {
+                        guard isFetchingLiveCard else { return }
+                        isFetchingLiveCard = false
                         if placeQuery.locationQuery == nil {
                             store.showToast(store.t("请开启定位权限或说出城市名称"))
                         }
@@ -930,6 +923,7 @@ struct DSHLiveVoiceView: View {
             isUserLockedReplyLanguage: isUserLocked,
             flexibleLanguageTurn: flexibleTurn
         )
+        guard !recorder.liveAudioInterrupted else { return }
         activeLiveReplyId = store.activeConversation.messages.last(where: { $0.role == .assistant })?.id
         if !isMuted {
             // Keep barge-in ASR listening in the user's spoken language (e.g. Chinese) even when the AI replies in English!
@@ -943,13 +937,13 @@ struct DSHLiveVoiceView: View {
 
     private func speakFullDirectSummary(messageId: String, text: String, language: LiveDetectedLanguage? = nil, userSpokenLang: LiveDetectedLanguage) {
         let replyLang = language ?? LiveSpeechLanguageDetector.detect(text: text)
+        activeLiveReplyId = messageId
         directSpokenMessageIds.insert(messageId)
-        recorder.updateAssistantEchoReference(text)
         if !isMuted && !recorder.isBargeInMonitoring {
             recorder.startBargeInMonitoring(
                 locale: userSpokenLang.speechLocale,
                 language: store.languagePreference,
-                assistantText: text
+                assistantText: ""
             )
         }
         speaker.beginLiveStream(
@@ -968,9 +962,6 @@ struct DSHLiveVoiceView: View {
     }
 
     private func drainReadySpeechChunks(for reply: ChatMessage, flushAll: Bool) {
-        let plainSoFar = ChatFollowUpAdvisor.stripMarkdownForSpeech(reply.content)
-        recorder.updateAssistantEchoReference(plainSoFar)
-
         let extracted = LiveVoiceSentenceChunker.extractReadyChunks(
             fromRawMarkdown: reply.content,
             spokenCharCount: spokenCharOffset,
@@ -981,6 +972,7 @@ struct DSHLiveVoiceView: View {
             return
         }
         if !activeStreamHasEnqueuedAudio {
+            let plainSoFar = ChatFollowUpAdvisor.stripMarkdownForSpeech(reply.content)
             let replyLang = LiveSpeechLanguageDetector.detect(text: plainSoFar)
             // If the user explicitly locked a non-Chinese reply language (e.g. Japanese), keep it even if
             // the opening clause starts with Kanji (e.g. "今日、厦門...") before Hiragana/Katakana appears!
@@ -997,7 +989,7 @@ struct DSHLiveVoiceView: View {
                 recorder.startBargeInMonitoring(
                     locale: store.resolvedSpeechLocale,
                     language: store.languagePreference,
-                    assistantText: plainSoFar
+                    assistantText: ""
                 )
             }
             speaker.beginLiveStream(
@@ -1024,7 +1016,7 @@ struct DSHLiveVoiceView: View {
     }
 
     private func startContinuousListening() {
-        guard !isMuted else { return }
+        guard !isMuted, !recorder.liveAudioInterrupted else { return }
         resumeListeningTask?.cancel()
         speaker.stop()
         recorder.startRecording(
@@ -1034,14 +1026,22 @@ struct DSHLiveVoiceView: View {
         )
     }
 
-    private func freezeInterruptedTextIfNeeded() {
-        if let activeId = activeLiveReplyId,
-           store.liveVoiceSettings.syncTextWithSpeech,
-           speaker.isActivelyPlayingAudio {
-            let spoken = speaker.revealedSpokenText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !spoken.isEmpty {
-                interruptedTextByMessageId[activeId] = spoken
-            }
+    private func stopLivePlayback() {
+        resumeListeningTask?.cancel()
+        isFetchingLiveCard = false
+        speaker.stop()
+        activeLiveReplyId = nil
+        spokenCharOffset = 0
+        activeStreamHasEnqueuedAudio = false
+    }
+
+    private func interruptLiveReply(cancelStream: Bool) {
+        stopLivePlayback()
+        guard cancelStream else { return }
+        liveWeatherTask?.cancel()
+        livePlaceTask?.cancel()
+        if store.isStreaming {
+            store.stopStreaming()
         }
     }
 
@@ -1049,24 +1049,10 @@ struct DSHLiveVoiceView: View {
         #if canImport(UIKit)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         #endif
-        let spokenSoFar = speaker.revealedSpokenText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fallbackReply = store.activeConversation.messages.last(where: { $0.role == .assistant })
-            .map { ChatFollowUpAdvisor.stripMarkdownForSpeech($0.content) } ?? ""
-        let echoSource = spokenSoFar.isEmpty ? fallbackReply : spokenSoFar
-        echoGuardText = String(echoSource.suffix(48))
+        echoGuardText = speaker.speakingMessageId == nil ? "" : String(speaker.revealedSpokenText.suffix(48))
         echoGuardUntil = Date().addingTimeInterval(8)
-        freezeInterruptedTextIfNeeded()
-        resumeListeningTask?.cancel()
-        liveWeatherTask?.cancel()
-        livePlaceTask?.cancel()
-        isFetchingLiveCard = false
-        speaker.stop()
-        activeLiveReplyId = nil
-        spokenCharOffset = 0
-        activeStreamHasEnqueuedAudio = false
-        if store.isStreaming {
-            store.stopStreaming()
-        }
+        // 普通插话先停声音。整句提交时再取消文字，避免回声被二次过滤后只剩半句。
+        interruptLiveReply(cancelStream: LiveVoiceBargeInFilter.isInterruptCommand(capturedTranscript))
         isMuted = false
         recorder.promoteBargeInToActiveListening(clearTranscript: false)
     }
@@ -1075,24 +1061,13 @@ struct DSHLiveVoiceView: View {
         #if canImport(UIKit)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         #endif
-        freezeInterruptedTextIfNeeded()
-        resumeListeningTask?.cancel()
-        liveWeatherTask?.cancel()
-        livePlaceTask?.cancel()
-        isFetchingLiveCard = false
-        speaker.stop()
-        activeLiveReplyId = nil
-        spokenCharOffset = 0
-        activeStreamHasEnqueuedAudio = false
-        if store.isStreaming {
-            store.stopStreaming()
-        }
+        interruptLiveReply(cancelStream: true)
         isMuted = false
         startContinuousListening()
     }
 
     private func handleLiveMicButton() {
-        if speaker.speakingMessageId != nil || store.isStreaming || isFetchingLiveCard {
+        if speaker.speakingMessageId != nil || (store.isStreaming && activeLiveReplyId != nil) || isFetchingLiveCard {
             bargeInAndListen()
             return
         }
@@ -1151,6 +1126,7 @@ struct DSHLiveVoiceView: View {
         recorder.onAutoCommitMultilingualUtterance = nil
         recorder.onBargeInSoftDuck = nil
         recorder.onVoiceBargeIn = nil
+        recorder.onLiveAudioInterrupted = nil
         speaker.onFinishSpeaking = nil
         speaker.duplexAudioHost = nil
         _ = recorder.stopRecording(deactivateSession: true)

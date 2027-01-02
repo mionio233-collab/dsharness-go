@@ -6,6 +6,93 @@ import Testing
 @Suite("DSHarnessCore Protocol & Design Tests")
 struct DSHarnessCoreTests {
 
+    @Test("实时回复保留末帧，长度上限、服务端错误和提前断流不能报成功")
+    func liveVoiceStreamTermination() async throws {
+        final class Fixture: URLProtocol, @unchecked Sendable {
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+            override func stopLoading() {}
+            override func startLoading() {
+                let url = request.url!
+                let first = #"data: {"choices":[{"delta":{"content":"上半句"}}]}"#
+                let done = "data: [DONE]"
+                let lines: [String]
+                switch url.host {
+                case "done": lines = [first, done]
+                case "stop": lines = [first, #"data: {"choices":[{"delta":{"content":"下半句"},"finish_reason":"stop"}]}"#]
+                case "limit": lines = [first, #"data: {"choices":[{"delta":{"content":"末字"},"finish_reason":"length"}]}"#, done]
+                case "error": lines = [first, #"data: {"error":{"message":"fixture error"}}"#, done]
+                case "filtered": lines = [first, #"data: {"choices":[{"delta":{},"finish_reason":"content_filter"}]}"#, done]
+                case "errorDelta": lines = [first, #"data: {"choices":[{"delta":{"content":"末字"}}],"error":{"code":123}}"#, done]
+                case "eof": lines = [first]
+                case "anthropicStop":
+                    lines = [#"data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"上半句"}}"#,
+                             #"data: {"type":"message_stop"}"#]
+                case "json": lines = [#"{"choices":[{"message":{"content":"上半句"},"finish_reason":"length"}]}"#]
+                case "anthropic":
+                    lines = [#"data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"上半句"}}"#,
+                             #"data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}"#,
+                             #"data: {"type":"message_stop"}"#]
+                default: preconditionFailure()
+                }
+                let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: Data((lines.joined(separator: "\n\n") + "\n\n").utf8))
+                client?.urlProtocolDidFinishLoading(self)
+            }
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [Fixture.self]
+        let client = OpenAIChatClient(session: URLSession(configuration: config))
+        for mode in ["stop", "done", "limit", "error", "eof", "json", "anthropic", "filtered", "errorDelta", "anthropicStop"] {
+            let provider = ApiProviderProfile(name: "fixture", baseURL: "fixture://\(mode)/v1",
+                                               protocolKind: mode.hasPrefix("anthropic") ? .anthropic : .openAICompatible, models: ["fixture"])
+            let stream = await client.streamCompletion(provider: provider, apiKey: "test",
+                messages: [ChatMessage(role: .user, content: "离线")], systemPrompt: nil, effort: .off, fastBoost: true, requireExplicitEnd: true)
+            var text = ""
+            var done = 0
+            var failure: String?
+            do {
+                for try await delta in stream {
+                    text += delta.contentDelta
+                    if delta.isDone { done += 1 }
+                }
+            } catch {
+                failure = error.localizedDescription
+            }
+            let success = ["stop", "done", "anthropicStop"].contains(mode)
+            #expect(text == "上半句" + (mode == "stop" ? "下半句" : ["limit", "errorDelta"].contains(mode) ? "末字" : ""))
+            #expect(done == (success ? 1 : 0), "结束事件 \(mode)")
+            #expect((failure == nil) == success, "结果 \(mode)")
+            if mode == "error" { #expect(failure?.contains("fixture error") == true) }
+            if ["limit", "json", "anthropic"].contains(mode) { #expect(failure == ChatClientError.outputLimit.localizedDescription) }
+            if mode == "eof" { #expect(failure == ChatClientError.incompleteStream.localizedDescription) }
+        }
+    }
+
+    @Test("流式链接未闭合时不朗读 URL，正文和语气不随分片丢失")
+    func liveStreamingLinkBoundaries() {
+        for raw in ["具体内容请看[这篇文章](https://example.org/page)最后请带伞。",
+                    "请你打开这个网址[官网](https://a.b)[gentle]马上查看最新进展。"] {
+            let whole = LiveVoiceSentenceChunker.extractReadyChunks(fromRawMarkdown: raw, spokenCharCount: 0, flushAll: true)
+            for cut in 1..<raw.count {
+                let a = LiveVoiceSentenceChunker.extractReadyChunks(fromRawMarkdown: String(raw.prefix(cut)), spokenCharCount: 0, flushAll: false)
+                let b = LiveVoiceSentenceChunker.extractReadyChunks(fromRawMarkdown: raw, spokenCharCount: a.nextSpokenCharCount, flushAll: true)
+                #expect(a.chunks + b.chunks == whole.chunks)
+                #expect(b.nextSpokenCharCount == whole.nextSpokenCharCount)
+            }
+        }
+    }
+
+    @Test("插话口令与普通语气词分开，追问中重复的地名不能被当作已播回声")
+    func liveBargeInCommands() {
+        for word in ["嗯", "那个", "请问", "你好", "我想", "hello", "hey"] {
+            #expect(!LiveVoiceBargeInFilter.isInterruptCommand(word))
+        }
+        #expect(LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: "去上海", assistantSpoken: "上海明天多云"))
+        #expect(!LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: "我太棒", assistantSpoken: "哇，太棒了！"))
+    }
+
     @Test("实时语音忽略空识别结果，保留短打断词和完整转写")
     func liveSpeechCandidates() {
         func fused(_ sv: String, _ apple: String, noSpeech: Bool = false) -> String? {
@@ -30,6 +117,28 @@ struct DSHarnessCoreTests {
         #expect(LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: "停", assistantSpoken: "今天是晴天"))
         #expect(LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: "今天是晴天，停", assistantSpoken: "今天是晴天"))
         #expect(!LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: "晴天 The.", assistantSpoken: "今天是晴天"))
+    }
+
+    @Test("外放时保留真实能量衰减与插话开头，拒绝近似回声")
+    func liveSpeakerInterruption() {
+        func confirms(_ before: Double, _ after: Double) -> Bool {
+            LiveVoiceDuckRatioVerifier.shouldConfirmHumanBargeIn(
+                preDuckRMS: before, postDuckRMS: after, noiseFloor: 0.04, sensitivity: .standard)
+        }
+        #expect(!confirms(3.08, 1.045))
+        #expect(confirms(3.08, 2.30))
+        #expect(!LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: "我太棒。", assistantSpoken: "哇，太棒了！"))
+        #expect(LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: "等一下", assistantSpoken: "稍等片刻"))
+        #expect(LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: "Yes", assistantSpoken: "Would you like more examples?"))
+        #expect(LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: "明天呢", assistantSpoken: "明天多云"))
+        #expect(!LiveVoiceBargeInFilter.isInterruptCommand("说钱了我。"))
+        for command in ["停。", "等一下，", "Stop!", "待って", "잠깐"] {
+            #expect(LiveVoiceBargeInFilter.isInterruptCommand(command))
+        }
+        let full = "等一下，上海明天的天气怎么样？"
+        let fused = LiveVoiceASRFusion.selectBestTranscript(senseVoiceText: full, senseVoiceLanguage: .zh,
+            appleText: "上海明天的天气怎么样", appleLocaleIdentifier: "zh-CN")
+        #expect(fused?.text == full)
     }
 
     @Test("OKLCH perceptual accents preserve contrast and retint cleanly")
@@ -3066,5 +3175,37 @@ extension DSHarnessCoreTests {
         #expect(!result.succeeded)
         #expect(result.output.contains("已取消"))
         #expect(!result.output.contains("验证码"))
+    }
+
+    @Test("实时语音短句遇到转调或重置时分段，流式切片不漏读、不重读")
+    func liveVoiceShortToneTransitions() {
+        let expected = ["[excited] 真棒！", "你做到了！", "[gentle] 休息吧。慢慢来。", "[neutral] 三点见。"]
+        let input = expected.joined()
+        for step in [1, 2, 7, input.count] {
+            var offset = 0
+            var chunks: [String] = []
+            for start in stride(from: 0, to: input.count, by: step) {
+                let end = min(input.count, start + step)
+                let result = LiveVoiceSentenceChunker.extractReadyChunks(
+                    fromRawMarkdown: String(input.prefix(end)), spokenCharCount: offset, flushAll: end == input.count
+                )
+                chunks += result.chunks
+                offset = result.nextSpokenCharCount
+            }
+            #expect(offset == input.count)
+            #expect(chunks == expected)
+            var tone: String?
+            let tones = chunks.map { chunk in
+                let result = LiveEmotionCue.applyContinuity(to: chunk, activeTone: tone)
+                tone = result.activeTone
+                return result.chunkTone
+            }
+            #expect(tones == ["excited", "excited", "gentle", nil])
+            #expect(chunks.map(LiveEmotionCue.stripCues).joined() == "真棒！你做到了！休息吧。慢慢来。三点见。")
+        }
+        let plain = LiveVoiceSentenceChunker.extractReadyChunks(
+            fromRawMarkdown: "好！先看[1]。[break] 再读[happy](https://a.b)。", spokenCharCount: 0, flushAll: true
+        )
+        #expect(plain.chunks == ["好！", "先看[1]。[break] 再读happy。"])
     }
 }

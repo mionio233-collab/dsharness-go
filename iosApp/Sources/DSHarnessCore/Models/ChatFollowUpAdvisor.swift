@@ -722,11 +722,25 @@ public enum LiveVoiceSentenceChunker {
         while i < total {
             let ch = chars[i]
             if ch == "[" {
+                // 单次合成只能指定一种语气。转调或重置前先送出积压的短句，标签留给下一段。
+                if bracketDepth == 0, i > cursor, let end = chars[i...].firstIndex(of: "]"),
+                   end + 1 < total, chars[end + 1] != "(",
+                   LiveEmotionCue.containsCue(String(chars[i...end])),
+                   LiveEmotionCue.classifyCueBody(String(chars[(i + 1)..<end])) != .pause {
+                    let pending = String(chars[cursor..<i]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if hasSpeakableContent(pending) {
+                        chunks.append(pending)
+                        cursor = i
+                        isFirstChunk = false
+                    }
+                }
                 bracketDepth += 1
                 i += 1
                 continue
             }
             if ch == "]" {
+                // 完整链接已被替换为标题。半截 URL 的冒号不能推进朗读位置。
+                if !flushAll, bracketDepth == 1, i + 1 < total, chars[i + 1] == "(" { break }
                 bracketDepth = max(0, bracketDepth - 1)
                 i += 1
                 continue
@@ -848,18 +862,26 @@ public enum LiveVoiceSentenceChunker {
 /// Rejects residual loudspeaker bleed that matches what the assistant is currently saying,
 /// while triggering instant interruption (<200ms) the moment the user speaks new words.
 public enum LiveVoiceBargeInFilter {
-    fileprivate static let instantInterruptKeywords: Set<String> = [
-        "停", "等", "喂", "别", "换", "先", "打断", "停下", "等等", "不对", "不是", "好了", "够了", "闭嘴",
-        "算了", "不用", "行了", "那个", "我想", "请问", "嗯", "别说", "暂停", "打住", "哈喽", "你好",
-        "stop", "wait", "hey", "hold", "pause", "no", "cancel", "quiet", "excuse", "hello", "sorry",
+    private static let interruptCommands: Set<String> = [
+        "停", "等", "别", "换", "打断", "停下", "等等", "等一下", "不对", "不是", "好了", "够了", "闭嘴",
+        "算了", "不用", "行了", "别说", "暂停", "打住",
+        "stop", "wait", "hold", "pause", "no", "cancel", "quiet",
         "待って", "止めて", "잠깐", "멈춰",
     ]
+    // 问候与语气词可以是正常转写，但不能像“停”一样跳过续声检查。
+    fileprivate static let speechKeywords = interruptCommands.union([
+        "喂", "先", "那个", "我想", "请问", "嗯", "哈喽", "你好", "hey", "excuse", "hello", "sorry",
+    ])
 
     public static func normalizedSpeechTokens(_ text: String) -> String {
         let stripped = text.contains("<|")
             ? text.replacingOccurrences(of: #"<\|[^|]*\|>"#, with: "", options: .regularExpression)
             : text
         return String(stripped.lowercased().filter { $0.isLetter || $0.isNumber })
+    }
+
+    public static func isInterruptCommand(_ text: String) -> Bool {
+        interruptCommands.contains(normalizedSpeechTokens(text))
     }
 
     /// 仅过滤语音识别的空结果和静音时常见的孤立冠词，保留单字口令。
@@ -904,7 +926,7 @@ public enum LiveVoiceBargeInFilter {
             .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "，,。.！!？?、；;：:…")))
         // Keep the original if what remains is too short to be a real request (avoid eating the user's words)
         let remainder = normalizedSpeechTokens(rest)
-        return remainder.count >= 2 || instantInterruptKeywords.contains(remainder) ? rest : trimmed
+        return remainder.count >= 2 || speechKeywords.contains(remainder) ? rest : trimmed
     }
 
     /// Returns `true` if `userPartial` is genuine human barge-in speech rather than loudspeaker echo of `assistantSpoken`.
@@ -920,7 +942,7 @@ public enum LiveVoiceBargeInFilter {
         let recentAssistant = assistantNorm.count > 80 ? String(assistantNorm.suffix(80)) : assistantNorm
 
         // Check explicit interrupt words first (even a single CJK char like "停" or "等" when not echoed from recent assistant text!)
-        if instantInterruptKeywords.contains(userNorm) {
+        if speechKeywords.contains(userNorm) {
             if !recentAssistant.isEmpty && recentAssistant.contains(userNorm) && userNorm.count <= 1 {
                 return false
             }
@@ -950,7 +972,9 @@ public enum LiveVoiceBargeInFilter {
                     matchedBigrams += 1
                 }
             }
-            if Double(matchedBigrams) / Double(totalBigrams) >= 0.65 {
+            // 三字回声常把首字听错（感叹词等），仅剩两个可比较的相邻字对。
+            let misheardLead = uChars.count == 3 && !uChars[1].isASCII && assistantNorm.dropFirst().contains(String(uChars.suffix(2)))
+            if misheardLead || Double(matchedBigrams) / Double(totalBigrams) >= 0.65 {
                 return false
             }
         }
@@ -959,10 +983,7 @@ public enum LiveVoiceBargeInFilter {
     }
 }
 
-/// Physical before-vs-after soft-duck energy verifier that mathematically separates real human speech
-/// from loudspeaker echo during full-duplex Live Voice playback:
-/// - Dropping loudspeaker output from 100% -> 6% (-24 dB) causes loudspeaker echo on the mic to collapse (`post/pre < 0.45`).
-/// - A real human speaking is unaffected by loudspeaker volume (`post/pre >= 0.56` after acoustic settling, and clearly above ambient noise floor).
+/// 在同一线性尺度比较降音前后的能量。两者都可能超过 1，截幅会掩盖外放衰减。
 public enum LiveVoiceDuckRatioVerifier {
     public static func shouldConfirmHumanBargeIn(
         preDuckRMS: Double,
@@ -1041,7 +1062,7 @@ public enum LiveVoiceASRFusion {
         if appleReportedNoSpeech && ap.isEmpty {
             let tokens = LiveVoiceBargeInFilter.normalizedSpeechTokens(sv)
             let shortWord = tokens.count <= 2 || (tokens.count <= 4 && tokens.allSatisfy(\.isASCII))
-            if shortWord && !LiveVoiceBargeInFilter.instantInterruptKeywords.contains(tokens) { return nil }
+            if shortWord && !LiveVoiceBargeInFilter.speechKeywords.contains(tokens) { return nil }
         }
 
         // If user switched to a foreign language (e.g. Japanese / Korean / pure English while Apple ASR is zh-CN),
@@ -1056,6 +1077,11 @@ public enum LiveVoiceASRFusion {
             let svTokens = LiveVoiceBargeInFilter.normalizedSpeechTokens(sv)
             let apTokens = LiveVoiceBargeInFilter.normalizedSpeechTokens(ap)
             let minExpected = max(1, Int(ceil(Double(svTokens.count) * 0.75)))
+            // Apple 并行识别在切入聆听后才启动，可能只听到插话口令之后的内容。
+            if svTokens.hasSuffix(apTokens),
+               LiveVoiceBargeInFilter.speechKeywords.contains(String(svTokens.dropLast(apTokens.count))) {
+                return FusedTranscript(text: sv, language: svLang, source: "sensevoice")
+            }
             if apTokens.count >= minExpected {
                 return FusedTranscript(text: ap, language: svLang, source: "apple_neural")
             }

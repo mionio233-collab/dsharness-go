@@ -1286,7 +1286,8 @@ extension AppStore {
             toolsPayloadData = nil
             effectiveEffort = .off
             effectiveFastBoost = true
-            maxTokensOverride = 320
+            // 默认仍按语音提示词简短回答，为用户明确要求的详答预留空间。
+            maxTokensOverride = 1024
         } else {
             let bound = boundWorkspaceDisplay(for: convBoundFolderId)
             let boundDesc: String
@@ -1458,7 +1459,8 @@ extension AppStore {
                                 systemPrompt: effectiveSystemPrompt,
                                 effort: effectiveEffort,
                                 fastBoost: effectiveFastBoost,
-                                maxTokensOverride: maxTokensOverride
+                                maxTokensOverride: maxTokensOverride,
+                                requireExplicitEnd: liveVoiceMode
                             )
                             for try await delta in stream {
                                 if Task.isCancelled || activeStreamTokensByConv[convId] != streamToken { break }
@@ -1711,6 +1713,9 @@ extension AppStore {
                 }
                 let duration = Date().timeIntervalSince(startDate)
                 let detailedErr: String = {
+                    if case ChatClientError.contentFiltered = error { return t("服务商因内容过滤停止了回复") }
+                    if case ChatClientError.outputLimit = error { return t("回复已达到输出上限，可要求继续") }
+                    if case ChatClientError.incompleteStream = error { return t("回复中途断开，已保留收到的内容") }
                     if let u = error as? URLError {
                         return "\(u.localizedDescription) (URLError \(u.code.rawValue))"
                     }

@@ -276,6 +276,10 @@ public enum ChatClientError: Error, LocalizedError {
     case missingModel(providerName: String)
     case invalidEndpoint
     case httpStatus(Int, String)
+    case outputLimit
+    case contentFiltered
+    case incompleteStream
+    case streamError(String)
 
     public var errorDescription: String? {
         switch self {
@@ -284,6 +288,10 @@ public enum ChatClientError: Error, LocalizedError {
         case let .missingModel(name):
             return "当前供应商「\(name)」尚未选择可用模型，请前往「设置 → 模型 → \(name)」自动拉取或手动添加模型。"
         case .invalidEndpoint: return "API 地址格式无效，请检查 Base URL。"
+        case .contentFiltered: return "服务商因内容过滤停止了回复"
+        case .outputLimit: return "回复已达到输出上限，可要求继续"
+        case .incompleteStream: return "回复中途断开，已保留收到的内容"
+        case let .streamError(message): return String(message.prefix(180))
         case let .httpStatus(code, body): return "API 请求失败（HTTP \(code)）：\(body.prefix(180))"
         }
     }
@@ -371,7 +379,8 @@ public actor OpenAIChatClient {
         systemPrompt: String?,
         effort: ReasoningEffort,
         fastBoost: Bool,
-        maxTokensOverride: Int? = nil
+        maxTokensOverride: Int? = nil,
+        requireExplicitEnd: Bool = false
     ) -> AsyncThrowingStream<StreamDelta, Error> {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let toolsData = toolsJSONData
@@ -660,6 +669,28 @@ public actor OpenAIChatClient {
                     var splitter = ThinkTagStreamSplitter()
                     var receivedSSE = false
                     var bufferedLines: [String] = []
+                    var receivedEnd = false
+                    var failure: ChatClientError?
+
+                    // 结束原因可能和最后一段正文同帧。先保存状态，交付正文后再报告错误。
+                    func readFinishReason(_ obj: [String: Any]) {
+                        if let error = obj["error"] as? [String: Any] {
+                            let detail = error["message"] ?? error["code"] ?? error["type"]
+                            failure = detail.map { .streamError(String(describing: $0)) } ?? .incompleteStream
+                            return
+                        }
+                        if let message = obj["error"] as? String, !message.isEmpty {
+                            failure = .streamError(message)
+                            return
+                        }
+                        let reason = (obj["choices"] as? [[String: Any]])?.first?["finish_reason"] as? String
+                            ?? (obj["delta"] as? [String: Any])?["stop_reason"] as? String
+                            ?? obj["stop_reason"] as? String
+                        guard let reason, !reason.isEmpty else { return }
+                        receivedEnd = true
+                        if reason == "length" || reason == "max_tokens" { failure = .outputLimit }
+                        if reason == "content_filter" { failure = .contentFiltered }
+                    }
 
                     // OpenAI streaming tool_calls accumulator keyed by index
                     var openAIToolAccum: [Int: (id: String, name: String, args: String)] = [:]
@@ -706,27 +737,14 @@ public actor OpenAIChatClient {
 
                         let payloadStr = trimmedLine.dropFirst(5).trimmingCharacters(in: .whitespaces)
                         if payloadStr == "[DONE]" {
-                            let tail = splitter.flush()
-                            let toolsOut = collectAccumulatedTools()
-                            openAIToolAccum.removeAll()
-                            anthropicToolAccum.removeAll()
-                            let total = (accumPromptTokens ?? 0) + (accumCompletionTokens ?? 0)
-                            continuation.yield(StreamDelta(
-                                contentDelta: tail.content,
-                                reasoningDelta: tail.reasoning,
-                                promptTokens: accumPromptTokens,
-                                completionTokens: accumCompletionTokens,
-                                cachedTokens: accumCachedTokens,
-                                totalTokens: total > 0 ? total : nil,
-                                toolCalls: toolsOut,
-                                isDone: true
-                            ))
+                            receivedEnd = true
                             break
                         }
 
                         // Accumulate streaming tool_calls / tool_use blocks
                         if let rawData = payloadStr.data(using: .utf8),
                            let rawObj = try? JSONSerialization.jsonObject(with: rawData) as? [String: Any] {
+                            readFinishReason(rawObj)
                             if provider.protocolKind == .openAICompatible,
                                let choices = rawObj["choices"] as? [[String: Any]],
                                let delta = choices.first?["delta"] as? [String: Any],
@@ -765,30 +783,16 @@ public actor OpenAIChatClient {
                         let parsed = provider.protocolKind == .anthropic
                             ? OpenAIStreamParser.parseAnthropicLine(trimmedLine)
                             : OpenAIStreamParser.parseOpenAILine(trimmedLine)
-                        guard let parsed else { continue }
+                        guard let parsed else {
+                            if failure != nil { break }
+                            continue
+                        }
                         if let p = parsed.promptTokens { accumPromptTokens = p }
                         if let c = parsed.completionTokens { accumCompletionTokens = c }
                         if let k = parsed.cachedTokens { accumCachedTokens = k }
 
                         if parsed.isDone {
-                            let tail = splitter.flush()
-                            let toolsOut = collectAccumulatedTools()
-                            openAIToolAccum.removeAll()
-                            anthropicToolAccum.removeAll()
-                            let total = parsed.totalTokens ?? {
-                                let sum = (accumPromptTokens ?? 0) + (accumCompletionTokens ?? 0)
-                                return sum > 0 ? sum : nil
-                            }()
-                            continuation.yield(StreamDelta(
-                                contentDelta: tail.content,
-                                reasoningDelta: tail.reasoning,
-                                promptTokens: accumPromptTokens,
-                                completionTokens: accumCompletionTokens,
-                                cachedTokens: accumCachedTokens,
-                                totalTokens: total,
-                                toolCalls: toolsOut,
-                                isDone: true
-                            ))
+                            receivedEnd = true
                             break
                         }
 
@@ -808,23 +812,26 @@ public actor OpenAIChatClient {
                                 totalTokens: resolvedTotal
                             ))
                         }
+                        if failure != nil { break }
                     }
 
-                    // If stream ended without explicit [DONE] / message_stop, flush remaining tools & splitter tail
-                    let remainingTools = collectAccumulatedTools()
-                    let remainingTail = splitter.flush()
-                    if receivedSSE && (!remainingTools.isEmpty || !remainingTail.content.isEmpty || !remainingTail.reasoning.isEmpty) {
-                        let sum = (accumPromptTokens ?? 0) + (accumCompletionTokens ?? 0)
-                        continuation.yield(StreamDelta(
-                            contentDelta: remainingTail.content,
-                            reasoningDelta: remainingTail.reasoning,
-                            promptTokens: accumPromptTokens,
-                            completionTokens: accumCompletionTokens,
-                            cachedTokens: accumCachedTokens,
-                            totalTokens: sum > 0 ? sum : nil,
-                            toolCalls: remainingTools,
-                            isDone: true
-                        ))
+                    if receivedSSE {
+                        let tail = splitter.flush()
+                        let tools = collectAccumulatedTools()
+                        if requireExplicitEnd && !receivedEnd && failure == nil { failure = .incompleteStream }
+                        if receivedEnd || !tools.isEmpty || !tail.content.isEmpty || !tail.reasoning.isEmpty {
+                            let sum = (accumPromptTokens ?? 0) + (accumCompletionTokens ?? 0)
+                            continuation.yield(StreamDelta(
+                                contentDelta: tail.content,
+                                reasoningDelta: tail.reasoning,
+                                promptTokens: accumPromptTokens,
+                                completionTokens: accumCompletionTokens,
+                                cachedTokens: accumCachedTokens,
+                                totalTokens: sum > 0 ? sum : nil,
+                                toolCalls: failure == nil ? tools : [],
+                                isDone: failure == nil
+                            ))
+                        }
                     }
 
                     // Non-SSE JSON fallback
@@ -832,6 +839,7 @@ public actor OpenAIChatClient {
                         let rawJSON = bufferedLines.joined(separator: "\n")
                         if let data = rawJSON.data(using: .utf8),
                            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                            readFinishReason(obj)
                             var fallbackContent = ""
                             var fallbackReasoning = ""
                             var fallbackTools: [ToolCallPayload] = []
@@ -864,10 +872,6 @@ public actor OpenAIChatClient {
                                         ))
                                     }
                                 }
-                            } else if let errObj = obj["error"] as? [String: Any], let msg = errObj["message"] as? String {
-                                throw ChatClientError.httpStatus(http.statusCode, msg)
-                            } else if let errStr = obj["error"] as? String {
-                                throw ChatClientError.httpStatus(http.statusCode, errStr)
                             }
                             if !fallbackContent.isEmpty || !fallbackReasoning.isEmpty || !fallbackTools.isEmpty {
                                 let split = splitter.ingest(fallbackContent)
@@ -875,12 +879,13 @@ public actor OpenAIChatClient {
                                 continuation.yield(StreamDelta(
                                     contentDelta: split.content + tail.content,
                                     reasoningDelta: fallbackReasoning + split.reasoning + tail.reasoning,
-                                    toolCalls: fallbackTools,
-                                    isDone: true
+                                    toolCalls: failure == nil ? fallbackTools : [],
+                                    isDone: failure == nil
                                 ))
                             }
                         }
                     }
+                    if let failure { throw failure }
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)

@@ -162,11 +162,20 @@ if [ ! -d "$OMNI_DIR/.git" ]; then
   git clone --no-checkout --depth 1 https://github.com/ServeurpersoCom/omnivoice.cpp.git "$OMNI_DIR"
 fi
 
-if [ ! -d "$OUT_DIR/OmniVoice.xcframework" ]; then
+OMNI_INFO="$OUT_DIR/OmniVoice.xcframework/ios-arm64/OmniVoice.framework/Info.plist"
+OMNI_BUNDLE_VERSION=2
+if [ ! -f "$OMNI_INFO" ] || [ "$(plutil -extract CFBundleVersion raw "$OMNI_INFO")" != "$OMNI_BUNDLE_VERSION" ]; then
   OMNIVOICE_COMMIT="c86095415d1b5d7983f8892799e0992a9dbce5e9"
-  git -C "$OMNI_DIR" fetch --depth 1 origin "$OMNIVOICE_COMMIT"
+  if ! git -C "$OMNI_DIR" cat-file -e "$OMNIVOICE_COMMIT"; then
+    git -C "$OMNI_DIR" fetch --depth 1 origin "$OMNIVOICE_COMMIT"
+  fi
   git -C "$OMNI_DIR" checkout --detach "$OMNIVOICE_COMMIT"
-  git -C "$OMNI_DIR" submodule update --init --recursive
+  git -C "$OMNI_DIR" -c http.version=HTTP/1.1 submodule update --init --recursive --depth 1
+  # 权重加载完和退出时都会释放 GGUF，避免第二次释放误关 fd 0。
+  OMNI_PATCH="$SCRIPT_DIR/omnivoice-gguf-fd.patch"
+  if ! git -C "$OMNI_DIR" apply --reverse --check "$OMNI_PATCH" 2>/dev/null; then
+    git -C "$OMNI_DIR" apply "$OMNI_PATCH"
+  fi
   echo "==> Building OmniVoice.xcframework (iphoneos arm64 + Metal GPU)..."
   OMNI_BUILD="$WORK_DIR/omni-build-os64"
   EXPORT_FILE="$WORK_DIR/omnivoice.exports"
@@ -219,7 +228,7 @@ framework module OmniVoice {
 }
 MEOF
 
-  cat > "$OMNI_FW/Info.plist" << 'PEOF'
+  cat > "$OMNI_FW/Info.plist" << PEOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -233,7 +242,7 @@ MEOF
   <key>CFBundleExecutable</key>
   <string>OmniVoice</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>$OMNI_BUNDLE_VERSION</string>
   <key>CFBundleShortVersionString</key>
   <string>1.0.0</string>
   <key>MinimumOSVersion</key>

@@ -173,14 +173,14 @@ private final class RealTimeVoiceSpectrumAnalyzer: @unchecked Sendable {
 
 /// Lock-protected 16 kHz mono ring/utterance PCM collector feeding on-device SenseVoice 5-language ASR.
 /// Uses Apple `AVAudioConverter` polyphase anti-aliased resampling + 80 Hz rumble high-pass filter
-/// and keeps a 0.85s rolling pre-roll so the opening syllable (or barge-in onset) is NEVER clipped!
+/// 普通聆听预留 0.85 秒，外放插话另外覆盖降音验证和重试。
 private final class SenseVoiceAudioCollector: @unchecked Sendable {
     private let lock = NSLock()
     private var preRoll: [Float] = []
     private var preRollHead: Int = 0
     private var utterance: [Float] = []
     private var capturing = false
-    private let maxPreRollSamples = 13_600 // 0.85s @ 16 kHz
+    private let maxPreRollSamples = 40_000 // 2.5s @ 16 kHz
     private let maxUtteranceSamples = 16_000 * 18 // 18s cap @ 16 kHz
 
     private let dstFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
@@ -303,12 +303,11 @@ private final class SenseVoiceAudioCollector: @unchecked Sendable {
         }
     }
 
-    func beginUtterance(includePreRoll: Bool) {
+    func beginUtterance(preRollSeconds: Double) {
         lock.withLock {
             utterance.removeAll(keepingCapacity: true)
-            if includePreRoll && preRollHead < preRoll.count {
-                utterance.append(contentsOf: preRoll[preRollHead...])
-            }
+            let start = max(preRollHead, preRoll.count - Int(16_000 * preRollSeconds))
+            utterance.append(contentsOf: preRoll[start...])
             capturing = true
         }
     }
@@ -640,7 +639,11 @@ final class NativeVoiceRecorder {
     private var vpioDuckRampTask: Task<Void, Never>?
     private var isAssistantPlayingThroughVPIO = false
     /// Set by `NativeSpeechSpeaker` when non-VPIO playback (`AVAudioPlayer` or `AVSpeechSynthesizer`) is active during Live Voice.
-    var isExternalSpeakerPlaying = false
+    var isExternalSpeakerPlaying = false {
+        didSet {
+            if oldValue && !isExternalSpeakerPlaying { lastPlaybackEndedAt = Date() }
+        }
+    }
     var isExternalSpeakerDuckable = false
     private var currentSpeakerOutputLevel: CGFloat = 0.0
     private var liveChimeEndsAt: Date = .distantPast
@@ -657,6 +660,7 @@ final class NativeVoiceRecorder {
     private var svSpeechActive = false
     private var svSpeechStartedAt: Date = .distantPast
     private var svLastVoiceAt: Date = .distantPast
+    private var svLastStrongVoiceAt: Date = .distantPast
     private var svLastTextChangeAt: Date = .distantPast
     private var svVoicedSeconds = 0.0
     private var svLastPartialDecodeAt: Date = .distantPast
@@ -702,7 +706,15 @@ final class NativeVoiceRecorder {
     private var svBargeInVerifyTask: Task<Void, Never>?
     private var lastLevelUIPublishAt: Date = .distantPast
     nonisolated(unsafe) private var audioObservers: [NSObjectProtocol] = []
-    private var interruptedLiveMode: Bool?
+    private(set) var liveAudioInterrupted = false
+    // 停止失效的播放队列，并由语音页决定系统允许恢复时是否继续聆听。
+    var onLiveAudioInterrupted: (() -> Bool)?
+
+    private func interruptAudioSession() {
+        let live = onLiveAudioInterrupted?() ?? continuousLiveMode
+        _ = stopRecording(deactivateSession: false)
+        liveAudioInterrupted = live
+    }
 
     init() {
         #if os(iOS)
@@ -715,19 +727,13 @@ final class NativeVoiceRecorder {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if type == .began {
-                    guard self.isRecording || self.isBargeInMonitoring || self.isAudioMonitoringOnly else { return }
-                    let live = self.continuousLiveMode
-                    let monitoring = self.isBargeInMonitoring
-                    _ = self.stopRecording(deactivateSession: false)
-                    self.interruptedLiveMode = live ? monitoring : nil
-                } else if let monitoring = self.interruptedLiveMode {
-                    self.interruptedLiveMode = nil
+                    guard self.isRecording || self.isBargeInMonitoring || self.isAudioMonitoringOnly
+                            || self.isAssistantPlayingThroughVPIO || self.isExternalSpeakerPlaying else { return }
+                    self.interruptAudioSession()
+                } else if self.liveAudioInterrupted {
+                    self.liveAudioInterrupted = false
                     if options.contains(.shouldResume) {
-                        if monitoring {
-                            self.startBargeInMonitoring(locale: self.activeLocale, language: self.activeLanguage, assistantText: self.bargeInAssistantText)
-                        } else {
-                            self.startRecording(locale: self.activeLocale, language: self.activeLanguage, continuousLive: true)
-                        }
+                        self.startRecording(locale: self.activeLocale, language: self.activeLanguage, continuousLive: true)
                     } else {
                         self.errorMessage = L10n.t("音频已中断，请重新开启麦克风", lang: self.activeLanguage)
                     }
@@ -741,12 +747,21 @@ final class NativeVoiceRecorder {
                           self.isRecording || self.isBargeInMonitoring || self.isAudioMonitoringOnly else { return }
                     #if canImport(UIKit)
                     if UIApplication.shared.applicationState != .active {
-                        self.interruptedLiveMode = self.continuousLiveMode ? self.isBargeInMonitoring : nil
+                        // 路由变化没有配对的 .ended，不能据此阻止用户恢复。
+                        _ = self.onLiveAudioInterrupted?()
+                        _ = self.stopRecording(deactivateSession: false)
+                        self.errorMessage = L10n.t("音频已中断，请重新开启麦克风", lang: self.activeLanguage)
                         return
                     }
                     #endif
-                    do { try engine.start() }
-                    catch {
+                    do {
+                        try engine.start()
+                        if self.isAssistantPlayingThroughVPIO && self.playerNode?.isPlaying != true,
+                           self.onLiveAudioInterrupted?() == true {
+                            self.startRecording(locale: self.activeLocale, language: self.activeLanguage, continuousLive: true)
+                        }
+                    } catch {
+                        _ = self.onLiveAudioInterrupted?()
                         _ = self.stopRecording(deactivateSession: false)
                         let nsErr = error as NSError
                         if nsErr.code == AVAudioSession.ErrorCode.cannotInterruptOthers.rawValue
@@ -899,6 +914,7 @@ final class NativeVoiceRecorder {
         assistantText: String = ""
     ) {
         bargeInAssistantText = assistantText
+        liveTranscript = ""
         if bargeInSensitivity == .tapOnly {
             isBargeInMonitoring = false
             setVPIOBypassed(false)
@@ -934,7 +950,6 @@ final class NativeVoiceRecorder {
         silenceCommitTask?.cancel()
         svFinalDecodeTask?.cancel()
         errorMessage = nil
-        liveTranscript = ""
         isRecording = false
         isAudioMonitoringOnly = false
         isBargeInMonitoring = true
@@ -1036,17 +1051,17 @@ final class NativeVoiceRecorder {
 
         if useSenseVoiceLiveASR {
             if clearTranscript { liveTranscript = "" }
-            // Preserve the last 0.85s of interrupting speech (ZH/EN/JA/KO) directly into the new SenseVoice utterance!
             svSessionGen &+= 1
             svSpeechActive = true
             svSpeechPeakRMS = max(svNoiseFloor * 3.0, 0.012)
             svSpeechStartedAt = Date()
             svLastVoiceAt = Date()
-            svVoicedSeconds = 0.16 // 已通过插话内容确认
+            svLastStrongVoiceAt = svLastVoiceAt
             svLastTextChangeAt = Date()
             svLastPartialDecodeAt = .distantPast
             svPartialDecodeInFlight = false
-            senseVoiceCollector.beginUtterance(includePreRoll: true)
+            // 插话首个音节可能落在上一次降音验证中，保留本次监听内的开头。
+            senseVoiceCollector.beginUtterance(preRollSeconds: min(2.5, Date().timeIntervalSince(bargeInStartedAt)))
             armParallelAppleASRIfAvailable(locale: activeLocale)
             return
         }
@@ -1068,7 +1083,7 @@ final class NativeVoiceRecorder {
 
     @discardableResult
     func stopRecording(deactivateSession: Bool = true) -> String {
-        interruptedLiveMode = nil
+        liveAudioInterrupted = false
         startTask?.cancel()
         startTask = nil
         deadTapWatchdogTask?.cancel()
@@ -1299,9 +1314,10 @@ final class NativeVoiceRecorder {
                     svSpeechPeakRMS = rawRMS
                     svSpeechStartedAt = now
                     svLastVoiceAt = now
+                    svLastStrongVoiceAt = now
                     svLastTextChangeAt = now
                     svLastPartialDecodeAt = .distantPast
-                    senseVoiceCollector.beginUtterance(includePreRoll: true)
+                    senseVoiceCollector.beginUtterance(preRollSeconds: 0.85)
                 }
             } else {
                 svVoicedSeconds = 0
@@ -1327,15 +1343,20 @@ final class NativeVoiceRecorder {
         let silenceDuration = now.timeIntervalSince(svLastVoiceAt)
         let activeText = (appleParallelTranscript.isEmpty ? liveTranscript : appleParallelTranscript)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let endsWithTerminal = activeText.last.map { "。！？.!?".contains($0) } ?? false
+        // SenseVoice 会给未说完的分段补句号，不能据此缩短句间停顿。
+        let terminals = appleParallelTranscript.isEmpty ? "！？!?" : "。！？.!?"
+        let endsWithTerminal = activeText.last.map { terminals.contains($0) } ?? false
         let effectiveSilenceTarget: Double = (endsWithTerminal && speechDuration >= 0.40)
             ? min(autoCommitSilenceSeconds, 0.34)
             : autoCommitSilenceSeconds
 
-        // 底噪持续高于起声阈值时，两路识别都趋稳、音量也回落才允许收尾。
+        // 转写可能滞后。即使文字已稳定，也不能在一次短暂的音量回落时截断。
+        if rawRMS >= max(onsetThreshold, svSpeechPeakRMS * 0.35) {
+            svLastStrongVoiceAt = now
+        }
         let textSettled = !activeText.isEmpty && speechDuration >= 0.95
             && now.timeIntervalSince(max(appleParallelLastChangedAt, svLastTextChangeAt)) >= 0.85
-            && rawRMS < max(onsetThreshold, svSpeechPeakRMS * 0.35)
+            && now.timeIntervalSince(svLastStrongVoiceAt) >= effectiveSilenceTarget
 
         if silenceDuration >= effectiveSilenceTarget || textSettled || speechDuration >= 16.0 {
             triggerFinalSenseVoiceCommit()
@@ -1636,6 +1657,10 @@ final class NativeVoiceRecorder {
     private func fireVoiceBargeIn(capturedText: String) {
         guard isBargeInMonitoring, !didTriggerBargeIn else { return }
         didTriggerBargeIn = true
+        // 短口令或无外放时的插话可能已在预录内说完。
+        if LiveVoiceBargeInFilter.isInterruptCommand(capturedText) || !(isAssistantPlayingThroughVPIO || isExternalSpeakerPlaying) {
+            svVoicedSeconds = 0.16
+        }
         bargeInGen &+= 1
         svBargeInVerifyTask?.cancel()
         svBargeInVerifyTask = nil
@@ -1992,88 +2017,65 @@ final class NativeVoiceRecorder {
         preDuckSamples.removeAll()
         postDuckSamples.removeAll()
         bargeInVoiceOnsetAt = nil
+        liveTranscript = ""
         // Gentle capped nudge (max 0.20, NEVER locking out real speech!) so speaker residual stays safely below threshold.
         bargeInNoiseFloor = min(0.20, bargeInNoiseFloor + 0.03)
-        // Longer cooldown after a rejected echo so the same loud passage can't re-trigger ducks back-to-back.
-        echoRejectCooldownUntil = now.addingTimeInterval(0.45)
+        // 人声字间停顿也会使能量下降。允许尽快重试，内容确认的回声仍保持原冷却。
+        echoRejectCooldownUntil = now.addingTimeInterval(reason == "ratio" ? 0.20 : 0.45)
     }
 
     /// Second-stage CONTENT gate after the physical duck-ratio check passed: decodes only the audio heard since the
     /// onset with SenseVoice and interrupts ONLY when it contains words the assistant was NOT saying.
     /// Loud / emotional TTS passages (sobbing, laughing, emphasis) can survive the volume-ratio test, but their
     /// transcript is the assistant's own words, so they are rejected here and playback continues unharmed.
-    private func confirmBargeInWithContentGate(now: Date, preRef: CGFloat, postP50: CGFloat) {
+    private func confirmBargeInWithContentGate(now: Date, preRef: CGFloat, postP50: CGFloat, commandOnly: Bool) {
         guard !didTriggerBargeIn, !svBargeInVerifyInFlight else { return }
         guard useSenseVoiceLiveASR, let svDir = senseVoiceModelDir else {
-            fireVoiceBargeIn(capturedText: liveTranscript)
+            // 只有 Apple 识别时，音量通过也要等到本次候选的有效文字。
+            let words = LiveVoiceBargeInFilter.stripLeadingEcho(userText: liveTranscript, assistantSpoken: bargeInAssistantText)
+            guard LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: words, assistantSpoken: bargeInAssistantText),
+                  !commandOnly || LiveVoiceBargeInFilter.isInterruptCommand(words) else { return }
+            fireVoiceBargeIn(capturedText: words)
             return
         }
         let onset = bargeInVoiceOnsetAt ?? duckStartedAt
         // Only the audio since the onset (+ a short lead): older pre-roll is mostly AI echo and would mask new words.
-        let window = min(0.9, max(0.45, now.timeIntervalSince(onset) + 0.15))
+        let window = isSoftDucked ? min(0.9, max(0.45, now.timeIntervalSince(onset) + 0.15)) : 0.68
+        let requireContinuation = isSoftDucked || isExternalSpeakerPlaying || lastPlaybackEndedAt >= bargeInStartedAt
         let pcm = senseVoiceCollector.snapshotPreRoll(seconds: window)
         guard pcm.count >= 4_000 else { return }
         svBargeInVerifyInFlight = true
+        svVoicedSeconds = 0
         let gen = bargeInGen
         let assistantRef = bargeInAssistantText
         svBargeInVerifyTask?.cancel()
         svBargeInVerifyTask = Task { [weak self] in
             let result = await OnDeviceSenseVoiceRecognizer.shared.transcribe(samples16k: pcm, modelDir: svDir)
-            await MainActor.run { [weak self] in
-                guard let self else { return }
-                guard self.bargeInGen == gen, self.isBargeInMonitoring, !self.didTriggerBargeIn else {
+            guard let self, self.bargeInGen == gen, self.isBargeInMonitoring, !self.didTriggerBargeIn else { return }
+            // 思考期间开始验证，解码返回时若已开始外放，改由播放阶段重新判定。
+            if !requireContinuation && (self.isAssistantPlayingThroughVPIO || self.isExternalSpeakerPlaying) {
+                self.svBargeInVerifyInFlight = false
+                return
+            }
+            let newWords = LiveVoiceBargeInFilter.stripLeadingEcho(userText: result?.text ?? "", assistantSpoken: assistantRef)
+            let command = LiveVoiceBargeInFilter.isInterruptCommand(newWords)
+            guard (!commandOnly || command),
+                  LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: newWords, assistantSpoken: assistantRef) else {
+                self.svBargeInVerifyInFlight = false
+                self.rejectBargeInEcho(now: Date(), preRef: preRef, postP50: postP50, reason: "content-echo")
+                return
+            }
+            // 先确认普通插话确有续声，再停掉播报。短口令无需等下一帧。
+            if requireContinuation && !command && self.svVoicedSeconds < 0.16 {
+                do { try await Task.sleep(for: .milliseconds(220)) } catch { return }
+                guard self.bargeInGen == gen, self.isBargeInMonitoring, !self.didTriggerBargeIn else { return }
+                guard self.svVoicedSeconds >= 0.16 else {
                     self.svBargeInVerifyInFlight = false
+                    self.rejectBargeInEcho(now: Date(), preRef: preRef, postP50: postP50, reason: "no-continuation")
                     return
                 }
-                self.svBargeInVerifyInFlight = false
-                let heard = result?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let newWords = LiveVoiceBargeInFilter.stripLeadingEcho(userText: heard, assistantSpoken: assistantRef)
-                if !newWords.isEmpty,
-                   LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: newWords, assistantSpoken: assistantRef) {
-                    #if DEBUG
-                    print("[DSH-LIVE] human barge-in CONTENT-confirmed: heard=\"\(heard)\" new=\"\(newWords)\"")
-                    #endif
-                    self.fireVoiceBargeIn(capturedText: newWords)
-                } else {
-                    self.rejectBargeInEcho(now: Date(), preRef: preRef, postP50: postP50, reason: "content-echo")
-                }
             }
-        }
-    }
-
-    /// Semantic barge-in check used ONLY when non-duckable `AVSpeechSynthesizer` fallback is active
-    /// (never overrides physical soft-duck echo collapse on VPIO/AVAudioPlayer!).
-    private func runSenseVoiceBargeInVerify(
-        modelDir: URL,
-        preRef: CGFloat,
-        postP80: CGFloat,
-        keepDuckedUntilDone: Bool
-    ) {
-        guard !svBargeInVerifyInFlight else { return }
-        let pcm = senseVoiceCollector.snapshotPreRoll(seconds: 0.68)
-        guard pcm.count >= 2_400 else { return }
-        svBargeInVerifyInFlight = true
-        let gen = bargeInGen
-        let assistantRef = bargeInAssistantText
-        svBargeInVerifyTask?.cancel()
-        svBargeInVerifyTask = Task { [weak self] in
-            let result = await OnDeviceSenseVoiceRecognizer.shared.transcribe(samples16k: pcm, modelDir: modelDir)
-            await MainActor.run { [weak self] in
-                guard let self, self.bargeInGen == gen, self.isBargeInMonitoring, !self.didTriggerBargeIn else {
-                    self?.svBargeInVerifyInFlight = false
-                    return
-                }
-                self.svBargeInVerifyInFlight = false
-                if let result {
-                    let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: text, assistantSpoken: assistantRef) {
-                        #if DEBUG
-                        print("[DSH-LIVE] human barge-in confirmed on fallback TTS [\(result.language.rawValue)]: \"\(text)\"")
-                        #endif
-                        self.fireVoiceBargeIn(capturedText: text)
-                    }
-                }
-            }
+            self.fireVoiceBargeIn(capturedText: newWords)
         }
     }
 
@@ -2083,14 +2085,19 @@ final class NativeVoiceRecorder {
 
         // Failsafe: never leave speaker ducked long if CoreAudio hiccups (short so false triggers stay inaudible);
         // allow extra time while the SenseVoice content gate is decoding the candidate.
-        if isSoftDucked && now.timeIntervalSince(duckStartedAt) >= (svBargeInVerifyInFlight ? 1.2 : 0.32) {
+        if isSoftDucked && now.timeIntervalSince(duckStartedAt) >= (svBargeInVerifyInFlight ? 1.2 : 0.48) {
+            bargeInGen &+= 1
             svBargeInVerifyTask?.cancel()
             svBargeInVerifyInFlight = false
             rejectBargeInEcho(now: now, preRef: preDuckPeakRMS, postP50: percentile(postDuckSamples, 0.50), reason: "timeout")
             return
         }
-        // Content gate in flight: wait for its verdict instead of re-evaluating every audio frame.
-        if svBargeInVerifyInFlight { return }
+        if svBargeInVerifyInFlight {
+            if normalized >= max(0.18, bargeInNoiseFloor + 0.08) {
+                svVoicedSeconds += frameDuration
+            }
+            return
+        }
 
         // Ignore thinking/cardReady chime ring-down and initial VPIO AEC startup convergence
         if now < liveChimeEndsAt || now < vpioConvergingUntil || now < echoRejectCooldownUntil {
@@ -2110,60 +2117,37 @@ final class NativeVoiceRecorder {
         let inPostPlaybackTail = !assistantOutputtingAudio && now.timeIntervalSince(lastPlaybackEndedAt) < 0.30
         let canSoftDuckSpeaker = isAssistantPlayingThroughVPIO || (isExternalSpeakerPlaying && isExternalSpeakerDuckable)
 
-        // STAGE 2: Strict Physical Before-vs-After Soft-Duck Ratio Verification (-24 dB speaker drop!)
-        // CRITICAL: Wait 95ms so CoreAudio DAC buffer + room reverb + mic tap latency fully reflect the 6% volume drop!
-        // - Loudspeaker echo collapses to ambient floor (`postP50 / preRef < 0.45`) => 100% REJECTED, ZERO self-interruption!
-        // - Real human voice is unaffected by speaker volume (`postP50 / preRef >= 0.56`) => INSTANT BARGE-IN (~220ms)!
+        // 一个 tap 可能覆盖整整 100ms。降音后的第一帧仍夹着旧外放，等两帧稳定采样再判断。
         if isSoftDucked {
             let duckElapsed = now.timeIntervalSince(duckStartedAt)
-            if duckElapsed >= 0.095 {
-                postDuckSamples.append(normalized)
-            }
+            guard duckElapsed >= 0.095 + frameDuration * 0.5 else { return }
+            postDuckSamples.append(normalized)
+            guard duckElapsed >= 0.155, postDuckSamples.count >= 2 else { return }
+
             let preRef = preDuckSamples.isEmpty ? preDuckPeakRMS : percentile(preDuckSamples, 0.70)
             let postP50 = percentile(postDuckSamples, 0.50)
-
-            // Early confirm only after >= 155ms with at least 2 truly post-duck samples!
-            if duckElapsed >= 0.155 && postDuckSamples.count >= 2 {
-                let confirmed = LiveVoiceDuckRatioVerifier.shouldConfirmHumanBargeIn(
-                    preDuckRMS: Double(preRef),
-                    postDuckRMS: Double(postP50),
-                    noiseFloor: Double(bargeInNoiseFloor),
-                    sensitivity: bargeInSensitivity
-                )
-                if confirmed && (isHardwareAECActive || (postP50 >= 0.26 && postP50 / max(preRef, 0.01) >= 0.65)) {
-                    print("[DSH-LIVE] barge-in ratio FAST-passed: pre=\(String(format: "%.2f", preRef)) postP50=\(String(format: "%.2f", postP50)) floor=\(String(format: "%.2f", bargeInNoiseFloor)) dt=\(Int(duckElapsed * 1000))ms")
-                    confirmBargeInWithContentGate(now: now, preRef: preRef, postP50: postP50)
-                    return
-                }
+            func retained(_ level: CGFloat) -> Bool {
+                LiveVoiceDuckRatioVerifier.shouldConfirmHumanBargeIn(
+                    preDuckRMS: Double(preRef), postDuckRMS: Double(level),
+                    noiseFloor: Double(bargeInNoiseFloor), sensitivity: bargeInSensitivity
+                ) && (isHardwareAECActive || (level >= 0.26 && level >= preRef * 0.65))
             }
-
-            if duckElapsed >= 0.20 && (!postDuckSamples.isEmpty || duckElapsed >= 0.28) {
-                let ratioOK = !postDuckSamples.isEmpty && LiveVoiceDuckRatioVerifier.shouldConfirmHumanBargeIn(
-                    preDuckRMS: Double(preRef),
-                    postDuckRMS: Double(postP50),
-                    noiseFloor: Double(bargeInNoiseFloor),
-                    sensitivity: bargeInSensitivity
-                )
-                let confirmed = ratioOK && (isHardwareAECActive || (postP50 >= 0.26 && postP50 / max(preRef, 0.01) >= 0.65))
-                preDuckPeakRMS = 0.0
-                preDuckSamples.removeAll()
-                postDuckSamples.removeAll()
-                bargeInVoiceOnsetAt = nil
-
-                if confirmed {
-                    print("[DSH-LIVE] barge-in ratio passed: pre=\(String(format: "%.2f", preRef)) postP50=\(String(format: "%.2f", postP50)) floor=\(String(format: "%.2f", bargeInNoiseFloor))")
-                    confirmBargeInWithContentGate(now: now, preRef: preRef, postP50: postP50)
-                } else {
-                    // Mathematically proven loudspeaker echo (collapsed when speaker dropped to 6%):
-                    // NEVER override physical echo collapse with noisy ASR hallucinations!
-                    rejectBargeInEcho(now: now, preRef: preRef, postP50: postP50)
-                }
+            // 短口令可能在第二帧前结束。只有首帧仍强且识别出明确口令时才放行。
+            let sustained = retained(postP50)
+            if sustained || retained(postDuckSamples[0]) {
+                print("[DSH-LIVE] barge-in ratio passed: pre=\(String(format: "%.2f", preRef)) postP50=\(String(format: "%.2f", postP50)) floor=\(String(format: "%.2f", bargeInNoiseFloor))")
+                confirmBargeInWithContentGate(now: now, preRef: preRef, postP50: postP50, commandOnly: !sustained)
+            } else {
+                rejectBargeInEcho(now: now, preRef: preRef, postP50: postP50)
             }
             return
         }
 
         // Ignore trailing room echo right after a chunk ends (300ms reverb cooldown)
         if inPostPlaybackTail {
+            bargeInVoiceOnsetAt = nil
+            preDuckSamples.removeAll()
+            preDuckPeakRMS = 0
             return
         }
 
@@ -2186,13 +2170,13 @@ final class NativeVoiceRecorder {
                 preDuckSamples.removeFirst(preDuckSamples.count - 10)
             }
             if bargeInVoiceOnsetAt == nil {
+                liveTranscript = ""
                 bargeInVoiceOnsetAt = now
             }
             let holdSec = now.timeIntervalSince(bargeInVoiceOnsetAt ?? now) + frameDuration
             // While the assistant is talking, require a slightly longer onset so short echo bursts don't trigger ducks
-            if holdSec >= (assistantOutputtingAudio ? 0.085 : 0.060) {
+            if holdSec >= (assistantOutputtingAudio ? 0.085 : 0.060), !canSoftDuckSpeaker || preDuckSamples.count >= 2 {
                 if canSoftDuckSpeaker {
-                    // Duck speaker to 6% (-24 dB) and run settled 95ms..215ms physical echo-ratio verification!
                     isSoftDucked = true
                     duckStartedAt = now
                     postDuckSamples.removeAll()
@@ -2204,15 +2188,14 @@ final class NativeVoiceRecorder {
                     bargeInVoiceOnsetAt = nil
                     preDuckPeakRMS = 0.0
                     preDuckSamples.removeAll()
-                    if preRef >= 0.36, useSenseVoiceLiveASR, let svDir = senseVoiceModelDir {
-                        runSenseVoiceBargeInVerify(modelDir: svDir, preRef: preRef, postP80: 0, keepDuckedUntilDone: false)
-                        echoRejectCooldownUntil = now.addingTimeInterval(0.35)
+                    if preRef >= 0.36 && useSenseVoiceLiveASR {
+                        confirmBargeInWithContentGate(now: now, preRef: preRef, postP50: 0, commandOnly: false)
                     }
-                } else if holdSec >= 0.25 && normalized >= duckThreshold + 0.04,
-                          useSenseVoiceLiveASR, let svDir = senseVoiceModelDir {
-                    // 思考和合成阶段也验证插话内容，避免单凭音量取消回复。
-                    runSenseVoiceBargeInVerify(modelDir: svDir, preRef: preDuckPeakRMS, postP80: 0, keepDuckedUntilDone: false)
+                } else if holdSec >= 0.25 && normalized >= duckThreshold + 0.04 && useSenseVoiceLiveASR {
+                    confirmBargeInWithContentGate(now: now, preRef: preDuckPeakRMS, postP50: 0, commandOnly: false)
                     bargeInVoiceOnsetAt = nil
+                    preDuckPeakRMS = 0
+                    preDuckSamples.removeAll()
                 }
             }
         } else {
@@ -2342,7 +2325,7 @@ final class NativeVoiceRecorder {
             let startGen = engineStartGen
             let collector: SenseVoiceAudioCollector? = (useSenseVoiceLiveASR || senseVoiceModelDir != nil) ? senseVoiceCollector : nil
             if !continuousLiveMode, collector != nil {
-                senseVoiceCollector.beginUtterance(includePreRoll: false)
+                senseVoiceCollector.beginUtterance(preRollSeconds: 0)
             }
 
             let tapInstalled = SpeechAudioBridge.installAudioTap(
@@ -2405,10 +2388,8 @@ final class NativeVoiceRecorder {
                     }
 
                     if self.isBargeInMonitoring && !self.didTriggerBargeIn {
-                        // Sweet-spot linear scale (`rawRMS * 55.0`) for iPhone Pro VPIO `.videoChat`:
-                        // - Quiet room / VPIO residual echo: ~0.04..0.17 (collapses to ~0.04..0.09 at 6% duck)
-                        // - Normal arm's-length human voice: ~0.25..0.85 (stays strong at 6% duck!)
-                        let linearLevel = min(max(CGFloat(rawRMS * 55.0), 0.0), 1.0)
+                        // 只对 UI 电平限幅，外放验证需要保留降音前后的真实比例。
+                        let linearLevel = CGFloat(rawRMS * 55.0)
                         self.processBargeInAudioFrame(normalized: linearLevel, frameDuration: frameDur)
                     } else if self.useSenseVoiceLiveASR && self.isRecording {
                         self.processSenseVoiceListeningFrame(rawRMS: rawRMS, frameDuration: frameDur)
@@ -2503,13 +2484,18 @@ final class NativeVoiceRecorder {
                     guard let self, self.recognitionRequest.map(ObjectIdentifier.init) == reqId else { return }
                     if self.isBargeInMonitoring && !self.didTriggerBargeIn {
                         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !trimmed.isEmpty, Date().timeIntervalSince(self.bargeInStartedAt) >= 0.12 else { return }
-                        if LiveVoiceBargeInFilter.shouldTriggerBargeIn(
-                            userPartial: trimmed,
-                            assistantSpoken: self.bargeInAssistantText
-                        ) {
-                            self.liveTranscript = trimmed
-                            self.fireVoiceBargeIn(capturedText: trimmed)
+                        let now = Date()
+                        guard self.bargeInSensitivity != .tapOnly, now >= self.liveChimeEndsAt,
+                              now >= self.echoRejectCooldownUntil, now >= self.vpioConvergingUntil,
+                              now.timeIntervalSince(self.bargeInStartedAt) >= 0.16,
+                              LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: trimmed, assistantSpoken: self.bargeInAssistantText)
+                        else { return }
+                        if self.isAssistantPlayingThroughVPIO || self.isExternalSpeakerDuckable {
+                            // 可降音的外放由音量和文字共同决定，不能让局部转写抢先停播。
+                            if self.bargeInVoiceOnsetAt != nil { self.liveTranscript = trimmed }
+                        } else if now.timeIntervalSince(self.lastPlaybackEndedAt) >= 0.30 {
+                            let words = LiveVoiceBargeInFilter.stripLeadingEcho(userText: trimmed, assistantSpoken: self.bargeInAssistantText)
+                            self.fireVoiceBargeIn(capturedText: words)
                         }
                         return
                     }
@@ -3122,7 +3108,7 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
 
     func stop() {
         streamGeneration &+= 1
-        OnDeviceVoiceEngine.shared.cancelCurrentSynthesis()
+        // 每个合成任务会取消自己的原生令牌，关闭试听不能中断实时对话。
         for (_, task) in synthTasks { task.cancel() }
         synthTasks.removeAll()
         bufferedAudio.removeAll()
@@ -3180,8 +3166,7 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
                     samples,
                     onStart: { [weak self] in
                         guard let self, self.streamGeneration == gen else { return }
-                        self.isActivelyPlayingAudio = true
-                        self.activePlayingChunkText = chunkText
+                        self.beginPlayingChunk(chunkText)
                     },
                     onProgress: { [weak self] level, pct in
                         guard let self, self.streamGeneration == gen, self.isPlayingOnDuplexVPIO else { return }
@@ -3220,8 +3205,7 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
                     player.isMeteringEnabled = true
                     if player.prepareToPlay() && player.play() {
                         activeAudioPlayer = player
-                        isActivelyPlayingAudio = true
-                        activePlayingChunkText = fallbackText
+                        beginPlayingChunk(fallbackText)
                         if isInteractiveLiveStream {
                             duplexAudioHost?.isExternalSpeakerPlaying = true
                             duplexAudioHost?.isExternalSpeakerDuckable = true
@@ -3281,6 +3265,13 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
             return "\(prefix) \(next)"
         }
         return prefix + next
+    }
+
+    private func beginPlayingChunk(_ text: String) {
+        isActivelyPlayingAudio = true
+        activePlayingChunkText = text
+        // 未播放的后续段落不可能产生回声，避免把真实追问中的地名等过滤掉。
+        duplexAudioHost?.updateAssistantEchoReference(String(completedSpokenPrefix.suffix(48)) + text)
     }
 
     private func updateRevealedText(chunk: String, progress: Double) {
@@ -3409,24 +3400,37 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
         let text = utterance.speechString
         Task { @MainActor [weak self] in
             guard let self, self.liveStreamActive, self.activeUtteranceIds.contains(uid) else { return }
-            self.isActivelyPlayingAudio = true
-            self.commitFinishedChunkText(text)
+            self.beginPlayingChunk(text)
+        }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, willSpeakRangeOfSpeechString range: NSRange, utterance: AVSpeechUtterance) {
+        let uid = ObjectIdentifier(utterance)
+        let text = utterance.speechString
+        guard let spoken = Range(range, in: text) else { return }
+        Task { @MainActor [weak self] in
+            guard let self, self.liveStreamActive, self.activeUtteranceIds.contains(uid) else { return }
+            self.revealedSpokenText = Self.joinSpokenSegments(self.completedSpokenPrefix, String(text[..<spoken.upperBound]))
         }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        endSystemUtterance(ObjectIdentifier(utterance), cancelled: false)
+        endSystemUtterance(ObjectIdentifier(utterance), completedText: utterance.speechString)
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        endSystemUtterance(ObjectIdentifier(utterance), cancelled: true)
+        endSystemUtterance(ObjectIdentifier(utterance), completedText: nil)
     }
 
-    private nonisolated func endSystemUtterance(_ uid: ObjectIdentifier, cancelled: Bool) {
+    private nonisolated func endSystemUtterance(_ uid: ObjectIdentifier, completedText: String?) {
         Task { @MainActor [weak self] in
             // stop() removes the IDs first, so manual interruptions cannot advance a newer reply.
             guard let self, self.activeUtteranceIds.remove(uid) != nil else { return }
-            if cancelled { self.lastTTSErrorHint = L10n.t("音频已中断，请重新开启麦克风", lang: AppStore.savedLanguage) }
+            if let completedText {
+                if self.liveStreamActive { self.commitFinishedChunkText(completedText) }
+            } else {
+                self.lastTTSErrorHint = L10n.t("音频已中断，请重新开启麦克风", lang: AppStore.savedLanguage)
+            }
             if self.activeUtteranceIds.isEmpty {
                 self.isActivelyPlayingAudio = false
                 self.duplexAudioHost?.isExternalSpeakerPlaying = false

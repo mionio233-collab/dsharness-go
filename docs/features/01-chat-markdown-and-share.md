@@ -14,7 +14,8 @@
 ### 流式传输、保活与 120Hz 节流
 
 - **统一传输与合流**：Android 通过 `ProviderStreamTransport` 与 `StreamFlushCoalescer`、iOS 通过 [OpenAIChatClient.swift](../../iosApp/Sources/DSHarnessCore/Network/OpenAIChatClient.swift) 与 [StreamingDeltaCoalescer.swift](../../iosApp/Sources/DSHarnessCore/Models/StreamingDeltaCoalescer.swift) 统一消费 OpenAI/Anthropic SSE，首包 0ms 输出、突发合流并隔离输入框草稿状态。
-- **后台保活与断线恢复**：iOS [BackgroundStreamKeepAlive.swift](../../iosApp/App/State/BackgroundStreamKeepAlive.swift) 在存在活跃流且离前台时以 `.playback + .mixWithOthers` 零电平保活（15 分钟安全上限，回前台或结束立即释放，与实时语音互斥）；网络瞬断（`-1005`/超时）自动重连最多 2 次并支持正文无缝续写 1 次。
+- iOS 对 OpenAI、Anthropic 的长度截断、内容过滤与服务端错误保留已接收的正文和末帧，显示中断原因，未完整的工具调用不执行。实时语音要求收到结束信号，兼容只有有效结束原因、没有 `[DONE]` 的回复。
+- **后台保活与断线恢复**：iOS [BackgroundStreamKeepAlive.swift](../../iosApp/App/State/BackgroundStreamKeepAlive.swift) 在存在活跃流且离前台时以 `.playback + .mixWithOthers` 零电平保活（15 分钟安全上限，回前台或结束立即释放，与实时语音互斥）；普通聊天网络瞬断（`-1005`/超时）自动重连最多 2 次并支持正文续写 1 次。实时语音在尚无正文时最多重连 1 次，收到部分正文后不自动续写。
 
 ### Markdown、LaTeX 与表格边界
 

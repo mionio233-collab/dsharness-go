@@ -1,0 +1,17 @@
+diff --git a/src/gguf-weights.h b/src/gguf-weights.h
+index e1f1702..a7cbccb 100644
+--- a/src/gguf-weights.h
++++ b/src/gguf-weights.h
+@@ -43,5 +43,5 @@ struct GGUFModel {
+     HANDLE mh;
+ #else
+-    int fd;
++    int fd = -1;
+ #endif
+ };
+@@ -115,4 +115,5 @@ static bool gf_load(GGUFModel * gf, const char * path) {
+     if (gf->mapping == MAP_FAILED) {
+         close(gf->fd);
++        gf->fd = -1;
+         gf->mapping = NULL;
+         fprintf(stderr, "[GGUF] Mmap failed %s\n", path);
