@@ -314,6 +314,32 @@ public actor OpenAIChatClient {
         return URLSession(configuration: cfg)
     }
 
+    private static func isRequestValidationError(_ message: String) -> Bool {
+        ["invalid schema for function", "additionalproperties", "parameters", "context_length_exceeded", "invalid model",
+         "invalid_model", "invalid_api_key"].contains(where: message.contains)
+    }
+
+    private static func mentionsOptionalField(_ message: String) -> Bool {
+        ["temperature", "enable_thinking", "reasoning_effort", "max_tokens"].contains(where: message.contains)
+    }
+
+    public static func isToolUnsupportedError(_ error: Error) -> Bool {
+        let body: String
+        switch error {
+        case let ChatClientError.httpStatus(status, text) where status == 400 || status == 422: body = text
+        case let ChatClientError.streamError(text): body = text
+        default: return false
+        }
+        let message = body.lowercased()
+        guard !mentionsOptionalField(message), !isRequestValidationError(message) else { return false }
+        let tool = #"(?:\b(?:tools?|tool_choice|function_call|function calling)\b|工具|函数调用)"#
+        let rejection = #"(?:not support(?:ed)?|unsupported|doesn[’']t support|not available|not allowed|unknown|unrecognized|不支持)"#
+        let separator = #"[\s:"'`]*"#
+        let before = rejection + "(?: field| parameter| argument)?" + separator + tool
+        let after = tool + separator + "(?:(?:is|are) )?" + rejection
+        return message.range(of: before + "|" + after, options: .regularExpression) != nil
+    }
+
     /// Returns true for transient socket resets / background-transition drops (e.g. -1005 connection lost,
     /// -1001 timeout, -1009 brief offline handoff, POSIX ECONNABORTED/ECONNRESET) that can be safely retried.
     public static func isTransientNetworkDrop(_ error: Error) -> Bool {
@@ -380,7 +406,9 @@ public actor OpenAIChatClient {
         effort: ReasoningEffort,
         fastBoost: Bool,
         maxTokensOverride: Int? = nil,
-        requireExplicitEnd: Bool = false
+        requireExplicitEnd: Bool = false,
+        retryWithoutOptionalFields: Bool = true,
+        liveVoiceMode: Bool = false
     ) -> AsyncThrowingStream<StreamDelta, Error> {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let toolsData = toolsJSONData
@@ -650,20 +678,30 @@ public actor OpenAIChatClient {
                     guard var http = response as? HTTPURLResponse else {
                         throw URLError(.badServerResponse)
                     }
-                    if http.statusCode == 400 || http.statusCode == 422 {
-                        let (retryBytes, retryResponse) = try await session.bytes(for: try buildRequest(includeOptionalFields: false))
-                        if let retryHTTP = retryResponse as? HTTPURLResponse {
-                            bytes = retryBytes
-                            http = retryHTTP
+                    func errorBody(_ bytes: URLSession.AsyncBytes) async throws -> String {
+                        var text = ""
+                        for try await line in bytes.lines {
+                            text += line
+                            if text.count > 400 { break }
                         }
+                        return text
+                    }
+                    if retryWithoutOptionalFields && (http.statusCode == 400 || http.statusCode == 422) {
+                        if liveVoiceMode {
+                            // 工具兼容由外层按轮次处理，参数校验失败也不重复发送相同请求。
+                            let body = try await errorBody(bytes)
+                            let error = ChatClientError.httpStatus(http.statusCode, body)
+                            let message = body.lowercased()
+                            if !Self.mentionsOptionalField(message) && (Self.isRequestValidationError(message) || Self.isToolUnsupportedError(error)) {
+                                throw error
+                            }
+                        }
+                        (bytes, response) = try await session.bytes(for: try buildRequest(includeOptionalFields: false))
+                        guard let retryHTTP = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+                        http = retryHTTP
                     }
                     guard (200..<300).contains(http.statusCode) else {
-                        var errText = ""
-                        for try await line in bytes.lines {
-                            errText += line
-                            if errText.count > 400 { break }
-                        }
-                        throw ChatClientError.httpStatus(http.statusCode, errText)
+                        throw ChatClientError.httpStatus(http.statusCode, try await errorBody(bytes))
                     }
 
                     var splitter = ThinkTagStreamSplitter()

@@ -233,9 +233,15 @@ public enum LiveUtteranceSanitizer {
         "够了不要说了", "够了别说了", "先不要说了", "先别说了", "先停一下", "先等一下", "先等等",
         "不要再说了", "别再说了", "不要说了", "不用说了", "别说了", "停一下", "停下来", "等一下", "等等", "打住", "闭嘴",
         "好了", "行了", "算了", "够了", "停", "喂",
-        "okay stop talking", "ok stop talking", "stop talking", "never mind", "nevermind", "hold on", "wait a second", "wait a minute", "wait", "stop",
+        "okay stop talking", "ok stop talking", "stop talking", "never mind", "nevermind", "hold on", "wait a second", "wait a minute", "wait", "stop", "be quiet", "quiet",
         "もういいから", "もういいよ", "もういい", "ちょっと待って", "待って", "止めて", "やめて",
     ]
+
+    public static func recognizedInput(_ raw: String, interrupted: Bool) -> (text: String, replacesTurn: Bool) {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let spoken = interrupted ? stripInterruptPreamble(text) : text
+        return (spoken, spoken != text || (interrupted && LiveVoiceBargeInFilter.isInterruptCommand(text)))
+    }
 
     public static func stripInterruptPreamble(_ raw: String) -> String {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -247,9 +253,17 @@ public enum LiveUtteranceSanitizer {
             let lower = s.lowercased()
             for pre in sorted {
                 if lower.hasPrefix(pre), s.count > pre.count {
-                    let next = String(s.dropFirst(pre.count))
-                        .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "，,。！!、；;：:")))
-                    if next.count >= 2 {
+                    let remainder = s.dropFirst(pre.count)
+                    if let first = remainder.first {
+                        if pre == "wait" || pre == "stop" {
+                            // 英文短词后的空格也可能属于 wait for、stop by 等正常短语。
+                            guard remainder.first(where: { !$0.isWhitespace })?.isPunctuation == true else { continue }
+                        } else if pre.last?.isASCII == true || ["喂", "停", "好了", "行了", "算了", "够了"].contains(pre) {
+                            guard first.isPunctuation || first.isWhitespace else { continue }
+                        }
+                    }
+                    let next = String(remainder.drop(while: { $0.isPunctuation || $0.isWhitespace }))
+                    if !next.isEmpty {
                         s = next
                         changed = true
                         break

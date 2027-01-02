@@ -3,6 +3,17 @@ import Foundation
 /// Auto-validated 7-language UI translation tables for DSHarness Go (iOS).
 enum LocalizationTables {
     static let zhHant: [String: String] = [
+        "快速": "快速",
+        "标准": "標準",
+        "从容": "從容",
+        "断句节奏": "斷句節奏",
+        "本机匿名语音诊断": "本機匿名語音診斷",
+        "仅在本机保留最近 500 条事件，不记录对话正文、录音、位置与密钥。": "只在本機保留最近 500 筆事件，不記錄對話內容、錄音、位置與金鑰。",
+        "清空诊断": "清空診斷",
+        "诊断已清空": "診斷已清空",
+        "当前模型不支持工具，已改用普通对话": "目前模型不支援工具，已切換為一般對話",
+        "正在调用工具…": "正在呼叫工具…",
+        "等待你确认": "等待你確認",
         "本机 Agent 请求检索地点与位置信息，是否允许？": "允許本機 Agent 搜尋地點與位置資訊嗎？",
         "请求调用手机系统能力": "請求使用手機系統功能",
         "允许将精确位置（含经纬度和街道）发送给当前模型吗？": "允許將精確位置（含經緯度和街道）傳送給目前的模型嗎？",
@@ -1301,6 +1312,17 @@ enum LocalizationTables {
     ]
 
     static let en: [String: String] = [
+        "快速": "Fast",
+        "标准": "Standard",
+        "从容": "Relaxed",
+        "断句节奏": "Pause before sending",
+        "本机匿名语音诊断": "Anonymous on-device voice diagnostics",
+        "仅在本机保留最近 500 条事件，不记录对话正文、录音、位置与密钥。": "Only the last 500 events are kept on this device. No conversation text, recordings, location or keys are logged.",
+        "清空诊断": "Clear diagnostics",
+        "诊断已清空": "Diagnostics cleared",
+        "当前模型不支持工具，已改用普通对话": "Tools unavailable. Continuing in chat.",
+        "正在调用工具…": "Using a tool…",
+        "等待你确认": "Waiting for your approval",
         "本机 Agent 请求检索地点与位置信息，是否允许？": "Allow the local agent to search for places and location information?",
         "请求调用手机系统能力": "Request to use a device feature",
         "允许将精确位置（含经纬度和街道）发送给当前模型吗？": "Send your precise location, including coordinates and street, to the current model?",
@@ -2599,6 +2621,17 @@ enum LocalizationTables {
     ]
 
     static let ja: [String: String] = [
+        "快速": "速め",
+        "标准": "標準",
+        "从容": "ゆっくり",
+        "断句节奏": "発話終了の待ち時間",
+        "本机匿名语音诊断": "端末内の匿名音声診断",
+        "仅在本机保留最近 500 条事件，不记录对话正文、录音、位置与密钥。": "直近の 500 件のイベントのみを端末に保存します。会話内容、録音、位置情報、キーは記録しません。",
+        "清空诊断": "診断を消去",
+        "诊断已清空": "診断を消去しました",
+        "当前模型不支持工具，已改用普通对话": "ツール非対応のため通常の会話に切り替えました",
+        "正在调用工具…": "ツールを実行中…",
+        "等待你确认": "確認待ち",
         "本机 Agent 请求检索地点与位置信息，是否允许？": "ローカルエージェントに場所と位置情報の検索を許可しますか？",
         "请求调用手机系统能力": "端末機能の使用リクエスト",
         "允许将精确位置（含经纬度和街道）发送给当前模型吗？": "緯度・経度と通り名を含む正確な位置情報を現在のモデルに送信しますか？",
@@ -3897,6 +3930,17 @@ enum LocalizationTables {
     ]
 
     static let ko: [String: String] = [
+        "快速": "빠르게",
+        "标准": "표준",
+        "从容": "느긋하게",
+        "断句节奏": "발화 종료 대기 시간",
+        "本机匿名语音诊断": "기기 내 익명 음성 진단",
+        "仅在本机保留最近 500 条事件，不记录对话正文、录音、位置与密钥。": "최근 이벤트 500개만 기기에 보관합니다. 대화 내용, 녹음, 위치, 키는 기록하지 않습니다.",
+        "清空诊断": "진단 지우기",
+        "诊断已清空": "진단을 지웠습니다",
+        "当前模型不支持工具，已改用普通对话": "도구를 지원하지 않아 일반 대화로 전환했습니다",
+        "正在调用工具…": "도구 실행 중…",
+        "等待你确认": "승인 대기 중",
         "本机 Agent 请求检索地点与位置信息，是否允许？": "로컬 에이전트가 장소와 위치 정보를 검색하도록 허용할까요?",
         "请求调用手机系统能力": "기기 기능 사용 요청",
         "允许将精确位置（含经纬度和街道）发送给当前模型吗？": "위도, 경도 및 거리 이름이 포함된 정확한 위치를 현재 모델에 보낼까요?",
@@ -5195,6 +5239,17 @@ enum LocalizationTables {
     ]
 
     static let es: [String: String] = [
+        "快速": "Rápido",
+        "标准": "Estándar",
+        "从容": "Pausado",
+        "断句节奏": "Pausa antes de enviar",
+        "本机匿名语音诊断": "Diagnóstico de voz anónimo local",
+        "仅在本机保留最近 500 条事件，不记录对话正文、录音、位置与密钥。": "Solo se guardan los últimos 500 eventos en este dispositivo. No se registran conversaciones, grabaciones, ubicaciones ni claves.",
+        "清空诊断": "Borrar diagnóstico",
+        "诊断已清空": "Diagnóstico borrado",
+        "当前模型不支持工具，已改用普通对话": "Herramientas no disponibles. Se continuará en el chat.",
+        "正在调用工具…": "Usando una herramienta…",
+        "等待你确认": "Esperando tu aprobación",
         "本机 Agent 请求检索地点与位置信息，是否允许？": "¿Permitir que el agente local busque lugares e información de ubicación?",
         "请求调用手机系统能力": "Solicitud para usar una función del dispositivo",
         "允许将精确位置（含经纬度和街道）发送给当前模型吗？": "¿Enviar tu ubicación precisa, incluidas las coordenadas y la calle, al modelo actual?",
@@ -6493,6 +6548,17 @@ enum LocalizationTables {
     ]
 
     static let fr: [String: String] = [
+        "快速": "Rapide",
+        "标准": "Standard",
+        "从容": "Détendu",
+        "断句节奏": "Pause avant l’envoi",
+        "本机匿名语音诊断": "Diagnostic vocal anonyme sur l’appareil",
+        "仅在本机保留最近 500 条事件，不记录对话正文、录音、位置与密钥。": "Seuls les 500 derniers événements sont conservés sur cet appareil. Aucun texte de conversation, enregistrement audio, emplacement ou clé n’est consigné.",
+        "清空诊断": "Effacer le diagnostic",
+        "诊断已清空": "Diagnostic effacé",
+        "当前模型不支持工具，已改用普通对话": "Outils indisponibles. Passage en conversation simple.",
+        "正在调用工具…": "Utilisation d’un outil…",
+        "等待你确认": "En attente de votre accord",
         "本机 Agent 请求检索地点与位置信息，是否允许？": "Autoriser l’agent local à rechercher des lieux et des informations de localisation ?",
         "请求调用手机系统能力": "Demande d’utilisation d’une fonction de l’appareil",
         "允许将精确位置（含经纬度和街道）发送给当前模型吗？": "Envoyer votre position précise, coordonnées et rue comprises, au modèle actuel ?",

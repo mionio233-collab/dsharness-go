@@ -1082,6 +1082,220 @@ final class AppStoreRegressionTests: XCTestCase {
 
     // MARK: - P1 #9: Live Voice Barge-In Stream Token Isolation
 
+    func testLiveVoiceMergeKeepsOneUserBubbleAndReplacesPlaceholder() throws {
+        let store = makeIsolatedStore()
+        store.createNewConversation()
+        store.sendLiveVoicePrompt("帮我查")
+        let first = store.activeConversation.messages
+        let userId = try XCTUnwrap(first.first?.id)
+        store.sendLiveVoicePrompt("帮我查 上海天气", mergingUserId: userId)
+        let merged = store.activeConversation.messages
+        XCTAssertEqual(merged.map(\.role), [.user, .assistant])
+        XCTAssertEqual(merged.first?.id, userId)
+        XCTAssertEqual(merged.first?.content, "帮我查 上海天气")
+        XCTAssertNotEqual(merged.last?.id, first.last?.id)
+        store.stopStreaming()
+    }
+
+    func testLiveVoiceUnsupportedToolsRetriesOnceWithoutSchema() async throws {
+        let requests = OSAllocatedUnfairLock(initialState: [String]())
+        let server = try LocalRawChatMockServer { attempt, body in
+            requests.withLock { $0.append(body) }
+            if attempt == 1 {
+                return .badRequest(#"{"error":{"message":"tools not supported"}}"#)
+            }
+            return .sse("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+        }
+        try await server.start()
+        defer { server.stop() }
+        let store = makeIsolatedStore()
+        let provider = ApiProviderProfile(id: "mock-voice", name: "Mock", baseURL: "http://127.0.0.1:\(server.port)/v1",
+                                          models: ["mock-flash"], selectedModel: "mock-flash")
+        store.providers = [provider]
+        store.activeProviderId = provider.id
+        XCTAssertTrue(store.saveApiKey("sk-mock", for: provider.id))
+        store.createNewConversation()
+        store.sendLiveVoicePrompt("你好")
+        let deadline = Date().addingTimeInterval(5)
+        while store.isCurrentlyStreaming && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        let bodies = requests.withLock { $0 }
+        XCTAssertEqual(bodies.count, 2)
+        let first = try XCTUnwrap(bodies.first)
+        XCTAssertTrue(first.contains("\"get_weather\""))
+        XCTAssertTrue(first.contains("\"search_places\""))
+        XCTAssertFalse(first.contains("\"search_contacts\""))
+        XCTAssertFalse(first.contains("\"write_file\""))
+        XCTAssertFalse(try XCTUnwrap(bodies.last).contains("\"tools\""))
+        XCTAssertEqual(store.activeConversation.messages.last?.content, "ok")
+        XCTAssertEqual(store.activeConversation.messages.count, 2)
+    }
+
+    func testLiveVoiceOptionalRetryKeepsToolsAndSkipsMarkdownApproval() async throws {
+        let requests = OSAllocatedUnfairLock(initialState: [String]())
+        let server = try LocalRawChatMockServer { attempt, body in
+            requests.withLock { $0.append(body) }
+            if attempt == 1 { return .badRequest("Unknown field: temperature") }
+            let frame = #"data: {"choices":[{"delta":{"content":"![图](https://example.invalid/test.png)\n```html\n<html><body>live voice delivery fixture for approval</body></html>\n```"},"finish_reason":"stop"}]}"#
+            return .sse(frame + "\n\ndata: [DONE]\n\n")
+        }
+        try await server.start()
+        defer { server.stop() }
+        let store = makeIsolatedStore()
+        let provider = ApiProviderProfile(id: "mock-optional", name: "Mock", baseURL: "http://127.0.0.1:\(server.port)/v1",
+                                          models: ["qwen-flash"], selectedModel: "qwen-flash")
+        store.providers = [provider]
+        store.activeProviderId = provider.id
+        XCTAssertTrue(store.saveApiKey("sk-mock", for: provider.id))
+        store.createNewConversation()
+        store.setPermissionMode(.ask)
+        store.sendLiveVoicePrompt("你好")
+        let deadline = Date().addingTimeInterval(5)
+        while store.isCurrentlyStreaming && store.pendingLocalApprovalsByConv.isEmpty && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        XCTAssertTrue(store.pendingLocalApprovalsByConv.isEmpty)
+        XCTAssertFalse(store.isCurrentlyStreaming)
+        let reply = try XCTUnwrap(store.activeConversation.messages.last)
+        XCTAssertFalse(LocalDeliveryExtractor.detectDeliverables(from: reply.content, messageId: reply.id).isEmpty)
+        XCTAssertEqual(LocalDeliveryExtractor.extractMarkdownImageURLs(from: reply.content).count, 1)
+        XCTAssertTrue(reply.deliveredFiles.isEmpty)
+        let bodies = requests.withLock { $0 }
+        XCTAssertEqual(bodies.count, 2)
+        let first = try XCTUnwrap(bodies.first)
+        let last = try XCTUnwrap(bodies.last)
+        for field in ["temperature", "enable_thinking"] {
+            XCTAssertTrue(first.contains("\"\(field)\""))
+            XCTAssertFalse(last.contains("\"\(field)\""))
+        }
+        XCTAssertTrue(last.contains("\"tools\""))
+        XCTAssertTrue(last.contains("\"max_tokens\":1024"))
+    }
+
+    func testLiveVoiceDoesNotDropToolsAfterToolRound() async throws {
+        let requests = OSAllocatedUnfairLock(initialState: [String]())
+        let server = try LocalRawChatMockServer { attempt, body in
+            requests.withLock { $0.append(body) }
+            if attempt > 1 { return .badRequest("Unknown field: tools") }
+            let frame = #"data: {"choices":[{"index":0,"delta":{"content":"正在查询","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"fixture_unavailable","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#
+            return .sse(frame + "\n\ndata: [DONE]\n\n")
+        }
+        try await server.start()
+        defer { server.stop() }
+        let store = makeIsolatedStore()
+        let provider = ApiProviderProfile(id: "mock-followup", name: "Mock", baseURL: "http://127.0.0.1:\(server.port)/v1",
+                                          models: ["mock-flash"], selectedModel: "mock-flash")
+        store.providers = [provider]
+        store.activeProviderId = provider.id
+        XCTAssertTrue(store.saveApiKey("sk-mock", for: provider.id))
+        store.createNewConversation()
+        store.sendLiveVoicePrompt("你好")
+        let deadline = Date().addingTimeInterval(5)
+        while store.isCurrentlyStreaming && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        XCTAssertFalse(store.isCurrentlyStreaming)
+        let bodies = requests.withLock { $0 }
+        XCTAssertEqual(bodies.count, 2)
+        let followup = try XCTUnwrap(bodies.last)
+        XCTAssertTrue(followup.contains("\"tool_call_id\""))
+        XCTAssertTrue(followup.contains("\"tools\""))
+        XCTAssertNotNil(store.activeConversation.messages.last?.errorBanner)
+    }
+
+    func testLiveVoiceWaitsForActualRenderTime() {
+        XCTAssertNil(NativeVoiceRecorder.renderedSample(nil, segmentStart: 0))
+        XCTAssertNil(NativeVoiceRecorder.renderedSample(999, segmentStart: 1000))
+        XCTAssertEqual(NativeVoiceRecorder.renderedSample(1000, segmentStart: 1000), 1000)
+    }
+
+    func testLiveVoiceThinkingMaskAndSilentBargeInReset() {
+        let thinking = NativeVoiceRecorder.LiveChimeKind.thinking
+        XCTAssertEqual(thinking.maskDuration(0.38, hardwareAEC: true), 0)
+        XCTAssertEqual(thinking.maskDuration(0.38, hardwareAEC: false), 0.47, accuracy: 0.001)
+        XCTAssertGreaterThan(NativeVoiceRecorder.LiveChimeKind.cardReady.maskDuration(0.38, hardwareAEC: true), 0.38)
+        let recorder = NativeVoiceRecorder()
+        recorder.isBargeInMonitoring = true
+        var discarded = false
+        recorder.onDiscardedUtterance = { discarded = true }
+        recorder.processBargeInAudioFrame(normalized: 0.7, frameDuration: 0.1)
+        XCTAssertNotNil(recorder.bargeInVoiceOnsetAt)
+        recorder.discardLiveUtterance()
+        XCTAssertNil(recorder.bargeInVoiceOnsetAt)
+        XCTAssertTrue(discarded)
+    }
+
+    func testLiveVoiceContextLimitDoesNotRetryAndMapOptOutRemovesSchema() async throws {
+        let requests = OSAllocatedUnfairLock(initialState: [String]())
+        let server = try LocalRawChatMockServer { _, body in
+            requests.withLock { $0.append(body) }
+            return .badRequest(#"{"error":{"code":"context_length_exceeded","message":"too many tokens"}}"#)
+        }
+        try await server.start()
+        defer { server.stop() }
+        let store = makeIsolatedStore()
+        let provider = ApiProviderProfile(id: "mock-limit", name: "Mock", baseURL: "http://127.0.0.1:\(server.port)/v1",
+                                          models: ["mock-flash"], selectedModel: "mock-flash")
+        store.providers = [provider]
+        store.activeProviderId = provider.id
+        XCTAssertTrue(store.saveApiKey("sk-mock", for: provider.id))
+        store.createNewConversation()
+        store.setPermissionMode(.ask)
+        store.nativeCapabilitySettings.locationAndWeather = true
+        store.nativeCapabilitySettings.systemActions = true
+        store.sendLiveVoicePrompt("查上海天气，不要调用地图")
+        let deadline = Date().addingTimeInterval(5)
+        while store.isCurrentlyStreaming && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        XCTAssertFalse(store.isCurrentlyStreaming)
+        let bodies = requests.withLock { $0 }
+        XCTAssertEqual(bodies.count, 1)
+        let body = try XCTUnwrap(bodies.first)
+        XCTAssertTrue(body.contains("\"get_weather\""))
+        XCTAssertFalse(body.contains("\"search_places\""))
+        XCTAssertFalse(body.contains("\"navigate_maps\""))
+        XCTAssertNotNil(store.activeConversation.messages.last?.errorBanner)
+    }
+
+    func testDiscardResetsAppleSpeechAndContinuation() {
+        let recorder = NativeVoiceRecorder()
+        var discarded = false
+        recorder.onDiscardedUtterance = { discarded = true }
+        recorder.noteAppleSpeech(" …。!? ")
+        XCTAssertNil(recorder.appleSpeechStartedAt)
+        var starts: [Date] = []
+        recorder.onListeningSpeechStart = { starts.append($0) }
+        let onset = Date().addingTimeInterval(-1)
+        recorder.noteAppleSpeechStart(at: onset)
+        XCTAssertEqual(starts, [onset])
+        recorder.noteAppleSpeech("查一下")
+        recorder.noteAppleSpeech("查一下天气")
+        XCTAssertEqual(starts.count, 1)
+        XCTAssertEqual(starts.first, recorder.appleSpeechStartedAt)
+        XCTAssertNotNil(recorder.appleSpeechStartedAt)
+        recorder.discardLiveUtterance()
+        XCTAssertTrue(discarded)
+        XCTAssertNil(recorder.appleSpeechStartedAt)
+        recorder.noteAppleSpeech("下一轮")
+        _ = recorder.finishTurnKeepingWarmEngine()
+        XCTAssertNil(recorder.appleSpeechStartedAt)
+    }
+
+    func testLiveVoiceToolCompatibilityErrors() {
+        for body in ["", "invalid model", "invalid_api_key", "context_length_exceeded", "invalid tool arguments",
+                     "invalid model: tools not supported"] {
+            XCTAssertFalse(OpenAIChatClient.isToolUnsupportedError(ChatClientError.httpStatus(400, body)))
+        }
+        XCTAssertTrue(OpenAIChatClient.isToolUnsupportedError(ChatClientError.streamError("Function calling is unsupported")))
+        XCTAssertFalse(OpenAIChatClient.isToolUnsupportedError(ChatClientError.httpStatus(500, "tools not supported")))
+        XCTAssertTrue(OpenAIChatClient.isToolUnsupportedError(ChatClientError.httpStatus(400, "unsupported function_call")))
+        XCTAssertTrue(OpenAIChatClient.isToolUnsupportedError(ChatClientError.httpStatus(422, "不支持工具")))
+        XCTAssertFalse(OpenAIChatClient.isToolUnsupportedError(ChatClientError.httpStatus(401, "Unauthorized")))
+        XCTAssertFalse(OpenAIChatClient.isToolUnsupportedError(ChatClientError.incompleteStream))
+    }
+
     func testLiveVoiceBargeInPreservesNewStreamingState() async throws {
         let server = try LocalMockSSEServer { body in
             // Full chat history includes prior turns; check the newest turn first!
@@ -1113,8 +1327,20 @@ final class AppStoreRegressionTests: XCTestCase {
         try? await Task.sleep(for: .milliseconds(150))
         XCTAssertTrue(store.isCurrentlyStreaming)
 
-        // Barge-in cancels first turn and starts second turn
+        var approval = LocalToolApprovalRequest(toolName: "get_weather", summary: "位置", detail: "")
+        approval.replyId = store.activeConversation.messages.last?.id
+        let waiting = Task { await store.presentLocalApprovalRequest(approval, for: convId) }
+        defer { waiting.cancel() }
+        for _ in 0..<100 where store.pendingLocalApproval == nil {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        XCTAssertEqual(store.pendingLocalApproval?.id, approval.id)
+        XCTAssertEqual(DSHLiveVoiceView.pendingVoiceApproval(store, activeReplyId: nil, recording: false)?.id, approval.id)
+        XCTAssertNil(DSHLiveVoiceView.pendingVoiceApproval(store, activeReplyId: nil, recording: true))
         store.sendLiveVoicePrompt("second voice turn")
+        XCTAssertNil(store.pendingLocalApproval)
+        let granted = await waiting.value
+        XCTAssertFalse(granted)
         try? await Task.sleep(for: .milliseconds(300))
         XCTAssertTrue(store.isCurrentlyStreaming, "Old cancelled stream must NOT clear the new stream's active state")
 
@@ -1689,6 +1915,14 @@ extension AppStoreRegressionTests {
 
     @MainActor
     func testCompanyResearchExcludesMapToolAndBlocksHallucinatedSearchPlaces() async throws {
+        try await checkMapOptOut(liveVoice: false)
+    }
+
+    func testVoiceMapOptOutBlocksHallucinatedSearchPlaces() async throws {
+        try await checkMapOptOut(liveVoice: true)
+    }
+
+    private func checkMapOptOut(liveVoice: Bool) async throws {
         let capturedBodies = OSAllocatedUnfairLock(initialState: [String]())
         let server = try LocalRawChatMockServer { attempt, body in
             capturedBodies.withLock { $0.append(body) }
@@ -1730,7 +1964,12 @@ extension AppStoreRegressionTests {
         store.createNewConversation()
         let convId = store.activeConversation.id
         store.selectConversation(convId)
-        store.sendMessage("详细调查厦门纸猴子这家公司，不要调用地图工具，只联网搜索", conversationId: convId)
+        let prompt = "详细调查厦门纸猴子这家公司，不要调用地图工具，只联网搜索"
+        if liveVoice {
+            store.sendLiveVoicePrompt(prompt)
+        } else {
+            store.sendMessage(prompt, conversationId: convId)
+        }
 
         let deadline = Date().addingTimeInterval(5.0)
         while store.isConversationStreaming(convId) && Date() < deadline {
@@ -1739,8 +1978,10 @@ extension AppStoreRegressionTests {
 
         let bodies = capturedBodies.withLock { $0 }
         XCTAssertEqual(bodies.count, 2, "Should complete round 1 blocked tool call + round 2 final answer")
-        XCTAssertTrue(bodies[0].contains("\"web_search\""), "Chat research prompt MUST expose web_search tool")
-        XCTAssertFalse(bodies[0].contains("\"search_places\""), "Company research / map-disallowed prompt MUST NOT expose search_places tool")
+        let first = try XCTUnwrap(bodies.first)
+        XCTAssertEqual(first.contains("\"web_search\""), !liveVoice)
+        XCTAssertFalse(first.contains("\"search_places\""))
+        XCTAssertTrue(try XCTUnwrap(bodies.last).contains("已明确禁止调用地图工具"))
 
         let assistant = store.conversations.first(where: { $0.id == convId })?.messages.last
         XCTAssertEqual(assistant?.content, "已通过纯文本/联网方式整理厦门纸猴子资料。")
@@ -2085,6 +2326,7 @@ extension AppStoreRegressionTests {
 private final class LocalRawChatMockServer: @unchecked Sendable {
     enum Action: Sendable {
         case sse(String)
+        case badRequest(String)
         case dropConnection
     }
 
@@ -2167,6 +2409,9 @@ private final class LocalRawChatMockServer: @unchecked Sendable {
                         connection.send(content: Data(partial.utf8), completion: .contentProcessed { _ in
                             connection.forceCancel()
                         })
+                    case let .badRequest(body):
+                        let resp = "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+                        connection.send(content: Data(resp.utf8), completion: .contentProcessed { _ in connection.cancel() })
                     case let .sse(body):
                         let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
                         connection.send(content: Data(resp.utf8), completion: .contentProcessed { _ in

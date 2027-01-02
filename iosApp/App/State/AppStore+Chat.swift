@@ -735,6 +735,7 @@ extension AppStore {
     }
 
     func presentLocalApprovalRequest(_ req: LocalToolApprovalRequest, for convId: String) async -> Bool {
+        guard !Task.isCancelled else { return false }
         #if canImport(UIKit)
         if activeConversation.id == convId {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -1123,14 +1124,12 @@ extension AppStore {
         return true
     }
 
-    /// Ultra-low-latency entry point dedicated to Real-Time Live Voice mode on iPhone.
-    /// Barge-in cancels any in-flight stream, disables slow chain-of-thought & tool schemas,
-    /// trims context history, and enforces turn-by-turn spoken language matching (ZH/EN/JA/KO).
     func sendLiveVoicePrompt(
         _ rawText: String,
         detectedLanguage: LiveDetectedLanguage? = nil,
         isUserLockedReplyLanguage: Bool = false,
-        flexibleLanguageTurn: Bool = false
+        flexibleLanguageTurn: Bool = false,
+        mergingUserId: String? = nil
     ) {
         guard !isDesktopMode else { return }
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1146,34 +1145,10 @@ extension AppStore {
             text,
             conversationId: convId,
             liveVoiceMode: true,
+            mergingUserId: mergingUserId,
             liveTurnLanguage: targetLang,
             liveLanguageUserLocked: isUserLockedReplyLanguage
         )
-    }
-
-    /// Appends a completed local Live Voice exchange (e.g. Native Weather Card or Place Recommendation Cards)
-    /// directly into the active conversation so closing Live mode seamlessly lands on the exact same rich cards!
-    @discardableResult
-    func appendLiveLocalExchange(
-        userText: String,
-        assistantText: String,
-        weatherCard: LiveWeatherCardSnapshot? = nil,
-        places: [PlaceCardItem] = []
-    ) -> String {
-        guard let convIndex = conversations.firstIndex(where: { $0.id == activeConversation.id }) else {
-            return UUID().uuidString
-        }
-        let userMsg = ChatMessage(role: .user, content: userText)
-        var assistantMsg = ChatMessage(role: .assistant, content: assistantText, deliveredPlaces: places)
-        assistantMsg.weatherCard = weatherCard
-        conversations[convIndex].messages.append(userMsg)
-        conversations[convIndex].messages.append(assistantMsg)
-        if conversations[convIndex].id != temporaryConversationId && conversations[convIndex].title == "新会话" {
-            conversations[convIndex].title = String(userText.prefix(20))
-        }
-        conversations[convIndex].updatedAt = Date()
-        persistConversation(conversations[convIndex].id)
-        return assistantMsg.id
     }
 
     func sendMessage(
@@ -1182,6 +1157,7 @@ extension AppStore {
         attachmentsOverride: [ChatAttachment]? = nil,
         formulasOverride: [AttachedFormula]? = nil,
         liveVoiceMode: Bool = false,
+        mergingUserId: String? = nil,
         liveTurnLanguage: LiveDetectedLanguage? = nil,
         liveLanguageUserLocked: Bool = false
     ) {
@@ -1192,7 +1168,7 @@ extension AppStore {
         let targetConvId = conversationId ?? activeConversation.id
         guard let convIndex = conversations.firstIndex(where: { $0.id == targetConvId }) else { return }
         let convId = conversations[convIndex].id
-        let convTaskMode = conversations[convIndex].taskMode
+        let convTaskMode = liveVoiceMode ? .phone : conversations[convIndex].taskMode
         let convBoundFolderId = conversations[convIndex].boundFolderId
         let convPermissionMode = permissionMode
 
@@ -1225,9 +1201,16 @@ extension AppStore {
                 conversations[convIndex].title = "数学公式求解"
             }
         }
-        conversations[convIndex].messages.append(
-            ChatMessage(role: .user, content: text, attachments: attached, attachedFormulas: formulas)
-        )
+        if let mergingUserId, let userIndex = conversations[convIndex].messages.dropLast().indices.last,
+           conversations[convIndex].messages[userIndex].id == mergingUserId {
+            // 同步替换还未播出的回复，保留用户消息 ID 与时间。
+            conversations[convIndex].messages.removeLast()
+            conversations[convIndex].messages[userIndex].content = text
+        } else {
+            conversations[convIndex].messages.append(
+                ChatMessage(role: .user, content: text, attachments: attached, attachedFormulas: formulas)
+            )
+        }
         let fullHistory = conversations[convIndex].messages
         var history = liveVoiceMode ? Array(fullHistory.suffix(10)) : fullHistory
         // Break LLM in-context language inertia when switching languages mid-conversation OR honoring user's reply-language lock
@@ -1285,11 +1268,11 @@ extension AppStore {
 
         let systemPrompt: String
         // 任务范围固定，范围内的操作再按执行时的权限决定是否审批。
-        let allowWrite = !liveVoiceMode && convTaskMode != .chat
-        let allowNetwork = !liveVoiceMode
-        let placeSearchRequested = !liveVoiceMode && LivePlaceQueryDetector.shouldEnablePlaceSearchTool(for: text)
-        var allowPlaceSearchForTurn: Bool { placeSearchRequested && nativeCapabilitySettings.locationAndWeather }
+        let allowWrite = convTaskMode != .chat
+        let allowNetwork = !liveVoiceMode || nativeCapabilitySettings.locationAndWeather
         let allowNavigation = !LivePlaceQueryDetector.isMapToolExplicitlyDisallowed(in: text)
+        let placeSearchRequested = allowNavigation && (liveVoiceMode || LivePlaceQueryDetector.shouldEnablePlaceSearchTool(for: text))
+        var allowPlaceSearchForTurn: Bool { placeSearchRequested && nativeCapabilitySettings.locationAndWeather }
         let hasBoundWorkspace: Bool
         let effectiveEffort: ReasoningEffort
         let effectiveFastBoost: Bool
@@ -1299,7 +1282,7 @@ extension AppStore {
             systemPrompt = liveVoiceSettings.buildLiveVoiceSystemPrompt(
                 turnLanguage: liveTurnLanguage,
                 isUserLocked: liveLanguageUserLocked
-            )
+            ) + "\nUse only the provided native tools as needed for location, weather, places, calendar, reminders, contacts, device status, clipboard or system actions. Use device location only on request."
             hasBoundWorkspace = false
             effectiveEffort = .off
             effectiveFastBoost = true
@@ -1367,10 +1350,9 @@ extension AppStore {
                 var turnToolRecords: [ToolCallRecord] = []
                 let effectiveSystemPrompt = systemPrompt
 
-                // Multi-turn Agent Tool-Calling Loop (up to 12 tool rounds / 24 total tool calls + 1 guaranteed no-tools final synthesis round
-                // so thorough agents NEVER silently terminate with empty content after exhausting their tool budget!)
-                let maxToolRounds = 12
-                let maxTotalToolCalls = 24
+                // 用完工具额度后保留一轮无工具总结。
+                let maxToolRounds = liveVoiceMode ? 4 : 12
+                let maxTotalToolCalls = liveVoiceMode ? 8 : 24
                 var recordedLiveTTFT = false
                 var placeSearchCallsInTurn = 0
                 var didContinuationRetry = false
@@ -1446,28 +1428,37 @@ extension AppStore {
                     }
                     defer { streamCoalescer.cancel() }
 
-                    // Resilient streaming with automatic recovery from transient iOS app-switch / screen-lock / Wi-Fi-to-5G drops
+                    // 降级只在当前轮生效，断网重试沿用已降级的请求。
+                    var omitTools = isFinalSynthesisRound
                     var attempt = 0
                     let maxTransientRetries = liveVoiceMode ? 1 : 2
                     var needsContinuationRound = false
 
                     while true {
+                        var capabilities = nativeCapabilitySettings
+                        if liveVoiceMode && permissionMode == .readOnly {
+                            capabilities.contacts = false
+                            capabilities.clipboard = false
+                            capabilities.calendarAndReminders = false
+                            capabilities.systemActions = false
+                            if capabilities.locationPrivacy == .precise { capabilities.locationPrivacy = .off }
+                        }
+                        let attemptToolsPayloadData: Data? = omitTools ? nil : LocalSandboxToolEngine.toolsSchemaData(
+                            taskMode: convTaskMode,
+                            allowWrite: allowWrite,
+                            allowNetwork: allowNetwork,
+                            allowImage: multimodalSettings.image.isConfigured,
+                            allowMusic: multimodalSettings.music.isConfigured,
+                            allowVideo: multimodalSettings.video.isConfigured,
+                            allowSystemActions: systemToolsEnabled,
+                            hasBoundWorkspace: hasBoundWorkspace,
+                            allowOfficeDocuments: !liveVoiceMode && allowWrite,
+                            allowPlaceSearch: allowPlaceSearchForTurn,
+                            allowWebSearch: !liveVoiceMode,
+                            allowNavigation: allowNavigation,
+                            nativeCapabilities: capabilities
+                        )
                         do {
-                            let attemptToolsPayloadData: Data? = (liveVoiceMode || isFinalSynthesisRound) ? nil : LocalSandboxToolEngine.toolsSchemaData(
-                                taskMode: convTaskMode,
-                                allowWrite: allowWrite,
-                                allowNetwork: allowNetwork,
-                                allowImage: multimodalSettings.image.isConfigured,
-                                allowMusic: multimodalSettings.music.isConfigured,
-                                allowVideo: multimodalSettings.video.isConfigured,
-                                allowSystemActions: systemToolsEnabled,
-                                hasBoundWorkspace: hasBoundWorkspace,
-                                allowOfficeDocuments: allowWrite,
-                                allowPlaceSearch: allowPlaceSearchForTurn,
-                                allowWebSearch: allowNetwork,
-                                allowNavigation: allowNavigation,
-                                nativeCapabilities: nativeCapabilitySettings
-                            )
                             let stream = await chatClient.streamCompletion(
                                 provider: provider,
                                 apiKey: apiKey,
@@ -1478,7 +1469,8 @@ extension AppStore {
                                 effort: effectiveEffort,
                                 fastBoost: effectiveFastBoost,
                                 maxTokensOverride: maxTokensOverride,
-                                requireExplicitEnd: liveVoiceMode
+                                requireExplicitEnd: liveVoiceMode,
+                                liveVoiceMode: liveVoiceMode
                             )
                             for try await delta in stream {
                                 if Task.isCancelled || activeStreamTokensByConv[convId] != streamToken { break }
@@ -1521,10 +1513,20 @@ extension AppStore {
                         } catch {
                             streamCoalescer.flushNow()
                             guard !Task.isCancelled,
-                                  activeStreamTokensByConv[convId] == streamToken,
-                                  OpenAIChatClient.isTransientNetworkDrop(error) else {
-                                throw error
+                                  activeStreamTokensByConv[convId] == streamToken else { throw error }
+                            if liveVoiceMode, roundIdx == 0, extraTurns.isEmpty,
+                               roundContent.isEmpty, roundTools.isEmpty, attemptToolsPayloadData != nil,
+                               OpenAIChatClient.isToolUnsupportedError(error) {
+                                omitTools = true
+                                pendingReasoningBuf = ""
+                                roundReasoning = ""
+                                updateAssistantMessage(convId: convId, messageId: assistantId) {
+                                    $0.reasoning = roundBaseReasoning.isEmpty ? nil : roundBaseReasoning
+                                }
+                                showToast(t("当前模型不支持工具，已改用普通对话"))
+                                continue
                             }
+                            guard OpenAIChatClient.isTransientNetworkDrop(error) else { throw error }
                             if roundContent.isEmpty && roundTools.isEmpty && attempt < maxTransientRetries {
                                 attempt += 1
                                 streamCoalescer.cancel()
@@ -1568,7 +1570,7 @@ extension AppStore {
                     }
 
                     if Task.isCancelled || activeStreamTokensByConv[convId] != streamToken { break }
-                    if liveVoiceMode || roundTools.isEmpty || isFinalSynthesisRound {
+                    if roundTools.isEmpty || omitTools {
                         hasFinalText = !roundContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         break
                     }
@@ -1597,7 +1599,9 @@ extension AppStore {
                                 nil,
                                 false
                             )
-                        } else if normalizedCallName == "search_places" && !placeSearchRequested {
+                        } else if liveVoiceMode && NativeTool(rawValue: normalizedCallName) == nil {
+                            result = ("error: 当前语音会话未提供该工具。", nil, [], nil, false)
+                        } else if normalizedCallName == "search_places" && !allowPlaceSearchForTurn {
                             result = (
                                 "error: 当前对话未开启或已明确禁止调用地图工具，请改用 web_search 联网搜索或直接回答，不要再次调用 search_places。",
                                 nil,
@@ -1628,9 +1632,11 @@ extension AppStore {
                                 allowMusic: multimodalSettings.music.isConfigured,
                                 allowVideo: multimodalSettings.video.isConfigured,
                                 convId: convId,
+                                replyId: assistantId,
                                 workspaceTarget: .explicit(convBoundFolderId)
                             )
                         }
+                        if Task.isCancelled || activeStreamTokensByConv[convId] != streamToken { break }
                         let durationMs = max(1, Int(Date().timeIntervalSince(toolStart) * 1000))
                         let rec = ToolCallRecord(
                             id: call.id,
@@ -1677,7 +1683,7 @@ extension AppStore {
                     boundFolderId: convBoundFolderId,
                     permission: allowWrite ? permissionMode : .readOnly
                 )
-                var finalSaveImagesToWorkspace = allowWrite && permissionMode != .readOnly
+                var finalSaveImagesToWorkspace = !liveVoiceMode && allowWrite && permissionMode != .readOnly
                 if finalSaveImagesToWorkspace && permissionMode == .ask {
                     let mdImages = LocalDeliveryExtractor.extractMarkdownImageURLs(from: finalAssistantContent)
                     if !mdImages.isEmpty {
@@ -1854,6 +1860,7 @@ extension AppStore {
         allowMusic: Bool = false,
         allowVideo: Bool = false,
         convId: String? = nil,
+        replyId: String? = nil,
         workspaceTarget: WorkspaceBindingTarget
     ) async -> AgentToolResult {
         let targetConvId = convId ?? activeConversation.id
@@ -1925,12 +1932,13 @@ extension AppStore {
             let needsAskApproval = sandboxEngine.requiresUserApproval(toolName: normalizedTool, permission: liveMode, locationPrivacy: locationPrivacy)
 
             if blockedByReadOnly || needsAskApproval {
-                let approval = buildLocalToolApprovalRequest(
+                var approval = buildLocalToolApprovalRequest(
                     toolName: normalizedTool,
                     arguments: call.arguments,
                     native: request,
                     workspaceTarget: workspaceTarget
                 )
+                approval.replyId = replyId
                 guard await presentLocalApprovalRequest(approval, for: targetConvId) else {
                     return ("error: 用户拒绝执行工具 \(call.name)。", nil, [], nil, false)
                 }

@@ -862,6 +862,15 @@ public enum LiveVoiceSentenceChunker {
 /// Rejects residual loudspeaker bleed that matches what the assistant is currently saying,
 /// while triggering instant interruption (<200ms) the moment the user speaks new words.
 public enum LiveVoiceBargeInFilter {
+    private static let stopCommands: Set<String> = [
+        "停", "停下", "停一下", "停下来", "先停一下", "好了停", "好了停一下", "别说了", "不要说了",
+        "不用说了", "好了别说了", "打住", "闭嘴", "stop", "stop talking", "be quiet", "quiet",
+    ]
+
+    public static func isPureStopCommand(_ raw: String) -> Bool {
+        stopCommands.contains(raw.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)).lowercased())
+    }
+
     private static let interruptCommands: Set<String> = [
         "停", "等", "别", "换", "打断", "停下", "等等", "等一下", "不对", "不是", "好了", "够了", "闭嘴",
         "算了", "不用", "行了", "别说", "暂停", "打住",
@@ -881,7 +890,7 @@ public enum LiveVoiceBargeInFilter {
     }
 
     public static func isInterruptCommand(_ text: String) -> Bool {
-        interruptCommands.contains(normalizedSpeechTokens(text))
+        isPureStopCommand(text) || interruptCommands.contains(normalizedSpeechTokens(text))
     }
 
     /// 仅过滤语音识别的空结果和静音时常见的孤立冠词，保留单字口令。
@@ -1016,6 +1025,7 @@ public enum LiveVoiceASRFusion {
         public let text: String
         public let language: LiveDetectedLanguage
         public let source: String
+        public var replacesTurn: Bool { LiveUtteranceSanitizer.recognizedInput(text, interrupted: true).replacesTurn }
 
         public init(text: String, language: LiveDetectedLanguage, source: String) {
             self.text = text
@@ -1078,12 +1088,20 @@ public enum LiveVoiceASRFusion {
             let apTokens = LiveVoiceBargeInFilter.normalizedSpeechTokens(ap)
             let minExpected = max(1, Int(ceil(Double(svTokens.count) * 0.75)))
             // Apple 并行识别在切入聆听后才启动，可能只听到插话口令之后的内容。
+            let remainder = LiveUtteranceSanitizer.stripInterruptPreamble(sv)
+            let body = LiveVoiceBargeInFilter.normalizedSpeechTokens(remainder)
+            if remainder != sv && (body.hasSuffix(apTokens) || !apTokens.hasPrefix(body.prefix(2))) {
+                return FusedTranscript(text: sv, language: svLang, source: "sensevoice")
+            }
             if svTokens.hasSuffix(apTokens),
                LiveVoiceBargeInFilter.speechKeywords.contains(String(svTokens.dropLast(apTokens.count))) {
                 return FusedTranscript(text: sv, language: svLang, source: "sensevoice")
             }
             if apTokens.count >= minExpected {
-                return FusedTranscript(text: ap, language: svLang, source: "apple_neural")
+                // 提交层只接收文本，保留原口令供其识别换轮意图。
+                let prefix = remainder != sv && LiveUtteranceSanitizer.stripInterruptPreamble(ap) == ap
+                    ? String(sv.dropLast(remainder.count)) : ""
+                return FusedTranscript(text: prefix + ap, language: svLang, source: "apple_neural")
             }
         }
 
@@ -1501,5 +1519,119 @@ public enum LiveSpeechLanguageDetector {
         }
 
         return .zh
+    }
+}
+
+public enum LiveVoiceEndpointPolicy {
+    public static let mergeSeconds = 1.2
+
+    public static func canMerge(committedAt: Date, startedAt: Date, now: Date,
+                                playingAudio: Bool, playbackStartedAt: Date? = nil, usedTool: Bool) -> Bool {
+        // 已出声后只允许播放前起声的那一次验证继续，段间停顿也不重新开窗。
+        let beganBeforePlayback = playbackStartedAt.map { $0 < committedAt || startedAt < $0 } ?? !playingAudio
+        return beganBeforePlayback && !usedTool && startedAt >= committedAt &&
+            startedAt <= committedAt.addingTimeInterval(mergeSeconds) &&
+            now <= committedAt.addingTimeInterval(maxUtteranceSeconds)
+    }
+
+    public static let maxUtteranceSeconds = 25.0
+    private static let unfinished = [
+        "然后", "但是", "不过", "而且", "或者", "那个", "就是", "还有", "因为", "所以", "如果",
+        "我想问", "帮我查", "请问", "帮我", "嗯",
+    ]
+
+    public static func effectiveSilenceSeconds(baseSilenceSeconds: Double, activeText: String, speechDuration: Double) -> Double {
+        let text = activeText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let last = text.last, ",，、：:".contains(last) { return max(baseSilenceSeconds, 1.20) }
+        var core = text[...]
+        while let last = core.last, last.isWhitespace || "。.？?！!…".contains(last) { core.removeLast() }
+        if unfinished.contains(where: core.hasSuffix) { return max(baseSilenceSeconds, 1.20) }
+        if speechDuration >= 0.60, let last = text.last, "？！?!".contains(last) { return min(baseSilenceSeconds, 0.65) }
+        return baseSilenceSeconds
+    }
+}
+
+/// 事件和原因只接受固定枚举，导出时同样从强类型记录重新编码。
+@MainActor
+public final class LiveVoiceDiagnosticsLog {
+    public enum Event: String, Codable, Sendable {
+        case session_start, utterance_start, utterance_commit, utterance_merged, long_utterance_cap
+        case barge_in_ratio, barge_in_echo_reject, barge_in_confirmed, pure_stop
+        case stream_end, tts_enqueue, tts_ready, tts_first_audio, playback_stop, queue_drain
+    }
+    public enum Reason: String, Codable, Sendable {
+        case silence, text_settled, max_duration, ratio, content_echo, no_continuation, timeout
+        case pure_stop, interrupted, completed, recognition_final, cancelled
+    }
+    private struct Entry: Codable, Sendable {
+        let relMs, turnSeq: Int
+        let event: Event
+        let reason: Reason?
+        let charCount, utteranceMs, queueDepth, synthWaitMs, firstAudioMs: Int?
+    }
+
+    public static let shared = LiveVoiceDiagnosticsLog(fileURL: URL.cachesDirectory.appending(path: "live-voice-diagnostics.jsonl"))
+    public var enabled = false
+    public var entryCount: Int { lines.count }
+    private static let capacity = 500
+    private var lines: [String] = []
+    private var head = 0
+    private let fileURL: URL?
+    private let writer = DispatchQueue(label: "live.voice.diagnostics", qos: .utility)
+    private var start = ProcessInfo.processInfo.systemUptime
+    private var turn = 0
+
+    public init(fileURL: URL? = nil) {
+        self.fileURL = fileURL
+        if let fileURL, let data = try? Data(contentsOf: fileURL) {
+            let decoder = JSONDecoder()
+            lines = data.split(separator: 10).suffix(Self.capacity).compactMap {
+                (try? decoder.decode(Entry.self, from: $0)).map(Self.encode)
+            }
+        }
+    }
+
+    private static func encode(_ entry: Entry) -> String {
+        // 固定字段只有整数与枚举，缓存编码结果，避免每次打点重复编码整个缓冲区。
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return String(decoding: try! encoder.encode(entry), as: UTF8.self) + "\n"
+    }
+
+    public func resetSessionClock() {
+        start = ProcessInfo.processInfo.systemUptime
+        turn = 0
+    }
+
+    public func record(_ event: Event, reason: Reason? = nil, charCount: Int? = nil, utteranceMs: Int? = nil,
+                       queueDepth: Int? = nil, synthWaitMs: Int? = nil, firstAudioMs: Int? = nil) {
+        guard enabled else { return }
+        if event == .utterance_start { turn += 1 }
+        let line = Self.encode(Entry(relMs: Int((ProcessInfo.processInfo.systemUptime - start) * 1000), turnSeq: turn,
+                                     event: event, reason: reason, charCount: charCount, utteranceMs: utteranceMs,
+                                     queueDepth: queueDepth, synthWaitMs: synthWaitMs, firstAudioMs: firstAudioMs))
+        if lines.count < Self.capacity {
+            lines.append(line)
+        } else {
+            lines[head] = line
+            head = (head + 1) % Self.capacity
+        }
+        if let fileURL {
+            writer.async { [lines, head] in
+                try? Self.jsonl(lines, head: head).write(to: fileURL, atomically: true, encoding: .utf8)
+            }
+        }
+    }
+
+    private nonisolated static func jsonl(_ lines: [String], head: Int) -> String {
+        lines[head...].joined() + lines[..<head].joined()
+    }
+
+    public func exportJSONL() -> String { Self.jsonl(lines, head: head) }
+
+    public func clear() {
+        lines.removeAll()
+        head = 0
+        if let fileURL { writer.sync { try? FileManager.default.removeItem(at: fileURL) } }
     }
 }

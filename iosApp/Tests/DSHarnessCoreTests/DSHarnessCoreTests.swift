@@ -1,6 +1,7 @@
 import Foundation
 import Security
 import Testing
+import os
 @testable import DSHarnessCore
 
 @Suite("DSHarnessCore Protocol & Design Tests")
@@ -70,6 +71,52 @@ struct DSHarnessCoreTests {
         }
     }
 
+    @Test("语音中转仅拒绝可选字段时保留工具重试，工具与上下文错误直接上交")
+    func liveVoiceOptionalFields() async throws {
+        final class Fixture: URLProtocol, @unchecked Sendable {
+            static let attempts = OSAllocatedUnfairLock(initialState: 0)
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+            override func stopLoading() {}
+            override func startLoading() {
+                let url = request.url!
+                let first = Self.attempts.withLock { $0 += 1; return $0 == 1 }
+                let rejection = ["sse": #"data: {"error":{"message":"Unknown field: tools"}}"# + "\n\n",
+                                 "temperature": "temperature is not supported when tools are supplied",
+                                 "schema": "Request schema validation failed: Unknown field: temperature"]
+                let body = first ? (rejection[url.host!] ?? "Unknown field: " + url.host!) : "data: [DONE]\n\n"
+                let response = HTTPURLResponse(url: url, statusCode: first && url.host != "sse" ? 422 : 200, httpVersion: nil, headerFields: nil)!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: Data(body.utf8))
+                client?.urlProtocolDidFinishLoading(self)
+            }
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [Fixture.self]
+        let client = OpenAIChatClient(session: URLSession(configuration: config))
+        for field in ["sse", "temperature", "schema", "enable_thinking", "tools", "context_length_exceeded"] {
+            Fixture.attempts.withLock { $0 = 0 }
+            let optional = ["temperature", "schema", "enable_thinking"].contains(field)
+            let provider = ApiProviderProfile(name: "fixture", baseURL: "fixture://\(field)/v1",
+                models: ["qwen-flash"], selectedModel: "qwen-flash")
+            let stream = await client.streamCompletion(provider: provider, apiKey: "test",
+                messages: [ChatMessage(role: .user, content: "你好")], toolsJSONData: Data("[{}]".utf8),
+                systemPrompt: nil, effort: .off, fastBoost: true, requireExplicitEnd: true, liveVoiceMode: true)
+            do {
+                for try await _ in stream {}
+                #expect(optional)
+            } catch let ChatClientError.httpStatus(code, body) {
+                #expect(!optional)
+                #expect(code == 422)
+                #expect(body == "Unknown field: " + field)
+            } catch let ChatClientError.streamError(message) {
+                #expect(field == "sse" && message == "Unknown field: tools")
+                #expect(OpenAIChatClient.isToolUnsupportedError(ChatClientError.streamError(message)))
+            }
+            #expect(Fixture.attempts.withLock { $0 } == (optional ? 2 : 1))
+        }
+    }
+
     @Test("流式链接未闭合时不朗读 URL，正文和语气不随分片丢失")
     func liveStreamingLinkBoundaries() {
         for raw in ["具体内容请看[这篇文章](https://example.org/page)最后请带伞。",
@@ -107,6 +154,14 @@ struct DSHarnessCoreTests {
         #expect(fused("The.", "北京今天天气怎么样") == "北京今天天气怎么样")
         #expect(fused("北京今天天气怎么样", "北京今天天气") == "北京今天天气怎么样")
         #expect(fused("。", "停") == "停")
+        for prefix in ["停一下，", "好了不要说了"] {
+            let question = "上海明天天气怎么样"
+            let result = fused(prefix + question, question) ?? ""
+            #expect(result == prefix + question)
+            let input = LiveUtteranceSanitizer.recognizedInput(result, interrupted: true)
+            #expect(input.replacesTurn)
+            #expect(input.text == question)
+        }
         #expect(fused("Yeah.", "", noSpeech: true) == nil)
         #expect(fused("下面。", "", noSpeech: true) == nil)
         #expect(fused("等", "", noSpeech: true) == "等")
@@ -139,6 +194,13 @@ struct DSHarnessCoreTests {
         let fused = LiveVoiceASRFusion.selectBestTranscript(senseVoiceText: full, senseVoiceLanguage: .zh,
             appleText: "上海明天的天气怎么样", appleLocaleIdentifier: "zh-CN")
         #expect(fused?.text == full)
+        let weather = "停一下，帮我查一下上海明天早上八点到十点的天气"
+        for apple in ["查一下上海明天早上八点到十点的天气", "帮我查一下上海明天早上八点到十点的天气预报"] {
+            let result = LiveVoiceASRFusion.selectBestTranscript(senseVoiceText: weather, senseVoiceLanguage: .zh,
+                appleText: apple, appleLocaleIdentifier: "zh-CN")
+            #expect(result?.replacesTurn == true)
+            #expect(result?.text == (apple.hasPrefix("查") ? weather : "停一下，" + apple))
+        }
     }
 
     @Test("OKLCH perceptual accents preserve contrast and retint cleanly")
@@ -2566,6 +2628,7 @@ extension DSHarnessCoreTests {
                 }
             }
             #expect(keys.contains("请先在上方开启对应的手机能力"))
+            #expect(Set(VoiceTurnPace.allCases.map(\.labelZh)).isSubset(of: keys))
             if let referenceKeys { #expect(keys == referenceKeys, "\(name) 键集合不一致") }
             else { referenceKeys = keys }
             #expect(required.subtracting(keys).isEmpty, "\(name) 缺失 \(required.subtracting(keys).sorted())")
@@ -3345,5 +3408,160 @@ extension DSHarnessCoreTests {
         let parsed = try ParsedNativeToolArgs(tool: .writeClipboard, json: #"{"text":" test "}"#)
         guard case let .writeClipboard(text) = parsed else { Issue.record("工具类型错误"); return }
         #expect(text == " test ")
+    }
+}
+
+
+extension DSHarnessCoreTests {
+    @Test("语音断句按节奏和句末语义调整，兼容旧设置")
+    func liveEndpointPace() throws {
+        let old = try JSONDecoder().decode(LiveVoiceSettings.self, from: Data("{}".utf8))
+        #expect(old.turnPace == .standard)
+        #expect(!old.diagnosticsEnabled)
+        let settings = LiveVoiceSettings(turnPace: .relaxed, diagnosticsEnabled: true)
+        let data = try JSONEncoder().encode(settings)
+        #expect(try JSONDecoder().decode(LiveVoiceSettings.self, from: data) == settings)
+        #expect(VoiceTurnPace.allCases.map(\.silenceSeconds) == [0.65, 0.90, 1.25])
+        #expect(LiveVoiceEndpointPolicy.maxUtteranceSeconds == 25)
+        func silence(_ text: String, _ duration: Double = 1, base: Double = 0.90) -> Double {
+            LiveVoiceEndpointPolicy.effectiveSilenceSeconds(baseSilenceSeconds: base, activeText: text, speechDuration: duration)
+        }
+        for word in ["帮我查。", "然后？", "但是！", "还有…", "请问...", "就是 ?", "如果!"] {
+            #expect(silence(word) == 1.20)
+        }
+        #expect(silence("天气。") == 0.90)
+        #expect(silence("Weather.") == 0.90)
+        for word in ["然后", "但是", "不过", "而且", "或者", "那个", "就是", "还有", "因为", "所以", "如果",
+                     "我想问", "帮我查", "请问", "帮我", "嗯", ",", "，", "、", "：", ":"] {
+            #expect(silence("  还有" + word + "  ") == 1.20)
+            #expect(silence(word, base: 1.25) == 1.25)
+        }
+        for text in ["好吗？", "好！", "OK?", "OK!"] {
+            #expect(silence(text, 0.59) == 0.90)
+            #expect(silence(text, 0.60) == 0.65)
+        }
+    }
+
+    @Test("续说按起点判定，播放、工具或超时后不能重放")
+    func voiceMergeTiming() {
+        let commit = Date(timeIntervalSinceReferenceDate: 100)
+        func eligible(_ onset: Double, _ finish: Double, playing: Bool = false, tool: Bool = false) -> Bool {
+            LiveVoiceEndpointPolicy.canMerge(committedAt: commit, startedAt: commit.addingTimeInterval(onset),
+                now: commit.addingTimeInterval(finish), playingAudio: playing, usedTool: tool)
+        }
+        let playback = commit.addingTimeInterval(1.15)
+        for playing in [true, false] {
+            #expect(LiveVoiceEndpointPolicy.canMerge(committedAt: commit, startedAt: commit.addingTimeInterval(1.1),
+                now: commit.addingTimeInterval(2), playingAudio: playing, playbackStartedAt: playback, usedTool: false))
+            #expect(!LiveVoiceEndpointPolicy.canMerge(committedAt: commit, startedAt: commit.addingTimeInterval(1.16),
+                now: commit.addingTimeInterval(2), playingAudio: playing, playbackStartedAt: playback, usedTool: false))
+        }
+        #expect(eligible(1.2, 1.5))
+        #expect(eligible(1.1, 8))
+        #expect(!eligible(1.201, 1.5))
+        #expect(!eligible(0.5, 1, playing: true))
+        #expect(!eligible(0.5, 1, tool: true))
+        #expect(!eligible(0.5, 25.01))
+        #expect(!eligible(10, 11))
+    }
+
+    @Test("仅明确拒绝工具字段时降级，保留参数校验错误")
+    func liveVoiceToolErrors() {
+        for message in ["Unknown field: tools", "Request schema validation failed: Unknown field: tools", "unrecognized argument tool", "function_call not supported",
+                        "unsupported function calling", "model does not support tools", "tool_choice not allowed"] {
+            #expect(OpenAIChatClient.isToolUnsupportedError(ChatClientError.httpStatus(400, message)))
+        }
+        for message in ["temperature is not supported when tools are supplied", "Request schema validation failed: Unknown field: temperature",
+                        "Invalid schema for function get_weather: additionalProperties is not allowed",
+                        "tools schema validation failed: unknown field", "tools: additionalProperties not allowed",
+                        "context_length_exceeded", "invalid model", "unsupported temperature", "unrecognized enable_thinking"] {
+            #expect(!OpenAIChatClient.isToolUnsupportedError(ChatClientError.httpStatus(422, message)))
+        }
+    }
+
+    @Test("审批只属于当前未录音的语音回复")
+    func voiceApprovalOwnership() {
+        var request = LocalToolApprovalRequest(toolName: "get_weather", summary: "", detail: "")
+        #expect(!request.shouldPresentInVoice(activeReplyId: nil, recording: false))
+        request.replyId = "old"
+        #expect(request.shouldPresentInVoice(activeReplyId: "old", recording: false))
+        #expect(!request.shouldPresentInVoice(activeReplyId: "old", recording: true))
+        #expect(!request.shouldPresentInVoice(activeReplyId: "new", recording: false))
+        #expect(!request.shouldPresentInVoice(activeReplyId: nil, recording: false))
+    }
+
+    @Test("只有插话的中断前缀会开启独立问题")
+    func voiceInterruptPrefixes() {
+        for text in ["喂猫要注意什么", "Wait for me", "stop by the store", "好了伤疤忘了疼", "停车场在哪"] {
+            #expect(LiveUtteranceSanitizer.stripInterruptPreamble(text) == text)
+            #expect(!LiveUtteranceSanitizer.recognizedInput(text, interrupted: true).replacesTurn)
+        }
+        for (text, question) in [("停一下，上海明天天气怎么样", "上海明天天气怎么样"),
+                                 ("别说了，查一下北京天气", "查一下北京天气"),
+                                 ("stop, what's the weather", "what's the weather"), ("喂，你好", "你好")] {
+            let input = LiveUtteranceSanitizer.recognizedInput(text, interrupted: true)
+            #expect(input.replacesTurn)
+            #expect(input.text == question)
+            #expect(LiveUtteranceSanitizer.recognizedInput(text, interrupted: false).text == text)
+        }
+    }
+
+    @Test("纯停命令不吞掉后续意图")
+    func pureVoiceStop() {
+        for text in ["停", "停一下。", "停下来", "先停一下", "好了停", "别说了", "不要说了", "不用说了",
+                     "好了别说了", "打住", "闭嘴", " STOP! ", "Stop talking.", "be quiet", "quiet"] {
+            #expect(LiveVoiceBargeInFilter.isPureStopCommand(text))
+        }
+        for text in ["停一下，上海明天天气怎么样", "stop, what's the weather", "stopwatch", "停电了吗", "请问", "…"] {
+            #expect(!LiveVoiceBargeInFilter.isPureStopCommand(text))
+        }
+        #expect(LiveUtteranceSanitizer.stripInterruptPreamble("停一下，上海明天天气怎么样") == "上海明天天气怎么样")
+        #expect(LiveUtteranceSanitizer.stripInterruptPreamble("stop, what's the weather") == "what's the weather")
+        #expect(LiveUtteranceSanitizer.stripInterruptPreamble("停电了吗") == "停电了吗")
+        #expect(LiveUtteranceSanitizer.stripInterruptPreamble("stopwatch") == "stopwatch")
+    }
+
+    @MainActor @Test("诊断按需落盘，重读过滤额外字段，清空后无残留")
+    func voiceDiagnosticsCache() async throws {
+        let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let log = LiveVoiceDiagnosticsLog(fileURL: url)
+        defer { log.clear() }
+        log.record(.session_start)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        log.enabled = true
+        log.record(.session_start)
+        for _ in 0..<100 where !FileManager.default.fileExists(atPath: url.path) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(try String(contentsOf: url, encoding: .utf8) == log.exportJSONL())
+        let modified = log.exportJSONL().replacingOccurrences(of: "{", with: #"{"text":"test","#)
+        try modified.write(to: url, atomically: true, encoding: .utf8)
+        #expect(LiveVoiceDiagnosticsLog(fileURL: url).exportJSONL() == log.exportJSONL())
+        log.clear()
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+
+    @MainActor @Test("匿名诊断关闭时不采集，环形导出只包含白名单字段")
+    func voiceDiagnostics() throws {
+        let log = LiveVoiceDiagnosticsLog()
+        log.record(.session_start)
+        #expect(log.entryCount == 0)
+        log.enabled = true
+        log.resetSessionClock()
+        for i in 0...500 { log.record(.utterance_start, charCount: i) }
+        #expect(log.entryCount == 500)
+        let lines = log.exportJSONL().split(separator: "\n")
+        #expect(lines.count == 500)
+        #expect(lines.first?.contains("\"charCount\":1,") == true)
+        #expect(lines.last?.contains("\"turnSeq\":501") == true)
+        log.clear()
+        #expect(log.exportJSONL().isEmpty)
+        log.record(.utterance_commit, reason: .silence, charCount: 3, utteranceMs: 800,
+                   queueDepth: 2, synthWaitMs: 140, firstAudioMs: 520)
+        let object = try #require(JSONSerialization.jsonObject(with: Data(log.exportJSONL().utf8)) as? [String: Any])
+        #expect(Set(object.keys) == ["relMs", "turnSeq", "event", "reason", "charCount", "utteranceMs",
+                                    "queueDepth", "synthWaitMs", "firstAudioMs"])
+        #expect(object["event"] as? String == "utterance_commit")
+        #expect(object["reason"] as? String == "silence")
     }
 }

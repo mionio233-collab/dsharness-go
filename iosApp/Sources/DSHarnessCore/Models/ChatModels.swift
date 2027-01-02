@@ -543,6 +543,12 @@ public enum LocalToolApprovalKind: String, Sendable, Equatable {
 }
 
 public struct LocalToolApprovalRequest: Identifiable, Sendable, Equatable {
+    public var replyId: String? = nil
+
+    public func shouldPresentInVoice(activeReplyId: String?, recording: Bool) -> Bool {
+        !recording && replyId != nil && replyId == activeReplyId
+    }
+
     public let id: String
     public let toolName: String
     public let title: String

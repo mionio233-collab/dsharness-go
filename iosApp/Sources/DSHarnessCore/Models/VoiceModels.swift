@@ -744,7 +744,17 @@ public enum VoiceBargeInSensitivity: String, Codable, Sendable, CaseIterable, Id
     }
 }
 
-/// Persisted Live Voice configuration covering TTS engine, selected/cloned voices, persona, and Flash auto-routing.
+public enum VoiceTurnPace: String, Codable, Sendable, CaseIterable, Identifiable {
+    case fast, standard, relaxed
+    public var id: String { rawValue }
+    public var labelZh: String {
+        switch self { case .fast: "快速"; case .standard: "标准"; case .relaxed: "从容" }
+    }
+    public var silenceSeconds: Double {
+        switch self { case .fast: 0.65; case .standard: 0.90; case .relaxed: 1.25 }
+    }
+}
+
 public struct LiveVoiceSettings: Codable, Sendable, Equatable {
     public var engine: TTSEngineKind
     public var customBaseURL: String
@@ -769,7 +779,8 @@ public struct LiveVoiceSettings: Codable, Sendable, Equatable {
     public var syncTextWithSpeech: Bool
     /// Subtle crystalline audio chimes on thinking start, live card ready, and session exit.
     public var playLiveChimes: Bool
-    /// Controls how aggressively user speech interrupts assistant playback.
+    public var turnPace: VoiceTurnPace
+    public var diagnosticsEnabled: Bool
     public var bargeInSensitivity: VoiceBargeInSensitivity
 
     public init(
@@ -790,7 +801,9 @@ public struct LiveVoiceSettings: Codable, Sendable, Equatable {
         preferredOmniVoicePackId: String = OnDeviceVoiceModelCatalog.omniVoiceQ4.id,
         syncTextWithSpeech: Bool = true,
         playLiveChimes: Bool = true,
-        bargeInSensitivity: VoiceBargeInSensitivity = .standard
+        bargeInSensitivity: VoiceBargeInSensitivity = .standard,
+        turnPace: VoiceTurnPace = .standard,
+        diagnosticsEnabled: Bool = false
     ) {
         self.engine = engine
         self.customBaseURL = customBaseURL
@@ -809,6 +822,8 @@ public struct LiveVoiceSettings: Codable, Sendable, Equatable {
         self.preferredOmniVoicePackId = preferredOmniVoicePackId
         self.syncTextWithSpeech = syncTextWithSpeech
         self.playLiveChimes = playLiveChimes
+        self.turnPace = turnPace
+        self.diagnosticsEnabled = diagnosticsEnabled
         self.bargeInSensitivity = bargeInSensitivity
     }
 
@@ -831,6 +846,8 @@ public struct LiveVoiceSettings: Codable, Sendable, Equatable {
         preferredOmniVoicePackId = try c.decodeIfPresent(String.self, forKey: .preferredOmniVoicePackId) ?? OnDeviceVoiceModelCatalog.omniVoiceQ4.id
         syncTextWithSpeech = try c.decodeIfPresent(Bool.self, forKey: .syncTextWithSpeech) ?? true
         playLiveChimes = try c.decodeIfPresent(Bool.self, forKey: .playLiveChimes) ?? true
+        turnPace = try c.decodeIfPresent(VoiceTurnPace.self, forKey: .turnPace) ?? .standard
+        diagnosticsEnabled = try c.decodeIfPresent(Bool.self, forKey: .diagnosticsEnabled) ?? false
         bargeInSensitivity = try c.decodeIfPresent(VoiceBargeInSensitivity.self, forKey: .bargeInSensitivity) ?? .standard
     }
 

@@ -1,5 +1,4 @@
 import WeatherKit
-import CoreLocation
 import DSHarnessCore
 import SwiftUI
 #if canImport(UIKit)
@@ -31,8 +30,14 @@ struct DSHLiveVoiceView: View {
     @State private var sessionReplyLanguageOverride: LiveDetectedLanguage?
     @State private var spokenCharOffset: Int = 0
     @State private var activeStreamHasEnqueuedAudio = false
-    @State private var isFetchingLiveCard = false
-    @State private var directSpokenMessageIds: Set<String> = []
+    @State private var lastCommittedUserMsgId: String?
+    @State private var lastCommittedUserText = ""
+    @State private var lastCommittedAt = Date.distantPast
+    @State private var continuationStartedAt: Date?
+    @State private var mergeTimeout: Task<Void, Never>?
+    @State private var interruptedInput = false
+    @State private var isVoiceBargeInDrafting = false
+    @State private var turnStartedAt = Date.distantPast
     /// What the assistant was saying right when the user voice-interrupted: the barge-in pre-roll can carry the
     /// AI's last words into the user's transcript, so they are stripped from the next committed utterance.
     @State private var echoGuardText: String = ""
@@ -40,11 +45,65 @@ struct DSHLiveVoiceView: View {
     @State private var browserSourceURL: URL?
     @State private var placeToastText: String?
     @State private var resumeListeningTask: Task<Void, Never>?
-    @State private var liveWeatherTask: Task<Void, Never>?
-    @State private var livePlaceTask: Task<Void, Never>?
     @FocusState private var liveInputFocused: Bool
 
-    private let weatherService = LiveWeatherService()
+    private var voiceApproval: LocalToolApprovalRequest? {
+        Self.pendingVoiceApproval(store, activeReplyId: activeLiveReplyId, recording: recorder.isRecording && isVoiceBargeInDrafting)
+    }
+
+    static func pendingVoiceApproval(_ store: AppStore, activeReplyId: String?, recording: Bool) -> LocalToolApprovalRequest? {
+        guard let request = store.pendingLocalApproval else { return nil }
+        // 系统中断会清空播放 ID，审批仍归当前会话的流式回复。
+        let replyId = activeReplyId ?? (store.isStreaming ? store.activeConversation.messages.last?.id : nil)
+        guard request.shouldPresentInVoice(activeReplyId: replyId, recording: recording) else { return nil }
+        return request
+    }
+
+    private var toolStatus: String? {
+        guard activeLiveReplyId != nil else { return nil }
+        guard let timeline = store.timelinesByConv[store.activeConversation.id],
+              timeline.phase == .toolRunning || timeline.phase == .waitingDecision else { return nil }
+        return voiceApproval == nil ? store.t("正在调用工具…") : store.t("等待你确认")
+    }
+
+    private func canMerge(startedAt: Date) -> Bool {
+        guard let id = lastCommittedUserMsgId, store.activeConversation.messages.dropLast().last?.id == id else { return false }
+        return LiveVoiceEndpointPolicy.canMerge(
+            committedAt: lastCommittedAt, startedAt: startedAt, now: Date(),
+            playingAudio: speaker.isActivelyPlayingAudio, playbackStartedAt: speaker.playbackStartedAt,
+            usedTool: toolStatus != nil || store.activeConversation.messages.last?.toolCalls.isEmpty != true
+        )
+    }
+
+    private func clearMergeWindow() {
+        mergeTimeout?.cancel()
+        mergeTimeout = nil
+        lastCommittedUserMsgId = nil
+        lastCommittedUserText = ""
+        continuationStartedAt = nil
+    }
+
+    private func scheduleMergeTimeout() {
+        let start = lastCommittedAt
+        mergeTimeout = Task {
+            do {
+                try await Task.sleep(for: .seconds(LiveVoiceEndpointPolicy.mergeSeconds))
+                // 识别确认可能晚于声学起点，只给已经开始的续说保留窗口。
+                if let onset = continuationStartedAt ?? recorder.bargeInVoiceOnsetAt, canMerge(startedAt: onset) {
+                    let deadline = start.addingTimeInterval(LiveVoiceEndpointPolicy.maxUtteranceSeconds)
+                    try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow)))
+                }
+                if !Task.isCancelled { clearMergeWindow() }
+            } catch { return }
+        }
+    }
+
+    private func discardInput() {
+        clearMergeWindow()
+        interruptedInput = false
+        isVoiceBargeInDrafting = false
+        echoGuardText = ""
+    }
 
     fileprivate enum VisualPhase {
         case listening
@@ -63,7 +122,6 @@ struct DSHLiveVoiceView: View {
         let isMicActive = recorder.isRecording || recorder.isBargeInMonitoring || recorder.isAudioMonitoringOnly
 
         let phase: VisualPhase = {
-            if isFetchingLiveCard { return .thinking }
             if speaker.isActivelyPlayingAudio { return .speaking }
             if (store.isStreaming && activeLiveReplyId != nil) || speaker.speakingMessageId != nil { return .thinking }
             if recorder.isRecording { return .listening }
@@ -72,6 +130,7 @@ struct DSHLiveVoiceView: View {
         }()
 
         let capsuleCenterLabel: String = {
+            if let toolStatus { return toolStatus }
             if isMuted { return store.t("已静音 · 点右侧恢复") }
             if phase == .thinking { return store.t("思考与合成中…") }
             if phase == .speaking {
@@ -142,14 +201,6 @@ struct DSHLiveVoiceView: View {
                                 .transition(.opacity.combined(with: .move(edge: .bottom)))
                             }
 
-                            // Standalone orbiting thinking dots while live Weather / initial reply is fetching
-                            if isFetchingLiveCard {
-                                LiveThinkingOrbitDots(dark: dark)
-                                    .padding(.vertical, 6)
-                                    .id("live-thinking-standalone")
-                                    .transition(.opacity)
-                            }
-
                             Color.clear.frame(height: 120).id("live-bottom-anchor")
                         }
                         .padding(.horizontal, 18)
@@ -169,7 +220,7 @@ struct DSHLiveVoiceView: View {
                     .onChange(of: recorder.liveTranscript) { _, _ in
                         scrollToBottom(proxy)
                     }
-                    .onChange(of: isFetchingLiveCard) { _, _ in
+                    .onChange(of: toolStatus) { _, _ in
                         scrollToBottom(proxy)
                     }
                     .onAppear {
@@ -187,7 +238,7 @@ struct DSHLiveVoiceView: View {
                 if let err = recorder.errorMessage {
                     Button {
                         isMuted = false
-                        startContinuousListening()
+                        startContinuousListening(userInitiated: true)
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "exclamationmark.triangle.fill")
@@ -256,7 +307,7 @@ struct DSHLiveVoiceView: View {
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
 
-                if let placeToast = placeToastText {
+                if let placeToast = placeToastText ?? store.bannerToast {
                     Text(placeToast)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(dark ? .white : Color(hex: 0x0F172A))
@@ -268,6 +319,31 @@ struct DSHLiveVoiceView: View {
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
 
+                if let request = voiceApproval {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(request.summary).font(.subheadline.weight(.medium))
+                        if !request.detail.isEmpty {
+                            ScrollView { Text(request.detail).font(.caption).textSelection(.enabled) }
+                                .frame(maxHeight: 76)
+                        }
+                        HStack {
+                            Button(store.t("拒绝"), role: .destructive) { store.resolveLocalApproval(approved: false) }
+                            Button(store.t("允许本次")) { store.resolveLocalApproval(approved: true) }
+                            if store.permissionMode == .ask {
+                                Button(store.t("允许并切为自动")) {
+                                    store.setPermissionMode(.auto)
+                                    store.resolveLocalApproval(approved: true)
+                                }
+                            }
+                        }
+                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.bordered)
+                    }
+                    .padding(14)
+                    .dshGlassCard(cornerRadius: 22, theme: store.visualTheme, intensity: store.glassIntensity)
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 8)
+                }
                 LiveBottomGlassCapsule(
                     dark: dark,
                     phase: phase,
@@ -307,6 +383,7 @@ struct DSHLiveVoiceView: View {
             }
         }
         .onAppear {
+            recorder.setContinuousLiveSessionActive(true)
             BackgroundStreamKeepAlive.shared.isLiveVoiceAudioActive = true
             speaker.duplexAudioHost = recorder
             recorder.bargeInSensitivity = store.liveVoiceSettings.bargeInSensitivity
@@ -316,7 +393,11 @@ struct DSHLiveVoiceView: View {
             }
             prewarmOnDeviceVoiceEngine()
 
-            recorder.autoCommitSilenceSeconds = 0.52
+            recorder.autoCommitSilenceSeconds = store.liveVoiceSettings.turnPace.silenceSeconds
+            let log = LiveVoiceDiagnosticsLog.shared
+            log.enabled = store.liveVoiceSettings.diagnosticsEnabled
+            log.resetSessionClock()
+            log.record(.session_start)
             recorder.onAutoCommitUtterance = { spoken in
                 commitRecognizedSpeech(spoken, language: nil)
             }
@@ -326,20 +407,31 @@ struct DSHLiveVoiceView: View {
             recorder.onBargeInSoftDuck = { ducked in
                 speaker.setTemporaryDuck(ducked)
             }
-            recorder.onVoiceBargeIn = { captured in
-                bargeInFromVoice(capturedTranscript: captured)
+            recorder.onDiscardedUtterance = { discardInput() }
+            recorder.onListeningSpeechStart = { onset in
+                isVoiceBargeInDrafting = store.isStreaming
+                if continuationStartedAt == nil, canMerge(startedAt: onset) {
+                    continuationStartedAt = onset
+                    interruptedInput = true
+                }
+            }
+            recorder.onVoiceBargeIn = { captured, startedAt in
+                bargeInFromVoice(capturedTranscript: captured, startedAt: startedAt)
             }
             recorder.onLiveAudioInterrupted = {
+                discardInput()
                 // 系统已撤销播放缓冲，保留文字流，不再等旧音频的完成回调。
                 stopLivePlayback()
-                return !isMuted
             }
+            recorder.onLiveAudioResumeRequested = { resumeLiveAudioIfAllowed() }
             speaker.onFinishSpeaking = {
-                guard !isMuted, !store.isStreaming, !isFetchingLiveCard, !recorder.isRecording else { return }
+                guard !isMuted, !store.isStreaming, !recorder.isRecording else { return }
                 resumeListeningTask?.cancel()
                 resumeListeningTask = Task {
                     try? await Task.sleep(for: .milliseconds(300))
-                    guard !Task.isCancelled, !isMuted, !store.isStreaming, !isFetchingLiveCard, !recorder.isRecording, speaker.speakingMessageId == nil else { return }
+                    if recorder.isBargeInVerificationInFlight { await recorder.waitForBargeInVerification() }
+                    guard !recorder.isBargeInVerificationInFlight else { return }
+                    guard !Task.isCancelled, !isMuted, !store.isStreaming, !recorder.isRecording, speaker.speakingMessageId == nil else { return }
                     startContinuousListening()
                 }
             }
@@ -371,6 +463,39 @@ struct DSHLiveVoiceView: View {
                     .environment(store)
             }
         }
+        .onChange(of: speaker.playbackStartedAt) { _, start in
+            guard start != nil else { return }
+            if let onset = continuationStartedAt ?? recorder.bargeInVoiceOnsetAt, canMerge(startedAt: onset) { return }
+            clearMergeWindow()
+        }
+        .onChange(of: toolStatus) { _, status in
+            if status != nil { clearMergeWindow() }
+        }
+        .onChange(of: latestAssistant?.toolCalls.count) { _, count in
+            if let count, count > 0 { clearMergeWindow() }
+        }
+        .onChange(of: voiceApproval?.id) { _, pending in
+            if pending != nil {
+                clearMergeWindow()
+                resumeListeningTask?.cancel()
+                speaker.stop()
+                activeStreamHasEnqueuedAudio = false
+                if !recorder.liveAudioInterrupted { _ = recorder.stopRecording(deactivateSession: false) }
+            }
+        }
+        .onChange(of: store.pendingLocalApprovalsByConv[conv.id]?.id) { _, pending in
+            guard pending == nil, !recorder.isRecording else { return }
+            resumeLiveAudioIfAllowed()
+        }
+        .onChange(of: store.isStreaming) { _, streaming in
+            if !streaming, activeLiveReplyId == nil, !isMuted, !recorder.isRecording, !recorder.liveAudioInterrupted, !recorder.liveAudioResumeBlocked,
+               speaker.speakingMessageId == nil, store.pendingLocalApprovalsByConv[conv.id] == nil {
+                startContinuousListening()
+            }
+        }
+        .onChange(of: store.liveVoiceSettings.turnPace) { _, pace in
+            recorder.autoCommitSilenceSeconds = pace.silenceSeconds
+        }
         .onChange(of: store.liveVoiceSettings.selectedVoiceId) { _, _ in
             prewarmOnDeviceVoiceEngine()
         }
@@ -378,28 +503,36 @@ struct DSHLiveVoiceView: View {
             recorder.bargeInSensitivity = nextSens
         }
         .onChange(of: latestAssistant?.content ?? "") { _, _ in
-            guard store.isStreaming, autoReadReplies, let reply = latestAssistant,
+            guard voiceApproval == nil, store.isStreaming, autoReadReplies, let reply = latestAssistant,
                   reply.id == activeLiveReplyId, !reply.content.isEmpty else { return }
             drainReadySpeechChunks(for: reply, flushAll: false)
         }
         // 即使首帧和末帧在一次 SwiftUI 刷新内到达，也按回复 ID 收尾一次。
         .onChange(of: store.isStreaming ? nil : latestAssistant?.id) { _, completedId in
             guard let completedId, completedId == activeLiveReplyId,
-                  !directSpokenMessageIds.contains(completedId), let reply = latestAssistant else { return }
+                  let reply = latestAssistant else { return }
+            LiveVoiceDiagnosticsLog.shared.record(.stream_end, reason: reply.isInterrupted ? .cancelled : .completed, charCount: reply.content.count)
             if autoReadReplies, !reply.content.isEmpty {
                 drainReadySpeechChunks(for: reply, flushAll: true)
             }
             if activeStreamHasEnqueuedAudio {
                 speaker.finishLiveStream()
             } else if !isMuted && !recorder.isRecording {
-                startContinuousListening()
+                startContinuousListening(clearMergeWindow: autoReadReplies)
+            }
+        }
+        .onChange(of: recorder.bargeInVoiceOnsetAt) { previous, onset in
+            // 快速文本回复结束时若正在验证声峰，等候选释放后再切换录音器。
+            if previous != nil, onset == nil, !autoReadReplies, !store.isStreaming,
+               recorder.isBargeInMonitoring, activeLiveReplyId != nil {
+                startContinuousListening(clearMergeWindow: false)
             }
         }
         .onChange(of: autoReadReplies) { _, enabled in
             if !enabled {
                 speaker.stop()
                 activeStreamHasEnqueuedAudio = false
-                if !isMuted && !store.isStreaming && !isFetchingLiveCard && !recorder.isRecording {
+                if !isMuted && !store.isStreaming && !recorder.isRecording {
                     startContinuousListening()
                 }
             }
@@ -637,7 +770,11 @@ struct DSHLiveVoiceView: View {
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
-                if isSyncWaitingAudio {
+                if isCurrentLiveTurn, let toolStatus {
+                    Label(toolStatus, systemImage: "wrench.and.screwdriver")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else if isSyncWaitingAudio {
                     LiveThinkingOrbitDots(dark: dark)
                         .padding(.vertical, 4)
                 } else if !displayText.isEmpty {
@@ -665,7 +802,7 @@ struct DSHLiveVoiceView: View {
                 }
 
                 // ChatGPT-style interactive Place Recommendation Cards (tap to jump to 高德地图 / 百度 / Google / Apple Maps!)
-                if !msg.deliveredPlaces.isEmpty && !isSyncWaitingAudio {
+                if !msg.deliveredPlaces.isEmpty {
                     LivePlaceCardsSection(
                         places: msg.deliveredPlaces,
                         dark: dark,
@@ -753,14 +890,31 @@ struct DSHLiveVoiceView: View {
             echoGuardUntil = .distantPast
         }
         guard LiveVoiceBargeInFilter.hasRecognizedSpeech(text) else {
+            discardInput()
             _ = recorder.finishTurnKeepingWarmEngine()
             if !isMuted { startContinuousListening() }
             return
         }
-        commitLiveUtterance(text, detectedLanguage: language)
+        if LiveVoiceBargeInFilter.isPureStopCommand(text) {
+            clearMergeWindow()
+            interruptLiveReply(cancelStream: true)
+            LiveVoiceDiagnosticsLog.shared.record(.pure_stop, reason: .pure_stop)
+            startContinuousListening()
+            return
+        }
+        let input = LiveUtteranceSanitizer.recognizedInput(text, interrupted: interruptedInput)
+        // 先清窗，随后由 commitLiveUtterance 统一取消旧流并发送。
+        if input.replacesTurn { clearMergeWindow() }
+        let spoken = input.text
+        let merge = continuationStartedAt.map { canMerge(startedAt: $0) } ?? false
+        let separator = lastCommittedUserText.last?.isASCII == true && spoken.first?.isASCII == true ? " " : ""
+        let combined = merge ? lastCommittedUserText + separator + spoken : spoken
+        let previousId = merge ? lastCommittedUserMsgId : nil
+        if merge { LiveVoiceDiagnosticsLog.shared.record(.utterance_merged, charCount: combined.count) }
+        commitLiveUtterance(combined, detectedLanguage: language ?? LiveSpeechLanguageDetector.detect(text: combined), mergingUserId: previousId)
     }
 
-    private func commitLiveUtterance(_ rawText: String, detectedLanguage: LiveDetectedLanguage? = nil) {
+    private func commitLiveUtterance(_ rawText: String, detectedLanguage: LiveDetectedLanguage? = nil, mergingUserId: String? = nil) {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         let userSpokenLang = detectedLanguage ?? LiveSpeechLanguageDetector.detect(text: text)
@@ -773,7 +927,8 @@ struct DSHLiveVoiceView: View {
         let replyTargetLang = resolution.effectiveReplyLanguage
         activeTurnLanguage = replyTargetLang ?? userSpokenLang
 
-        // 键盘也能在播报中提交。先结束上一轮，再决定本轮走卡片还是模型。
+        discardInput()
+        turnStartedAt = Date()
         interruptLiveReply(cancelStream: true)
         _ = recorder.finishTurnKeepingWarmEngine()
 
@@ -781,166 +936,14 @@ struct DSHLiveVoiceView: View {
             recorder.playLiveChime(.thinking)
         }
 
-        func promptForCity() {
-            let message = store.t("请开启定位能力或说出城市名称")
-            let id = store.appendLiveLocalExchange(userText: text, assistantText: message)
-            isFetchingLiveCard = false
-            if autoReadReplies {
-                speakFullDirectSummary(messageId: id, text: message, language: replyTargetLang ?? userSpokenLang, userSpokenLang: userSpokenLang)
-            } else if !isMuted {
-                startContinuousListening()
-            }
-        }
-
-        // P2: Native Live Weather Card fast path (honors user's explicit reply language override too!)
-        if store.nativeCapabilitySettings.locationAndWeather,
-           let weatherQuery = LiveWeatherQueryDetector.detect(in: text) {
-            isFetchingLiveCard = !recorder.liveAudioInterrupted
-            let weatherOutputLang = replyTargetLang ?? userSpokenLang
-            if isFetchingLiveCard && !isMuted {
-                recorder.startBargeInMonitoring(
-                    locale: userSpokenLang.speechLocale,
-                    language: store.languagePreference,
-                    assistantText: ""
-                )
-            }
-            liveWeatherTask = Task {
-                guard !Task.isCancelled else { return }
-                guard store.nativeCapabilitySettings.allowsDeviceLocation || weatherQuery.cityQuery != nil else {
-                    promptForCity()
-                    return
-                }
-                let deviceLoc: LiveWeatherService.DeviceLocationHint? = (weatherQuery.cityQuery == nil)
-                    ? await LivePlaceSearchService.shared.resolveCurrentDeviceLocationHint(
-                        language: weatherOutputLang.appLanguage, allowDeviceLocation: { store.nativeCapabilitySettings.allowsDeviceLocation }
-                    )
-                    : nil
-                do {
-                    let snapshot = try await weatherService.fetchWeather(
-                        cityQuery: weatherQuery.cityQuery,
-                        asksTomorrow: weatherQuery.asksTomorrow,
-                        language: weatherOutputLang.appLanguage,
-                        deviceLocation: deviceLoc
-                    )
-                    guard !Task.isCancelled else { return }
-                    let assistantId = store.appendLiveLocalExchange(
-                        userText: text,
-                        assistantText: snapshot.spokenSummary, weatherCard: snapshot
-                    )
-                    guard isFetchingLiveCard else { return }
-                    isFetchingLiveCard = false
-                    if store.liveVoiceSettings.playLiveChimes {
-                        recorder.playLiveChime(.cardReady)
-                    }
-                    if autoReadReplies {
-                        speakFullDirectSummary(messageId: assistantId, text: snapshot.spokenSummary, language: weatherOutputLang, userSpokenLang: userSpokenLang)
-                    } else if !isMuted {
-                        startContinuousListening()
-                    }
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    let message: String
-                    switch error {
-                    case CLError.geocodeFoundNoResult where !store.nativeCapabilitySettings.allowsDeviceLocation:
-                        promptForCity()
-                        return
-                    case WeatherError.permissionDenied:
-                        message = store.t("当前安装包未启用 Apple WeatherKit 签名权限，暂无法获取天气")
-                    case CLError.denied:
-                        message = store.t("请开启定位权限或说出城市名称")
-                    default:
-                        message = error.localizedDescription
-                    }
-                    _ = store.appendLiveLocalExchange(userText: text, assistantText: message)
-                    guard isFetchingLiveCard else { return }
-                    isFetchingLiveCard = false
-                    if !isMuted { startContinuousListening() }
-                }
-            }
-            return
-        }
-
-        // P2b: ChatGPT-style Interactive Place Recommendation Cards (Apple MapKit / 高德 POI + Flash highlights + Multi-Map Jump!)
-        if store.nativeCapabilitySettings.locationAndWeather,
-           let placeQuery = LivePlaceQueryDetector.detect(in: text),
-           !(LivePlaceQueryDetector.explicitArea(placeQuery.locationQuery) == nil &&
-             store.nativeCapabilitySettings.deviceLocationPrivacy == .precise &&
-             (store.permissionMode == .readOnly || store.permissionMode == .ask)) {
-            isFetchingLiveCard = !recorder.liveAudioInterrupted
-            let placeOutputLang = replyTargetLang ?? userSpokenLang
-            let activeRoute = store.liveVoiceSessionRouteOverride ?? store.resolvedLiveVoiceRoute
-            let routeKey = store.loadApiKey(for: activeRoute.provider.id)
-            if isFetchingLiveCard && !isMuted {
-                recorder.startBargeInMonitoring(
-                    locale: userSpokenLang.speechLocale,
-                    language: store.languagePreference,
-                    assistantText: ""
-                )
-            }
-            livePlaceTask = Task {
-                guard !Task.isCancelled else { return }
-                guard store.nativeCapabilitySettings.allowsDeviceLocation || LivePlaceQueryDetector.explicitArea(placeQuery.locationQuery) != nil else {
-                    promptForCity()
-                    return
-                }
-                let result = await LivePlaceSearchService.shared.searchAndEnrichPlaces(
-                    userPrompt: text,
-                    query: placeQuery.searchKeyword,
-                    locationQuery: placeQuery.locationQuery,
-                    categoryLabel: placeQuery.categoryLabel,
-                    replyLanguage: placeOutputLang,
-                    flashRoute: routeKey.isEmpty ? nil : activeRoute,
-                    flashApiKey: routeKey.isEmpty ? nil : routeKey,
-                    locationPrivacy: { store.nativeCapabilitySettings.deviceLocationPrivacy }
-                )
-                guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    guard !Task.isCancelled else { return }
-                    if let result, !result.places.isEmpty {
-                        let assistantId = store.appendLiveLocalExchange(
-                            userText: text,
-                            assistantText: result.introText,
-                            places: result.places
-                        )
-                        guard isFetchingLiveCard else { return }
-                        isFetchingLiveCard = false
-                        if store.liveVoiceSettings.playLiveChimes {
-                            recorder.playLiveChime(.cardReady)
-                        }
-                        if autoReadReplies {
-                            speakFullDirectSummary(messageId: assistantId, text: result.spokenSummary, language: placeOutputLang, userSpokenLang: userSpokenLang)
-                        } else if !isMuted {
-                            startContinuousListening()
-                        }
-                    } else {
-                        guard isFetchingLiveCard else { return }
-                        isFetchingLiveCard = false
-                        if !store.nativeCapabilitySettings.allowsDeviceLocation {
-                            promptForCity()
-                            return
-                        }
-                        if placeQuery.locationQuery == nil {
-                            store.showToast(store.t("请开启定位权限或说出城市名称"))
-                        }
-                        dispatchLLMUtterance(
-                            text,
-                            userSpokenLanguage: userSpokenLang,
-                            replyLanguage: replyTargetLang,
-                            isUserLocked: resolution.isUserLocked,
-                            flexibleTurn: resolution.directive == .oneTurnFlexible
-                        )
-                    }
-                }
-            }
-            return
-        }
-
         dispatchLLMUtterance(
             text,
             userSpokenLanguage: userSpokenLang,
             replyLanguage: replyTargetLang,
             isUserLocked: resolution.isUserLocked,
-            flexibleTurn: resolution.directive == .oneTurnFlexible
+            flexibleTurn: resolution.directive == .oneTurnFlexible,
+            mergingUserId: mergingUserId,
+            userInputIsSpeech: detectedLanguage != nil
         )
     }
 
@@ -949,14 +952,23 @@ struct DSHLiveVoiceView: View {
         userSpokenLanguage: LiveDetectedLanguage,
         replyLanguage: LiveDetectedLanguage?,
         isUserLocked: Bool,
-        flexibleTurn: Bool
+        flexibleTurn: Bool,
+        mergingUserId: String?,
+        userInputIsSpeech: Bool
     ) {
         store.sendLiveVoicePrompt(
             text,
             detectedLanguage: replyLanguage,
             isUserLockedReplyLanguage: isUserLocked,
-            flexibleLanguageTurn: flexibleTurn
+            flexibleLanguageTurn: flexibleTurn,
+            mergingUserId: mergingUserId
         )
+        if userInputIsSpeech {
+            lastCommittedUserMsgId = store.activeConversation.messages.dropLast().last?.id
+            lastCommittedUserText = text
+            lastCommittedAt = turnStartedAt
+            scheduleMergeTimeout()
+        }
         guard !recorder.liveAudioInterrupted else { return }
         activeLiveReplyId = store.activeConversation.messages.last(where: { $0.role == .assistant })?.id
         if !isMuted {
@@ -967,32 +979,6 @@ struct DSHLiveVoiceView: View {
                 assistantText: ""
             )
         }
-    }
-
-    private func speakFullDirectSummary(messageId: String, text: String, language: LiveDetectedLanguage? = nil, userSpokenLang: LiveDetectedLanguage) {
-        let replyLang = language ?? LiveSpeechLanguageDetector.detect(text: text)
-        activeLiveReplyId = messageId
-        directSpokenMessageIds.insert(messageId)
-        if !isMuted && !recorder.isBargeInMonitoring {
-            recorder.startBargeInMonitoring(
-                locale: userSpokenLang.speechLocale,
-                language: store.languagePreference,
-                assistantText: ""
-            )
-        }
-        speaker.beginLiveStream(
-            messageId: messageId,
-            locale: replyLang.speechLocale,
-            keepLiveAudioSession: true,
-            expressive: store.makeExpressiveTTSConfig(targetLanguage: replyLang)
-        )
-        activeStreamHasEnqueuedAudio = true
-        let extracted = LiveVoiceSentenceChunker.extractReadyChunks(fromRawMarkdown: text, spokenCharCount: 0, flushAll: true)
-        spokenCharOffset = extracted.nextSpokenCharCount
-        for chunk in extracted.chunks {
-            speaker.enqueueLiveSentence(chunk)
-        }
-        speaker.finishLiveStream()
     }
 
     private func drainReadySpeechChunks(for reply: ChatMessage, flushAll: Bool) {
@@ -1019,7 +1005,7 @@ struct DSHLiveVoiceView: View {
                 }
                 return (plainSoFar.count >= 4) ? replyLang : (activeTurnLanguage ?? replyLang)
             }()
-            if !isMuted && !recorder.isBargeInMonitoring {
+            if !isMuted && !recorder.isBargeInMonitoring && voiceApproval == nil {
                 recorder.startBargeInMonitoring(
                     locale: store.resolvedSpeechLocale,
                     language: store.languagePreference,
@@ -1032,6 +1018,7 @@ struct DSHLiveVoiceView: View {
                 keepLiveAudioSession: true,
                 expressive: store.makeExpressiveTTSConfig(targetLanguage: effectiveLang)
             )
+            speaker.liveTurnStartedAt = turnStartedAt
             activeStreamHasEnqueuedAudio = true
         }
         for chunk in extracted.chunks {
@@ -1049,20 +1036,32 @@ struct DSHLiveVoiceView: View {
         commitLiveUtterance(text)
     }
 
-    private func startContinuousListening() {
-        guard !isMuted, !recorder.liveAudioInterrupted else { return }
+    private func resumeLiveAudioIfAllowed() {
+        guard !recorder.liveAudioInterrupted, !recorder.liveAudioResumeBlocked,
+              !isMuted, voiceApproval == nil else { return }
+        if store.isConversationStreaming(store.activeConversation.id) {
+            recorder.startBargeInMonitoring(locale: store.resolvedSpeechLocale, language: store.languagePreference, assistantText: "")
+        } else if speaker.speakingMessageId == nil {
+            startContinuousListening()
+        }
+    }
+
+    private func startContinuousListening(clearMergeWindow: Bool = true, userInitiated: Bool = false) {
+        if clearMergeWindow { discardInput() }
+        else if recorder.bargeInVoiceOnsetAt != nil { return }
+        guard !isMuted, userInitiated || (!recorder.liveAudioInterrupted && !recorder.liveAudioResumeBlocked), voiceApproval == nil else { return }
         resumeListeningTask?.cancel()
         speaker.stop()
         recorder.startRecording(
             locale: store.resolvedSpeechLocale,
             language: store.languagePreference,
-            continuousLive: true
+            continuousLive: true,
+            clearInterruptionBlock: userInitiated
         )
     }
 
     private func stopLivePlayback() {
         resumeListeningTask?.cancel()
-        isFetchingLiveCard = false
         speaker.stop()
         activeLiveReplyId = nil
         spokenCharOffset = 0
@@ -1072,21 +1071,27 @@ struct DSHLiveVoiceView: View {
     private func interruptLiveReply(cancelStream: Bool) {
         stopLivePlayback()
         guard cancelStream else { return }
-        liveWeatherTask?.cancel()
-        livePlaceTask?.cancel()
         if store.isStreaming {
+            LiveVoiceDiagnosticsLog.shared.record(.stream_end, reason: .cancelled)
             store.stopStreaming()
         }
     }
 
-    private func bargeInFromVoice(capturedTranscript: String) {
+    private func bargeInFromVoice(capturedTranscript: String, startedAt: Date) {
         #if canImport(UIKit)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         #endif
         echoGuardText = speaker.speakingMessageId == nil ? "" : String(speaker.revealedSpokenText.suffix(48))
         echoGuardUntil = Date().addingTimeInterval(8)
-        // 普通插话先停声音。整句提交时再取消文字，避免回声被二次过滤后只剩半句。
-        interruptLiveReply(cancelStream: LiveVoiceBargeInFilter.isInterruptCommand(capturedTranscript))
+        interruptedInput = true
+        let replaces = LiveUtteranceSanitizer.recognizedInput(capturedTranscript, interrupted: true).replacesTurn
+        if !replaces && canMerge(startedAt: startedAt) {
+            continuationStartedAt = startedAt
+        } else {
+            clearMergeWindow()
+        }
+        isVoiceBargeInDrafting = store.isStreaming && continuationStartedAt == nil && !replaces
+        interruptLiveReply(cancelStream: continuationStartedAt != nil || replaces)
         isMuted = false
         recorder.promoteBargeInToActiveListening(clearTranscript: false)
     }
@@ -1097,17 +1102,18 @@ struct DSHLiveVoiceView: View {
         #endif
         interruptLiveReply(cancelStream: true)
         isMuted = false
-        startContinuousListening()
+        startContinuousListening(userInitiated: true)
+        interruptedInput = true
     }
 
     private func handleLiveMicButton() {
-        if speaker.speakingMessageId != nil || (store.isStreaming && activeLiveReplyId != nil) || isFetchingLiveCard {
+        if speaker.speakingMessageId != nil || (store.isStreaming && activeLiveReplyId != nil) {
             bargeInAndListen()
             return
         }
         if isMuted {
             isMuted = false
-            startContinuousListening()
+            startContinuousListening(userInitiated: true)
             return
         }
         if recorder.isRecording {
@@ -1119,13 +1125,15 @@ struct DSHLiveVoiceView: View {
                 commitRecognizedSpeech(spoken, language: recorder.detectedLiveLanguage)
             } else {
                 _ = recorder.stopRecording(deactivateSession: false)
+                discardInput()
                 isMuted = true
             }
         } else if recorder.isAudioMonitoringOnly || recorder.isBargeInMonitoring {
             _ = recorder.stopRecording(deactivateSession: false)
+            discardInput()
             isMuted = true
         } else {
-            startContinuousListening()
+            startContinuousListening(userInitiated: true)
         }
     }
 
@@ -1147,20 +1155,20 @@ struct DSHLiveVoiceView: View {
     }
 
     private func stopAll(playExitChime: Bool) {
+        recorder.setContinuousLiveSessionActive(false)
+        clearMergeWindow()
         resumeListeningTask?.cancel()
         resumeListeningTask = nil
-        liveWeatherTask?.cancel()
-        liveWeatherTask = nil
-        livePlaceTask?.cancel()
-        livePlaceTask = nil
-        isFetchingLiveCard = false
         sessionReplyLanguageOverride = nil
         activeTurnLanguage = nil
         recorder.onAutoCommitUtterance = nil
         recorder.onAutoCommitMultilingualUtterance = nil
         recorder.onBargeInSoftDuck = nil
         recorder.onVoiceBargeIn = nil
+        recorder.onDiscardedUtterance = nil
+        recorder.onListeningSpeechStart = nil
         recorder.onLiveAudioInterrupted = nil
+        recorder.onLiveAudioResumeRequested = nil
         speaker.onFinishSpeaking = nil
         speaker.duplexAudioHost = nil
         _ = recorder.stopRecording(deactivateSession: true)
