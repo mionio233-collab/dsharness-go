@@ -3417,9 +3417,11 @@ extension DSHarnessCoreTests {
     func liveEndpointPace() throws {
         let old = try JSONDecoder().decode(LiveVoiceSettings.self, from: Data("{}".utf8))
         #expect(old.turnPace == .standard)
-        #expect(!old.diagnosticsEnabled)
-        let settings = LiveVoiceSettings(turnPace: .relaxed, diagnosticsEnabled: true)
+        let legacy = Data(#"{"diagnosticsEnabled":true,"turnPace":"relaxed"}"#.utf8)
+        let settings = try JSONDecoder().decode(LiveVoiceSettings.self, from: legacy)
+        #expect(settings.turnPace == .relaxed)
         let data = try JSONEncoder().encode(settings)
+        #expect(!String(decoding: data, as: UTF8.self).contains("diagnosticsEnabled"))
         #expect(try JSONDecoder().decode(LiveVoiceSettings.self, from: data) == settings)
         #expect(VoiceTurnPace.allCases.map(\.silenceSeconds) == [0.65, 0.90, 1.25])
         #expect(LiveVoiceEndpointPolicy.maxUtteranceSeconds == 25)
@@ -3521,47 +3523,87 @@ extension DSHarnessCoreTests {
         #expect(LiveUtteranceSanitizer.stripInterruptPreamble("stopwatch") == "stopwatch")
     }
 
-    @MainActor @Test("诊断按需落盘，重读过滤额外字段，清空后无残留")
-    func voiceDiagnosticsCache() async throws {
-        let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
-        let log = LiveVoiceDiagnosticsLog(fileURL: url)
-        defer { log.clear() }
-        log.record(.session_start)
-        #expect(!FileManager.default.fileExists(atPath: url.path))
-        log.enabled = true
-        log.record(.session_start)
-        for _ in 0..<100 where !FileManager.default.fileExists(atPath: url.path) {
-            try await Task.sleep(for: .milliseconds(10))
+    @Test("回声比较统一中文数字、温度、百分比和小数，保留时间与畸形单位")
+    func liveEchoNumbers() {
+        for (spoken, expected) in [
+            ("零〇一二两三四五六七八九", "001223456789"), ("两", "2"), ("二零二六", "2026"),
+            ("十", "10"), ("十二", "12"), ("二十", "20"), ("二十二", "22"), ("一百", "100"),
+            ("一百零五", "105"), ("一百五", "150"), ("两千零二十六", "2026"), ("一万二千", "12000"),
+            ("两万", "20000"), ("万万万", "万万万"), ("零十", "0十"), ("三点钟", "3点钟"),
+            ("三点五", "35"), ("80.5%", "百分之805"), ("<|zh|>ABC 二十二摄氏度", "abc22度"),
+            ("22℃，22°C，72℉，72°F，七十二华氏度", "22度22度72度72度72度"),
+        ] {
+            #expect(LiveVoiceBargeInFilter.echoComparableTokens(spoken) == expected)
         }
-        #expect(try String(contentsOf: url, encoding: .utf8) == log.exportJSONL())
-        let modified = log.exportJSONL().replacingOccurrences(of: "{", with: #"{"text":"test","#)
-        try modified.write(to: url, atomically: true, encoding: .utf8)
-        #expect(LiveVoiceDiagnosticsLog(fileURL: url).exportJSONL() == log.exportJSONL())
-        log.clear()
-        #expect(!FileManager.default.fileExists(atPath: url.path))
+        let malformed = String(repeating: "九万", count: 100)
+        #expect(LiveVoiceBargeInFilter.echoComparableTokens(malformed) == String(repeating: "9万", count: 100))
     }
 
-    @MainActor @Test("匿名诊断关闭时不采集，环形导出只包含白名单字段")
-    func voiceDiagnostics() throws {
-        let log = LiveVoiceDiagnosticsLog()
-        log.record(.session_start)
-        #expect(log.entryCount == 0)
-        log.enabled = true
-        log.resetSessionClock()
-        for i in 0...500 { log.record(.utterance_start, charCount: i) }
-        #expect(log.entryCount == 500)
-        let lines = log.exportJSONL().split(separator: "\n")
-        #expect(lines.count == 500)
-        #expect(lines.first?.contains("\"charCount\":1,") == true)
-        #expect(lines.last?.contains("\"turnSeq\":501") == true)
-        log.clear()
-        #expect(log.exportJSONL().isEmpty)
-        log.record(.utterance_commit, reason: .silence, charCount: 3, utteranceMs: 800,
-                   queueDepth: 2, synthWaitMs: 140, firstAudioMs: 520)
-        let object = try #require(JSONSerialization.jsonObject(with: Data(log.exportJSONL().utf8)) as? [String: Any])
-        #expect(Set(object.keys) == ["relMs", "turnSeq", "event", "reason", "charCount", "utteranceMs",
-                                    "queueDepth", "synthWaitMs", "firstAudioMs"])
-        #expect(object["event"] as? String == "utterance_commit")
-        #expect(object["reason"] as? String == "silence")
+    @Test("天气播报数字和近音转写在插话与最终提交两处均被识别为回声")
+    func liveEchoMatches() {
+        for text in ["多云转晴", "多云转清"] {
+            #expect(LiveVoiceBargeInFilter.phoneticSyllables(text) == ["duo", "yun", "zhuan", "qing"])
+        }
+        #expect(LiveVoiceBargeInFilter.phoneticSyllables("Yes 2026").isEmpty)
+        for (user, assistant) in [
+            ("今天气温二十二度", "上海今天气温22°C，多云转晴"), ("湿度百分之八十", "湿度80%"),
+            ("大约三点五公里", "大约3.5公里"), ("二零二六年", "2026年"), ("一百零五", "105"),
+            ("一百五", "150"), ("多云转清", "上海今天多云转晴"), ("帮您查一下", "我可以帮你查一下"),
+            ("夺云清", "多云晴"), ("夺云转青", "多云转雨"),
+        ] {
+            #expect(LiveVoiceBargeInFilter.isLikelyAssistantEcho(userText: user, assistantSpoken: assistant))
+            #expect(!LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: user, assistantSpoken: assistant, playbackActive: true))
+        }
+    }
+
+    @Test("真实追问与单字停播放行，多字停播只比较最近八十字")
+    func liveEchoFollowUps() {
+        let assistant = "上海今天气温22°C，多云转晴"
+        for user in ["去上海", "明天呢", "那明天上海天气怎么样", "北京明天多少度", "停", "停一下，查一下北京天气", "Yes", "明天去北京"] {
+            #expect(!LiveVoiceBargeInFilter.isLikelyAssistantEcho(userText: user, assistantSpoken: assistant))
+            #expect(LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: user, assistantSpoken: assistant, playbackActive: true))
+        }
+        #expect(!LiveVoiceBargeInFilter.isLikelyAssistantEcho(userText: "停", assistantSpoken: "雨停了"))
+        #expect(!LiveVoiceBargeInFilter.isLikelyAssistantEcho(userText: "多云转晴，停", assistantSpoken: assistant))
+        #expect(LiveVoiceBargeInFilter.isLikelyAssistantEcho(userText: "停一下", assistantSpoken: "请停一下"))
+        let old = "停一下" + String(repeating: "雨", count: 80)
+        #expect(!LiveVoiceBargeInFilter.isLikelyAssistantEcho(userText: "停一下", assistantSpoken: old))
+    }
+
+    @Test("插话与最终回声判断一致，保留地名追问和有效停播口令")
+    func liveEchoBargeInRegressions() {
+        let chunk = "多云转晴" + String(repeating: "雨", count: 216)
+        for (user, assistant, echo) in [
+            ("去上海", "今天上海多云", false),
+            ("我太棒", "哇，太棒了！", true),
+            ("北京明天天气", "上海明天天气晴朗", false),
+            ("停一下，上海明天天气怎么样", "我来帮你查一下上海明天的天气", false),
+            ("查南京天气", "查北京天气", false),
+            ("去南京旅游", "去北京旅游", false),
+            ("去餐停", "去餐厅", true),
+            ("去餐停", "去餐厅" + String(repeating: "雨", count: 401), true),
+            ("今天是晴天，停", "今天是晴天", false),
+            ("气温22摄氏度", "气温22℃", true),
+            ("多云转晴", chunk, true),
+            ("多云转清", chunk, true),
+            ("停一下", "停一下" + String(repeating: "雨", count: 81), false),
+            ("天气，停。", "今天上海天气不错", false),
+        ] {
+            #expect(LiveVoiceBargeInFilter.isLikelyAssistantEcho(userText: user, assistantSpoken: assistant) == echo)
+            #expect(LiveVoiceBargeInFilter.shouldTriggerBargeIn(
+                userPartial: user, assistantSpoken: assistant, playbackActive: true
+            ) == !echo)
+        }
+    }
+
+    @Test("播放中缺少参考时只接受明确打断口令")
+    func liveEchoEmptyReference() {
+        for user in ["明天去北京", "你好", "Yes"] {
+            #expect(!LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: user, assistantSpoken: "", playbackActive: true))
+            #expect(LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: user, assistantSpoken: ""))
+        }
+        for user in ["停", "等一下"] {
+            #expect(LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: user, assistantSpoken: "", playbackActive: true))
+        }
     }
 }

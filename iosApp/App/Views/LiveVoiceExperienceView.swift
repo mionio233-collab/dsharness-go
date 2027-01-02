@@ -98,11 +98,14 @@ struct DSHLiveVoiceView: View {
         }
     }
 
-    private func discardInput() {
+    private func discardInput(preservingEchoGuard: Bool = false) {
         clearMergeWindow()
         interruptedInput = false
         isVoiceBargeInDrafting = false
-        echoGuardText = ""
+        if !preservingEchoGuard {
+            echoGuardText = ""
+            echoGuardUntil = .distantPast
+        }
     }
 
     fileprivate enum VisualPhase {
@@ -394,10 +397,6 @@ struct DSHLiveVoiceView: View {
             prewarmOnDeviceVoiceEngine()
 
             recorder.autoCommitSilenceSeconds = store.liveVoiceSettings.turnPace.silenceSeconds
-            let log = LiveVoiceDiagnosticsLog.shared
-            log.enabled = store.liveVoiceSettings.diagnosticsEnabled
-            log.resetSessionClock()
-            log.record(.session_start)
             recorder.onAutoCommitUtterance = { spoken in
                 commitRecognizedSpeech(spoken, language: nil)
             }
@@ -407,7 +406,7 @@ struct DSHLiveVoiceView: View {
             recorder.onBargeInSoftDuck = { ducked in
                 speaker.setTemporaryDuck(ducked)
             }
-            recorder.onDiscardedUtterance = { discardInput() }
+            recorder.onDiscardedUtterance = { discardInput(preservingEchoGuard: true) }
             recorder.onListeningSpeechStart = { onset in
                 isVoiceBargeInDrafting = store.isStreaming
                 if continuationStartedAt == nil, canMerge(startedAt: onset) {
@@ -415,9 +414,7 @@ struct DSHLiveVoiceView: View {
                     interruptedInput = true
                 }
             }
-            recorder.onVoiceBargeIn = { captured, startedAt in
-                bargeInFromVoice(capturedTranscript: captured, startedAt: startedAt)
-            }
+            recorder.onVoiceBargeIn = { event in bargeInFromVoice(event) }
             recorder.onLiveAudioInterrupted = {
                 discardInput()
                 // 系统已撤销播放缓冲，保留文字流，不再等旧音频的完成回调。
@@ -425,10 +422,15 @@ struct DSHLiveVoiceView: View {
             }
             recorder.onLiveAudioResumeRequested = { resumeLiveAudioIfAllowed() }
             speaker.onFinishSpeaking = {
+                let finishedRef = speaker.recentEchoReference
+                if !finishedRef.isEmpty {
+                    echoGuardText = finishedRef
+                    echoGuardUntil = Date().addingTimeInterval(3.5)
+                }
                 guard !isMuted, !store.isStreaming, !recorder.isRecording else { return }
                 resumeListeningTask?.cancel()
                 resumeListeningTask = Task {
-                    try? await Task.sleep(for: .milliseconds(300))
+                    try? await Task.sleep(for: .milliseconds(450))
                     if recorder.isBargeInVerificationInFlight { await recorder.waitForBargeInVerification() }
                     guard !recorder.isBargeInVerificationInFlight else { return }
                     guard !Task.isCancelled, !isMuted, !store.isStreaming, !recorder.isRecording, speaker.speakingMessageId == nil else { return }
@@ -511,7 +513,6 @@ struct DSHLiveVoiceView: View {
         .onChange(of: store.isStreaming ? nil : latestAssistant?.id) { _, completedId in
             guard let completedId, completedId == activeLiveReplyId,
                   let reply = latestAssistant else { return }
-            LiveVoiceDiagnosticsLog.shared.record(.stream_end, reason: reply.isInterrupted ? .cancelled : .completed, charCount: reply.content.count)
             if autoReadReplies, !reply.content.isEmpty {
                 drainReadySpeechChunks(for: reply, flushAll: true)
             }
@@ -886,8 +887,30 @@ struct DSHLiveVoiceView: View {
     private func commitRecognizedSpeech(_ rawText: String, language: LiveDetectedLanguage?) {
         var text = rawText
         if Date() < echoGuardUntil, !echoGuardText.isEmpty {
-            text = LiveVoiceBargeInFilter.stripLeadingEcho(userText: text, assistantSpoken: echoGuardText)
+            let guardRef = echoGuardText
             echoGuardUntil = .distantPast
+            func dropAsEcho() {
+                print("[DSH-LIVE] final echo gate silently dropped self-echo")
+                discardInput()
+                _ = recorder.finishTurnKeepingWarmEngine()
+                if !isMuted { startContinuousListening() }
+            }
+            if LiveVoiceBargeInFilter.isLikelyAssistantEcho(userText: text, assistantSpoken: guardRef) {
+                dropAsEcho()
+                return
+            }
+            if !LiveVoiceBargeInFilter.isPureStopCommand(text) {
+                text = LiveVoiceBargeInFilter.stripLeadingEcho(userText: text, assistantSpoken: guardRef)
+                guard LiveVoiceBargeInFilter.hasRecognizedSpeech(text) else {
+                    dropAsEcho()
+                    return
+                }
+                if !LiveVoiceBargeInFilter.isPureStopCommand(text),
+                   LiveVoiceBargeInFilter.isLikelyAssistantEcho(userText: text, assistantSpoken: guardRef) {
+                    dropAsEcho()
+                    return
+                }
+            }
         }
         guard LiveVoiceBargeInFilter.hasRecognizedSpeech(text) else {
             discardInput()
@@ -898,7 +921,6 @@ struct DSHLiveVoiceView: View {
         if LiveVoiceBargeInFilter.isPureStopCommand(text) {
             clearMergeWindow()
             interruptLiveReply(cancelStream: true)
-            LiveVoiceDiagnosticsLog.shared.record(.pure_stop, reason: .pure_stop)
             startContinuousListening()
             return
         }
@@ -910,7 +932,6 @@ struct DSHLiveVoiceView: View {
         let separator = lastCommittedUserText.last?.isASCII == true && spoken.first?.isASCII == true ? " " : ""
         let combined = merge ? lastCommittedUserText + separator + spoken : spoken
         let previousId = merge ? lastCommittedUserMsgId : nil
-        if merge { LiveVoiceDiagnosticsLog.shared.record(.utterance_merged, charCount: combined.count) }
         commitLiveUtterance(combined, detectedLanguage: language ?? LiveSpeechLanguageDetector.detect(text: combined), mergingUserId: previousId)
     }
 
@@ -1018,7 +1039,6 @@ struct DSHLiveVoiceView: View {
                 keepLiveAudioSession: true,
                 expressive: store.makeExpressiveTTSConfig(targetLanguage: effectiveLang)
             )
-            speaker.liveTurnStartedAt = turnStartedAt
             activeStreamHasEnqueuedAudio = true
         }
         for chunk in extracted.chunks {
@@ -1047,7 +1067,8 @@ struct DSHLiveVoiceView: View {
     }
 
     private func startContinuousListening(clearMergeWindow: Bool = true, userInitiated: Bool = false) {
-        if clearMergeWindow { discardInput() }
+        // 自动恢复聆听时仍需用刚结束的播报核对首次提交。
+        if clearMergeWindow { discardInput(preservingEchoGuard: !userInitiated) }
         else if recorder.bargeInVoiceOnsetAt != nil { return }
         guard !isMuted, userInitiated || (!recorder.liveAudioInterrupted && !recorder.liveAudioResumeBlocked), voiceApproval == nil else { return }
         resumeListeningTask?.cancel()
@@ -1072,28 +1093,37 @@ struct DSHLiveVoiceView: View {
         stopLivePlayback()
         guard cancelStream else { return }
         if store.isStreaming {
-            LiveVoiceDiagnosticsLog.shared.record(.stream_end, reason: .cancelled)
             store.stopStreaming()
         }
     }
 
-    private func bargeInFromVoice(capturedTranscript: String, startedAt: Date) {
+    private func bargeInFromVoice(_ event: VoiceBargeInEvent) {
         #if canImport(UIKit)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         #endif
-        echoGuardText = speaker.speakingMessageId == nil ? "" : String(speaker.revealedSpokenText.suffix(48))
-        echoGuardUntil = Date().addingTimeInterval(8)
+        let activeTurnPlayback = speaker.playbackStartedAt.map { $0 >= turnStartedAt } ?? false
+        let hadActivePlayback = event.hadActivePlayback || speaker.isActivelyPlayingAudio || activeTurnPlayback
+        let candidateRef = !event.echoReference.isEmpty ? event.echoReference : speaker.recentEchoReference
+        if hadActivePlayback && !candidateRef.isEmpty {
+            echoGuardText = candidateRef
+            echoGuardUntil = Date().addingTimeInterval(8.0)
+        } else if Date() >= echoGuardUntil {
+            echoGuardText = ""
+            echoGuardUntil = .distantPast
+        }
         interruptedInput = true
-        let replaces = LiveUtteranceSanitizer.recognizedInput(capturedTranscript, interrupted: true).replacesTurn
-        if !replaces && canMerge(startedAt: startedAt) {
-            continuationStartedAt = startedAt
+        let replaces = LiveUtteranceSanitizer.recognizedInput(event.transcript, interrupted: true).replacesTurn
+        if !replaces && canMerge(startedAt: event.startedAt) {
+            continuationStartedAt = event.startedAt
         } else {
             clearMergeWindow()
         }
         isVoiceBargeInDrafting = store.isStreaming && continuationStartedAt == nil && !replaces
         interruptLiveReply(cancelStream: continuationStartedAt != nil || replaces)
         isMuted = false
-        recorder.promoteBargeInToActiveListening(clearTranscript: false)
+        recorder.promoteBargeInToActiveListening(
+            interruptedPlayback: hadActivePlayback || Date() < echoGuardUntil, voiceOnsetAt: event.startedAt
+        )
     }
 
     private func bargeInAndListen() {

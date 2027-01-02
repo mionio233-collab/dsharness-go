@@ -8,6 +8,16 @@ import SwiftUI
 import UIKit
 #endif
 
+private struct BargeInPlaybackSnapshot: Sendable {
+    let active: Bool
+    let endedAt: Date
+    let reference: String
+
+    func hadPlayback(at time: Date) -> Bool {
+        active || time.timeIntervalSince(endedAt) < 0.45
+    }
+}
+
 /// Thread-safe, `nonisolated` audio & Speech framework bridge so Swift 6 `@MainActor` isolation
 /// never triggers `dispatch_assert_queue(main)` crashes on TCC or CoreAudio background threads.
 /// Thread-safe holder allowing the CoreAudio tap to forward live PCM buffers to a hot-swapped
@@ -17,6 +27,32 @@ private final class AudioTapRequestBox: @unchecked Sendable {
     private let lock = NSLock()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var preampEnabled = true
+    private var playback = BargeInPlaybackSnapshot(active: false, endedAt: .distantPast, reference: "")
+
+    var playbackSnapshot: BargeInPlaybackSnapshot {
+        get { lock.withLock { playback } }
+        set { lock.withLock { playback = newValue } }
+    }
+
+    private var drainStartUptime: TimeInterval = 0
+    private var drainUntilUptime: TimeInterval = 0
+
+    func setPostStopDrain(seconds: TimeInterval) {
+        lock.withLock {
+            if seconds > 0 {
+                let now = ProcessInfo.processInfo.systemUptime
+                drainStartUptime = now
+                drainUntilUptime = now + seconds
+            } else {
+                drainStartUptime = 0
+                drainUntilUptime = 0
+            }
+        }
+    }
+
+    func postStopDrainWindow() -> (start: TimeInterval, end: TimeInterval) {
+        lock.withLock { (drainStartUptime, drainUntilUptime) }
+    }
 
     func set(_ newRequest: SFSpeechAudioBufferRecognitionRequest?) {
         lock.withLock { request = newRequest }
@@ -389,13 +425,39 @@ private enum SpeechAudioBridge {
         let scratch = TapScratch(enableFFT: enableSpectrumFFT)
 
         // Passing `format: nil` lets CoreAudio deliver VPIO's exact native bus format without throwing mismatch errors.
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { buffer, _ in
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { buffer, when in
             let srcFmt = buffer.format
             let frameCount = Int(buffer.frameLength)
-            guard frameCount > 0, srcFmt.sampleRate > 0 else { return }
+            let sr = srcFmt.sampleRate
+            guard frameCount > 0, sr > 0 else { return }
+
+            // 按首帧采样时间裁掉停播尾音，避免回调延迟让识别与 VAD 使用不同的帧。
+            let bufferDuration = Double(frameCount) / sr
+            let callbackNow = ProcessInfo.processInfo.systemUptime
+            let bufferStart: TimeInterval
+            if when.isHostTimeValid {
+                let ht = AVAudioTime.seconds(forHostTime: when.hostTime)
+                bufferStart = (callbackNow - 1.0...callbackNow + 0.2).contains(ht) ? ht : callbackNow - bufferDuration
+            } else {
+                bufferStart = callbackNow - bufferDuration
+            }
+            let bufferEnd = bufferStart + bufferDuration
+            let drain = requestBox.postStopDrainWindow()
+            var prefixCount = frameCount
+            var suffixStart = frameCount
+            if drain.end > drain.start && bufferEnd > drain.start && bufferStart < drain.end {
+                let dropStart = min(frameCount, max(0, Int(floor((drain.start - bufferStart) * sr))))
+                let dropEnd = min(frameCount, max(dropStart, Int(ceil((drain.end - bufferStart) * sr))))
+                prefixCount = dropStart
+                suffixStart = dropEnd
+            }
+            let suffixCount = frameCount - suffixStart
+            let keepFrames = prefixCount + suffixCount
+            guard keepFrames > 0 else { return }
+            let didTrim = keepFrames < frameCount
 
             let applyPreamp = requestBox.isPreampEnabled
-            let needsMonoSanitize = srcFmt.channelCount != 1
+            let needsMonoSanitize = didTrim || srcFmt.channelCount != 1
                 || srcFmt.commonFormat != .pcmFormatFloat32
                 || srcFmt.isInterleaved
                 || srcFmt.channelLayout != nil
@@ -405,42 +467,45 @@ private enum SpeechAudioBridge {
             var spectrumBands: [CGFloat] = []
 
             if !needsMonoSanitize, let ch0 = buffer.floatChannelData?[0] {
-                senseVoiceCollector?.appendMonoSamples(ch0, count: frameCount, sampleRate: srcFmt.sampleRate)
+                senseVoiceCollector?.appendMonoSamples(ch0, count: keepFrames, sampleRate: sr)
                 requestBox.append(buffer)
                 var sum: Float = 0
-                for i in 0..<frameCount {
+                for i in 0..<keepFrames {
                     let s = ch0[i]
                     sum += s * s
                 }
-                rms = sqrt(sum / Float(frameCount))
+                rms = sqrt(sum / Float(keepFrames))
                 if let spec = scratch.spectrum {
-                    spectrumBands = spec.analyze(samples: ch0, count: frameCount, sampleRate: srcFmt.sampleRate, rms: rms)
+                    spectrumBands = spec.analyze(samples: ch0, count: keepFrames, sampleRate: sr, rms: rms)
                 }
             } else {
                 // Build/reuse clean standard 1-channel Float32 mono format (channelLayout == nil)
                 let monoFmt: AVAudioFormat
-                if let cached = scratch.monoFormat, abs(cached.sampleRate - srcFmt.sampleRate) < 1.0 {
+                if let cached = scratch.monoFormat, abs(cached.sampleRate - sr) < 1.0 {
                     monoFmt = cached
-                } else if let created = AVAudioFormat(standardFormatWithSampleRate: srcFmt.sampleRate, channels: 1) {
+                } else if let created = AVAudioFormat(standardFormatWithSampleRate: sr, channels: 1) {
                     scratch.monoFormat = created
                     monoFmt = created
                 } else {
-                    requestBox.append(buffer)
                     return
                 }
 
-                if let monoBuf = AVAudioPCMBuffer(pcmFormat: monoFmt, frameCapacity: buffer.frameLength),
+                if let monoBuf = AVAudioPCMBuffer(pcmFormat: monoFmt, frameCapacity: AVAudioFrameCount(keepFrames)),
                    let dst = monoBuf.floatChannelData?[0] {
-                    monoBuf.frameLength = buffer.frameLength
+                    monoBuf.frameLength = AVAudioFrameCount(keepFrames)
                     let chCount = max(1, Int(srcFmt.channelCount))
+
+                    func sourceIndex(_ i: Int) -> Int {
+                        i < prefixCount ? i : suffixStart + (i - prefixCount)
+                    }
 
                     if let floatPtrs = buffer.floatChannelData, !srcFmt.isInterleaved {
                         // Pick channel 0 (VPIO voice-processed mono); if channel 0 is digital zero on multi-ch, pick loudest channel.
                         var bestCh = 0
                         var bestSum: Float = 0
                         let p0 = floatPtrs[0]
-                        for i in 0..<frameCount {
-                            let s = p0[i]
+                        for i in 0..<keepFrames {
+                            let s = p0[sourceIndex(i)]
                             bestSum += s * s
                         }
                         if chCount > 1 && bestSum < 1e-10 {
@@ -448,8 +513,8 @@ private enum SpeechAudioBridge {
                             for c in 1..<limit {
                                 let pc = floatPtrs[c]
                                 var sumC: Float = 0
-                                for i in 0..<frameCount {
-                                    let s = pc[i]
+                                for i in 0..<keepFrames {
+                                    let s = pc[sourceIndex(i)]
                                     sumC += s * s
                                 }
                                 if sumC > bestSum {
@@ -458,60 +523,66 @@ private enum SpeechAudioBridge {
                                 }
                             }
                         }
-                        dst.update(from: floatPtrs[bestCh], count: frameCount)
-                        rms = sqrt(bestSum / Float(frameCount))
+                        let src = floatPtrs[bestCh]
+                        dst.update(from: src, count: prefixCount)
+                        if suffixCount > 0 {
+                            dst.advanced(by: prefixCount).update(from: src.advanced(by: suffixStart), count: suffixCount)
+                        }
+                        rms = sqrt(bestSum / Float(keepFrames))
                     } else if let int16Ptrs = buffer.int16ChannelData, !srcFmt.isInterleaved {
                         let p0 = int16Ptrs[0]
                         var sum: Float = 0
-                        for i in 0..<frameCount {
-                            let s = Float(p0[i]) / 32768.0
+                        for i in 0..<keepFrames {
+                            let s = Float(p0[sourceIndex(i)]) / 32768.0
                             dst[i] = s
                             sum += s * s
                         }
-                        rms = sqrt(sum / Float(frameCount))
+                        rms = sqrt(sum / Float(keepFrames))
                     } else if let floatPtr = buffer.floatChannelData?[0], srcFmt.isInterleaved {
                         var sum: Float = 0
-                        for i in 0..<frameCount {
-                            let s = floatPtr[i * chCount]
+                        for i in 0..<keepFrames {
+                            let s = floatPtr[sourceIndex(i) * chCount]
                             dst[i] = s
                             sum += s * s
                         }
-                        rms = sqrt(sum / Float(frameCount))
+                        rms = sqrt(sum / Float(keepFrames))
                     } else if let int16Ptr = buffer.int16ChannelData?[0], srcFmt.isInterleaved {
                         var sum: Float = 0
-                        for i in 0..<frameCount {
-                            let s = Float(int16Ptr[i * chCount]) / 32768.0
+                        for i in 0..<keepFrames {
+                            let s = Float(int16Ptr[sourceIndex(i) * chCount]) / 32768.0
                             dst[i] = s
                             sum += s * s
                         }
-                        rms = sqrt(sum / Float(frameCount))
+                        rms = sqrt(sum / Float(keepFrames))
+                    } else {
+                        return
                     }
 
                     // Feed clean raw 16 kHz mono PCM to SenseVoice (which runs optimal utterance-level soft-AGC)
-                    senseVoiceCollector?.appendMonoSamples(dst, count: frameCount, sampleRate: srcFmt.sampleRate)
+                    senseVoiceCollector?.appendMonoSamples(dst, count: keepFrames, sampleRate: sr)
                     // Extract real 17-band FFT vocal spectrum only when inline dictation waveform is displayed
                     if let spec = scratch.spectrum {
-                        spectrumBands = spec.analyze(samples: dst, count: frameCount, sampleRate: srcFmt.sampleRate, rms: rms)
+                        spectrumBands = spec.analyze(samples: dst, count: keepFrames, sampleRate: sr, rms: rms)
                     }
 
                     // For Apple Speech recognition while AI is silent, apply gentle 2.4x soft-limited pre-amp
                     // so arm's-length conversational voice is crisp and loud without clipping!
                     if applyPreamp {
                         let gain: Float = 2.4
-                        for i in 0..<frameCount {
+                        for i in 0..<keepFrames {
                             let scaled = dst[i] * gain
                             dst[i] = abs(scaled) > 0.85 ? (0.92 * tanhf(scaled / 0.92)) : scaled
                         }
                     }
                     requestBox.append(monoBuf)
                 } else {
-                    requestBox.append(buffer)
+                    return
                 }
             }
 
             if !scratch.loggedFirst {
                 scratch.loggedFirst = true
-                print("[DSH-LIVE] tap first buffer: sr=\(Int(srcFmt.sampleRate)) frames=\(frameCount) ch=\(srcFmt.channelCount) fmt=\(srcFmt.commonFormat.rawValue) interleaved=\(srcFmt.isInterleaved) layout=\(srcFmt.channelLayout != nil) sanitized=\(needsMonoSanitize) rms=\(String(format: "%.4f", rms))")
+                print("[DSH-LIVE] tap first buffer: sr=\(Int(sr)) frames=\(keepFrames) ch=\(srcFmt.channelCount) fmt=\(srcFmt.commonFormat.rawValue) interleaved=\(srcFmt.isInterleaved) layout=\(srcFmt.channelLayout != nil) sanitized=\(needsMonoSanitize) rms=\(String(format: "%.4f", rms))")
             }
 
             // True logarithmic dBFS metering (-60 dBFS .. -18 dBFS -> 0.15 .. 1.0) so soft arm's-length voice
@@ -519,8 +590,7 @@ private enum SpeechAudioBridge {
             let dbfs = 20.0 * log10(max(Double(rms), 1e-5))
             let dbNormalized = min(max((dbfs + 60.0) / 42.0, 0.0), 1.0)
             let normalized = CGFloat(0.15 + dbNormalized * 0.85)
-            let frameDur = Double(frameCount) / max(srcFmt.sampleRate, 1.0)
-            onLevel(normalized, rms, frameDur, spectrumBands)
+            onLevel(normalized, rms, Double(keepFrames) / sr, spectrumBands)
         }
         return true
     }
@@ -577,6 +647,13 @@ private enum SpeechAudioBridge {
     }
 }
 
+struct VoiceBargeInEvent {
+    let transcript: String
+    let startedAt: Date
+    let hadActivePlayback: Bool
+    let echoReference: String
+}
+
 /// Native iOS hold-to-talk & continuous Live Conversation speech recognizer
 /// with 5-bar RMS waveform history, VAD auto-endpointing, and Simulator/dictation graceful recovery.
 @Observable
@@ -613,7 +690,7 @@ final class NativeVoiceRecorder {
     /// If the spike collapses (speaker echo / cough), fires `false` after ~320ms to restore full volume smoothly.
     var onBargeInSoftDuck: ((Bool) -> Void)?
     /// Fired immediately (~180ms or first non-echo ASR token) when genuine user speech interrupts playback.
-    var onVoiceBargeIn: ((String, Date) -> Void)?
+    var onVoiceBargeIn: ((VoiceBargeInEvent) -> Void)?
     var onListeningSpeechStart: ((Date) -> Void)?
     var onDiscardedUtterance: (() -> Void)?
     var autoCommitSilenceSeconds = VoiceTurnPace.standard.silenceSeconds
@@ -643,18 +720,23 @@ final class NativeVoiceRecorder {
     private var vpioSegmentSeq: UInt64 = 0
     private var vpioTickerToken: UInt64 = 0
     private var vpioDuckRampTask: Task<Void, Never>?
-    private var isAssistantPlayingThroughVPIO = false
+    private var isAssistantPlayingThroughVPIO = false {
+        didSet { updateBargeInPlaybackSnapshot() }
+    }
     /// Set by `NativeSpeechSpeaker` when non-VPIO playback (`AVAudioPlayer` or `AVSpeechSynthesizer`) is active during Live Voice.
     var isExternalSpeakerPlaying = false {
         didSet {
             if oldValue && !isExternalSpeakerPlaying { lastPlaybackEndedAt = Date() }
+            updateBargeInPlaybackSnapshot()
         }
     }
     var isExternalSpeakerDuckable = false
     private var currentSpeakerOutputLevel: CGFloat = 0.0
     private var liveChimeEndsAt: Date = .distantPast
     private var vpioConvergingUntil: Date = .distantPast
-    private var lastPlaybackEndedAt: Date = .distantPast
+    private var lastPlaybackEndedAt: Date = .distantPast {
+        didSet { updateBargeInPlaybackSnapshot() }
+    }
     private var appleParallelTranscript: String = ""
     private var appleReportedNoSpeech = false
     private var appleParallelLastChangedAt: Date = .distantPast
@@ -707,7 +789,6 @@ final class NativeVoiceRecorder {
         guard appleSpeechStartedAt == nil else { return }
         appleSpeechStartedAt = onset
         onListeningSpeechStart?(onset)
-        LiveVoiceDiagnosticsLog.shared.record(.utterance_start)
     }
 
     func discardLiveUtterance() {
@@ -727,15 +808,20 @@ final class NativeVoiceRecorder {
     }
 
     private var lastSpeechAudioTime: Date = .distantPast
-    private var bargeInAssistantText: String = ""
+    private var bargeInAssistantText: String = "" {
+        didSet { updateBargeInPlaybackSnapshot() }
+    }
     private var bargeInCalibrationSeconds: Double { isHardwareAECActive ? 0.08 : 0.16 }
     private var bargeInStartedAt: Date = .distantPast
     private var bargeInNoiseFloor: CGFloat = 0.06
     private(set) var bargeInVoiceOnsetAt: Date?
     private var bargeInLastLoudAt: Date = .distantPast
-    private var pendingAppleBargeIn: (preRef: CGFloat, postP50: CGFloat, commandOnly: Bool)?
+    private var pendingAppleBargeIn: (hadPlayback: Bool, reference: String, commandOnly: Bool)?
     private var isSoftDucked = false {
-        didSet { if !isSoftDucked { pendingAppleBargeIn = nil } }
+        didSet {
+            if !isSoftDucked { pendingAppleBargeIn = nil }
+            updateBargeInPlaybackSnapshot()
+        }
     }
     private var duckStartedAt: Date = .distantPast
     private var preDuckPeakRMS: CGFloat = 0.0
@@ -1090,7 +1176,9 @@ final class NativeVoiceRecorder {
 
     /// Seamlessly promotes a running barge-in monitoring session into active listening WITHOUT stopping `AVAudioEngine`
     /// or clipping the user's interrupting words!
-    func promoteBargeInToActiveListening(clearTranscript: Bool = false) {
+    func promoteBargeInToActiveListening(
+        clearTranscript: Bool = false, interruptedPlayback: Bool = false, voiceOnsetAt: Date? = nil
+    ) {
         bargeInGen &+= 1
         svBargeInVerifyTask?.cancel()
         svBargeInVerifyTask = nil
@@ -1123,14 +1211,22 @@ final class NativeVoiceRecorder {
             svSpeechActive = true
             svSpeechPeakRMS = max(svNoiseFloor * 3.0, 0.012)
             svSpeechStartedAt = Date()
-            LiveVoiceDiagnosticsLog.shared.record(.utterance_start)
             svLastVoiceAt = Date()
             svLastStrongVoiceAt = svLastVoiceAt
             svLastTextChangeAt = Date()
             svLastPartialDecodeAt = .distantPast
             svPartialDecodeInFlight = false
-            // 插话首个音节可能落在上一次降音验证中，保留本次监听内的开头。
-            senseVoiceCollector.beginUtterance(preRollSeconds: min(2.5, Date().timeIntervalSince(bargeInStartedAt)))
+            let preRoll: TimeInterval
+            if interruptedPlayback {
+                preRoll = voiceOnsetAt.map { min(1.1, max(0.30, Date().timeIntervalSince($0) + 0.15)) } ?? 0.65
+            } else {
+                preRoll = min(2.0, Date().timeIntervalSince(bargeInStartedAt))
+            }
+            senseVoiceCollector.beginUtterance(preRollSeconds: preRoll)
+        }
+        // 保留停播前的起声预录，只在 tap 层阻断随后到达的扬声器尾音。
+        requestBox.setPostStopDrain(seconds: interruptedPlayback ? 0.08 : 0)
+        if useSenseVoiceLiveASR {
             armParallelAppleASRIfAvailable(locale: activeLocale)
             return
         }
@@ -1353,6 +1449,7 @@ final class NativeVoiceRecorder {
         svSpeechActive = false
         svSpeechPeakRMS = 0.0
         svVoicedSeconds = 0
+        requestBox.setPostStopDrain(seconds: 0)
         svSpeechStartedAt = .distantPast
         svLastVoiceAt = .distantPast
         svLastPartialDecodeAt = .distantPast
@@ -1384,7 +1481,6 @@ final class NativeVoiceRecorder {
                     svSpeechPeakRMS = rawRMS
                     svSpeechStartedAt = now
                     onListeningSpeechStart?(now)
-                    LiveVoiceDiagnosticsLog.shared.record(.utterance_start)
                     svLastVoiceAt = now
                     svLastStrongVoiceAt = now
                     svLastTextChangeAt = now
@@ -1399,7 +1495,6 @@ final class NativeVoiceRecorder {
             return
         }
 
-        // Track speech peak energy while user is talking so end-of-speech detects cleanly even in noisy rooms.
         if rawRMS > svSpeechPeakRMS {
             svSpeechPeakRMS = rawRMS
         } else {
@@ -1429,8 +1524,8 @@ final class NativeVoiceRecorder {
 
         let capped = speechDuration >= LiveVoiceEndpointPolicy.maxUtteranceSeconds
         if silenceDuration >= effectiveSilenceTarget || textSettled || capped {
-            let reason: LiveVoiceDiagnosticsLog.Reason = capped ? .max_duration :
-                (silenceDuration >= effectiveSilenceTarget ? .silence : .text_settled)
+            let reason: UtteranceCommitReason = capped ? .maxDuration :
+                (silenceDuration >= effectiveSilenceTarget ? .silence : .textSettled)
             triggerFinalSenseVoiceCommit(reason: reason)
             return
         }
@@ -1534,11 +1629,9 @@ final class NativeVoiceRecorder {
         recognitionTask = nil
     }
 
-    private func triggerFinalSenseVoiceCommit(reason: LiveVoiceDiagnosticsLog.Reason = .recognition_final) {
-        let duration = Int(Date().timeIntervalSince(svSpeechStartedAt) * 1000)
-        if reason == .max_duration {
-            LiveVoiceDiagnosticsLog.shared.record(.long_utterance_cap, reason: reason, utteranceMs: duration)
-        }
+    private enum UtteranceCommitReason: String { case silence, textSettled, maxDuration, recognitionFinal }
+
+    private func triggerFinalSenseVoiceCommit(reason: UtteranceCommitReason = .recognitionFinal) {
         guard let modelDir = senseVoiceModelDir else { return }
         let pcm = senseVoiceCollector.finishUtterance()
         svSpeechActive = false
@@ -1590,7 +1683,7 @@ final class NativeVoiceRecorder {
                     self.armParallelAppleASRIfAvailable(locale: self.activeLocale)
                     return
                 }
-                LiveVoiceDiagnosticsLog.shared.record(.utterance_commit, reason: reason, charCount: fused.text.count, utteranceMs: duration)
+                print("[DSH-LIVE] SenseVoice commit (\(reason.rawValue))")
                 self.detectedLiveLanguage = fused.language
                 self.liveTranscript = ""
                 self.isRecording = false
@@ -1730,9 +1823,24 @@ final class NativeVoiceRecorder {
         return out
     }
 
-    private func fireVoiceBargeIn(capturedText: String) {
+    // Apple 回调运行在非主线程，进入 MainActor 前就要固定同一时刻的播放状态和参考文本。
+    private func updateBargeInPlaybackSnapshot() {
+        requestBox.playbackSnapshot = BargeInPlaybackSnapshot(
+            active: isAssistantPlayingThroughVPIO || isExternalSpeakerPlaying || isSoftDucked,
+            endedAt: lastPlaybackEndedAt, reference: bargeInAssistantText
+        )
+    }
+
+    private static func gatedBargeInText(_ raw: String, ref: String, hadPlayback: Bool) -> String? {
+        guard LiveVoiceBargeInFilter.shouldTriggerBargeIn(
+            userPartial: raw, assistantSpoken: ref, playbackActive: hadPlayback
+        ) else { return nil }
+        if LiveVoiceBargeInFilter.isPureStopCommand(raw) { return raw }
+        return LiveVoiceBargeInFilter.stripLeadingEcho(userText: raw, assistantSpoken: ref)
+    }
+
+    private func fireVoiceBargeIn(capturedText: String, hadActivePlayback: Bool, echoReference: String) {
         guard isBargeInMonitoring, !didTriggerBargeIn else { return }
-        LiveVoiceDiagnosticsLog.shared.record(.barge_in_confirmed)
         let startedAt = bargeInVoiceOnsetAt ?? Date()
         didTriggerBargeIn = true
         // 短口令或无外放时的插话可能已在预录内说完。
@@ -1753,7 +1861,10 @@ final class NativeVoiceRecorder {
         if !capturedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             liveTranscript = capturedText
         }
-        onVoiceBargeIn?(capturedText, startedAt)
+        onVoiceBargeIn?(VoiceBargeInEvent(
+            transcript: capturedText, startedAt: startedAt,
+            hadActivePlayback: hadActivePlayback, echoReference: echoReference
+        ))
     }
 
     /// Queues a Live Voice TTS clip on the SAME `AVAudioEngine` + `VoiceProcessingIO` hardware AEC graph as the microphone.
@@ -2089,8 +2200,9 @@ final class NativeVoiceRecorder {
         return sorted[idx]
     }
 
-    private func rejectBargeInEcho(now: Date, preRef: CGFloat, postP50: CGFloat, reason: LiveVoiceDiagnosticsLog.Reason = .ratio) {
-        LiveVoiceDiagnosticsLog.shared.record(.barge_in_echo_reject, reason: reason)
+    private enum EchoRejectReason: String { case ratio, contentEcho, noContinuation, timeout }
+
+    private func rejectBargeInEcho(now: Date, preRef: CGFloat, postP50: CGFloat, reason: EchoRejectReason = .ratio) {
         print("[DSH-LIVE] echo rejected (\(reason)): pre=\(String(format: "%.2f", preRef)) postP50=\(String(format: "%.2f", postP50)) floor=\(String(format: "%.2f", bargeInNoiseFloor))")
         discardLiveUtterance()
         // Gentle capped nudge (max 0.20, NEVER locking out real speech!) so speaker residual stays safely below threshold.
@@ -2105,12 +2217,16 @@ final class NativeVoiceRecorder {
     /// transcript is the assistant's own words, so they are rejected here and playback continues unharmed.
     private func confirmBargeInWithContentGate(now: Date, preRef: CGFloat, postP50: CGFloat, commandOnly: Bool) {
         guard !didTriggerBargeIn, !svBargeInVerifyInFlight else { return }
+        let hadPlayback = isAssistantPlayingThroughVPIO || isExternalSpeakerPlaying || isSoftDucked
+            || Date().timeIntervalSince(lastPlaybackEndedAt) < 0.45
+        let ref = bargeInAssistantText
         guard useSenseVoiceLiveASR, let svDir = senseVoiceModelDir else {
-            // 只有 Apple 识别时，音量通过也要等到本次候选的有效文字。
-            let words = LiveVoiceBargeInFilter.stripLeadingEcho(userText: liveTranscript, assistantSpoken: bargeInAssistantText)
-            guard LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: words, assistantSpoken: bargeInAssistantText),
+            if !useSenseVoiceLiveASR && isSoftDucked {
+                pendingAppleBargeIn = (hadPlayback, ref, commandOnly)
+            }
+            guard let words = Self.gatedBargeInText(liveTranscript, ref: ref, hadPlayback: hadPlayback),
                   !commandOnly || LiveVoiceBargeInFilter.isInterruptCommand(words) else { return }
-            fireVoiceBargeIn(capturedText: words)
+            fireVoiceBargeIn(capturedText: words, hadActivePlayback: hadPlayback, echoReference: ref)
             return
         }
         let onset = bargeInVoiceOnsetAt ?? duckStartedAt
@@ -2122,33 +2238,30 @@ final class NativeVoiceRecorder {
         svBargeInVerifyInFlight = true
         svVoicedSeconds = 0
         let gen = bargeInGen
-        let assistantRef = bargeInAssistantText
         svBargeInVerifyTask?.cancel()
         svBargeInVerifyTask = Task { [weak self] in
             let result = await OnDeviceSenseVoiceRecognizer.shared.transcribe(samples16k: pcm, modelDir: svDir)
             guard let self, self.bargeInGen == gen, self.isBargeInMonitoring, !self.didTriggerBargeIn else { return }
             // 本次验证使用起声时截取的音频，解码期间开始播放不改变它的来源。
-            let newWords = LiveVoiceBargeInFilter.stripLeadingEcho(userText: result?.text ?? "", assistantSpoken: assistantRef)
-            let command = LiveVoiceBargeInFilter.isInterruptCommand(newWords)
-            guard (!commandOnly || command),
-                  LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: newWords, assistantSpoken: assistantRef) else {
+            guard let newWords = Self.gatedBargeInText(result?.text ?? "", ref: ref, hadPlayback: hadPlayback),
+                  !commandOnly || LiveVoiceBargeInFilter.isInterruptCommand(newWords) else {
                 self.svBargeInVerifyInFlight = false
-                self.rejectBargeInEcho(now: Date(), preRef: preRef, postP50: postP50, reason: .content_echo)
+                self.rejectBargeInEcho(now: Date(), preRef: preRef, postP50: postP50, reason: .contentEcho)
                 return
             }
             // 先确认普通插话确有续声，再停掉播报。短口令无需等下一帧。
-            if requireContinuation && !command && self.svVoicedSeconds < 0.16 {
+            if requireContinuation && !LiveVoiceBargeInFilter.isInterruptCommand(newWords) && self.svVoicedSeconds < 0.16 {
                 do { try await Task.sleep(for: .milliseconds(220)) } catch { return }
                 guard self.bargeInGen == gen, self.isBargeInMonitoring, !self.didTriggerBargeIn else { return }
                 guard self.svVoicedSeconds >= 0.16 else {
                     self.svBargeInVerifyInFlight = false
-                    self.rejectBargeInEcho(now: Date(), preRef: preRef, postP50: postP50, reason: .no_continuation)
+                    self.rejectBargeInEcho(now: Date(), preRef: preRef, postP50: postP50, reason: .noContinuation)
                     return
                 }
             }
             // 思考期已连续起声至少 0.25 秒，不能因解码期间开始外放而丢掉这段预录。
             if !requireContinuation { self.svVoicedSeconds = max(self.svVoicedSeconds, 0.16) }
-            self.fireVoiceBargeIn(capturedText: newWords)
+            self.fireVoiceBargeIn(capturedText: newWords, hadActivePlayback: hadPlayback, echoReference: ref)
         }
     }
 
@@ -2207,11 +2320,9 @@ final class NativeVoiceRecorder {
                 ) && (isHardwareAECActive || (level >= 0.26 && level >= preRef * 0.65))
             }
             // 短口令可能在第二帧前结束。只有首帧仍强且识别出明确口令时才放行。
-            LiveVoiceDiagnosticsLog.shared.record(.barge_in_ratio, reason: .ratio)
             let sustained = retained(postP50)
             if sustained || retained(postDuckSamples[0]) {
                 print("[DSH-LIVE] barge-in ratio passed: pre=\(String(format: "%.2f", preRef)) postP50=\(String(format: "%.2f", postP50)) floor=\(String(format: "%.2f", bargeInNoiseFloor))")
-                if !useSenseVoiceLiveASR { pendingAppleBargeIn = (preRef, postP50, !sustained) }
                 confirmBargeInWithContentGate(now: now, preRef: preRef, postP50: postP50, commandOnly: !sustained)
             } else {
                 rejectBargeInEcho(now: now, preRef: preRef, postP50: postP50)
@@ -2361,7 +2472,7 @@ final class NativeVoiceRecorder {
                         // Start bypassed when user is listening (full far-field sensitivity!);
                         // engage full AEC (`false`) immediately when monitoring during AI playback!
                         engine.inputNode.isVoiceProcessingBypassed = !bargeInOnly
-                        engine.inputNode.isVoiceProcessingAGCEnabled = true
+                        engine.inputNode.isVoiceProcessingAGCEnabled = false
                         if #available(iOS 17.0, *) {
                             engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration = .init(
                                 enableAdvancedDucking: false,
@@ -2566,7 +2677,10 @@ final class NativeVoiceRecorder {
         recognitionTask = SpeechAudioBridge.startRecognitionTask(
             recognizer: recognizer,
             request: request,
-            onTranscript: { [weak self] text, isFinal in
+            onTranscript: { [weak self, requestBox] text, isFinal in
+                let snapshot = requestBox.playbackSnapshot
+                let hadPlayback = snapshot.hadPlayback(at: Date())
+                let ref = snapshot.reference
                 Task { @MainActor [weak self] in
                     guard let self, self.recognitionRequest.map(ObjectIdentifier.init) == reqId else { return }
                     if self.isBargeInMonitoring && !self.didTriggerBargeIn {
@@ -2581,21 +2695,22 @@ final class NativeVoiceRecorder {
                         let now = Date()
                         if let gate = self.pendingAppleBargeIn {
                             self.liveTranscript = trimmed
-                            self.confirmBargeInWithContentGate(now: now, preRef: gate.preRef, postP50: gate.postP50, commandOnly: gate.commandOnly)
+                            guard let words = Self.gatedBargeInText(trimmed, ref: gate.reference, hadPlayback: gate.hadPlayback),
+                                  !gate.commandOnly || LiveVoiceBargeInFilter.isInterruptCommand(words) else { return }
+                            self.fireVoiceBargeIn(capturedText: words, hadActivePlayback: gate.hadPlayback, echoReference: gate.reference)
                             return
                         }
                         guard self.bargeInSensitivity != .tapOnly, now >= self.liveChimeEndsAt,
                               now >= self.echoRejectCooldownUntil, now >= self.vpioConvergingUntil,
                               now.timeIntervalSince(self.bargeInStartedAt) >= self.bargeInCalibrationSeconds,
-                              LiveVoiceBargeInFilter.shouldTriggerBargeIn(userPartial: trimmed, assistantSpoken: self.bargeInAssistantText)
+                              let words = Self.gatedBargeInText(trimmed, ref: ref, hadPlayback: hadPlayback)
                         else { return }
                         if self.isSoftDucked || self.isAssistantPlayingThroughVPIO || self.isExternalSpeakerDuckable {
                             // 可降音的外放由音量和文字共同决定，不能让局部转写抢先停播。
                             guard self.bargeInVoiceOnsetAt != nil, !trimmed.isEmpty else { return }
                             self.liveTranscript = trimmed
                         } else if now.timeIntervalSince(self.lastPlaybackEndedAt) >= 0.30 {
-                            let words = LiveVoiceBargeInFilter.stripLeadingEcho(userText: trimmed, assistantSpoken: self.bargeInAssistantText)
-                            self.fireVoiceBargeIn(capturedText: words)
+                            self.fireVoiceBargeIn(capturedText: words, hadActivePlayback: hadPlayback, echoReference: ref)
                         }
                         return
                     }
@@ -2620,7 +2735,7 @@ final class NativeVoiceRecorder {
                         return
                     }
                     if isFinal {
-                        self.commitAppleSpeech(reason: .recognition_final)
+                        self.commitAppleSpeech(reason: .recognitionFinal)
                     } else {
                         self.scheduleSilenceAutoCommit(currentTranscript: trimmed)
                     }
@@ -2638,7 +2753,7 @@ final class NativeVoiceRecorder {
                     // commit any meaningful captured text first, otherwise seamlessly re-arm so hands-free listening NEVER dies!
                     let captured = self.liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !wasBargeIn && LiveVoiceASRFusion.hasMeaningfulSpeechContent(captured) {
-                        self.commitAppleSpeech(reason: .recognition_final)
+                        self.commitAppleSpeech(reason: .recognitionFinal)
                         return
                     }
                     self.discardLiveUtterance()
@@ -2689,13 +2804,9 @@ final class NativeVoiceRecorder {
         )
     }
 
-    private func commitAppleSpeech(reason: LiveVoiceDiagnosticsLog.Reason) {
-        let duration = Int(Date().timeIntervalSince(appleSpeechStartedAt ?? Date()) * 1000)
+    private func commitAppleSpeech(reason: UtteranceCommitReason) {
         let text = finishTurnKeepingWarmEngine()
-        if reason == .max_duration {
-            LiveVoiceDiagnosticsLog.shared.record(.long_utterance_cap, reason: reason, utteranceMs: duration)
-        }
-        LiveVoiceDiagnosticsLog.shared.record(.utterance_commit, reason: reason, charCount: text.count, utteranceMs: duration)
+        print("[DSH-LIVE] Apple Speech commit (\(reason.rawValue))")
         let detected = LiveSpeechLanguageDetector.detect(text: text)
         detectedLiveLanguage = detected
         if let multiCb = onAutoCommitMultilingualUtterance {
@@ -2723,7 +2834,7 @@ final class NativeVoiceRecorder {
             }
             guard !Task.isCancelled, self.isRecording else { return }
             if LiveVoiceASRFusion.hasMeaningfulSpeechContent(self.liveTranscript) {
-                self.commitAppleSpeech(reason: Date() >= deadline ? .max_duration : .silence)
+                self.commitAppleSpeech(reason: Date() >= deadline ? .maxDuration : .silence)
             } else {
                 self.discardLiveUtterance()
                 guard self.continuousLiveMode, self.audioEngine?.isRunning == true, let rec = self.activeRecognizer else { return }
@@ -2872,11 +2983,21 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
     private var isPlayingOnDuplexVPIO = false
     /// Clips already queued on the VPIO player node but not yet fully played back.
     private var vpioInFlightCount = 0
-    var liveTurnStartedAt: Date?
-    private var systemEnqueuedAt: [ObjectIdentifier: Date] = [:]
     private var isInteractiveLiveStream = false
     private var completedSpokenPrefix = ""
     private var activePlayingChunkText = ""
+
+    private func activeEchoReference(for chunkText: String) -> String {
+        Self.joinSpokenSegments(String(completedSpokenPrefix.suffix(80)), chunkText)
+    }
+
+    var recentEchoReference: String {
+        if !activePlayingChunkText.isEmpty {
+            return activeEchoReference(for: activePlayingChunkText)
+        }
+        return String(completedSpokenPrefix.suffix(160))
+    }
+
     private var activeStreamToneCue: String? = nil
     private var meteringTask: Task<Void, Never>?
     private var isPlayingFallbackSentence = false
@@ -2995,11 +3116,6 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
         let displayText = LiveEmotionCue.stripCues(trimmed)
         guard !displayText.isEmpty else { return }
 
-        let queuedAt = Date()
-        if isInteractiveLiveStream {
-            let depth = expressiveConfig == nil ? activeUtteranceIds.count : pendingSentenceText.count + vpioInFlightCount
-            LiveVoiceDiagnosticsLog.shared.record(.tts_enqueue, charCount: displayText.count, queueDepth: depth + 1)
-        }
         if let cfg = expressiveConfig {
             let seq = nextSentenceSeq
             nextSentenceSeq += 1
@@ -3091,10 +3207,6 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
                         self.lastTTSErrorHint = banner
                     }
                     self.synthTasks.removeValue(forKey: seq)
-                    if fastMode, case .success = result {
-                        LiveVoiceDiagnosticsLog.shared.record(.tts_ready, queueDepth: self.pendingSentenceText.count,
-                            synthWaitMs: Int(Date().timeIntervalSince(queuedAt) * 1000))
-                    }
                     self.bufferedAudio[seq] = result
                     self.drainExpressiveQueue()
                 }
@@ -3102,7 +3214,7 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
             return
         }
 
-        enqueueSystemUtterance(displayText, locale: liveStreamLocale, rateMultiplier: Float(liveSpeechRate), queuedAt: queuedAt)
+        enqueueSystemUtterance(displayText, locale: liveStreamLocale, rateMultiplier: Float(liveSpeechRate))
     }
 
     private struct CloudTTSSkipped: Error {}
@@ -3147,9 +3259,6 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
             speakingMessageId = nil
             previewingVoiceId = nil
             outputAudioLevel = 0.0
-            if isInteractiveLiveStream {
-                LiveVoiceDiagnosticsLog.shared.record(.queue_drain, reason: .completed, queueDepth: 0)
-            }
             onFinishSpeaking?()
         }
     }
@@ -3208,11 +3317,6 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
     }
 
     func stop() {
-        if isInteractiveLiveStream && liveStreamActive {
-            LiveVoiceDiagnosticsLog.shared.record(.playback_stop, reason: .interrupted)
-        }
-        liveTurnStartedAt = nil
-        systemEnqueuedAt.removeAll()
         streamGeneration &+= 1
         // 每个合成任务会取消自己的原生令牌，关闭试听不能中断实时对话。
         for (_, task) in synthTasks { task.cancel() }
@@ -3268,6 +3372,9 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
             // (sample-accurate, zero gap between sentences) while Apple's DSP cancels loudspeaker echo in hardware.
             if case let .success(clip) = nextResult, let samples = clip.duplexSamples, let host = duplexAudioHost {
                 let chunkText = fallbackText
+                if vpioInFlightCount == 0 && !chunkText.isEmpty {
+                    host.updateAssistantEchoReference(activeEchoReference(for: chunkText))
+                }
                 let started = host.enqueueLiveAudioThroughVPIO(
                     samples,
                     onStart: { [weak self] in
@@ -3309,7 +3416,11 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
                     let player = try AVAudioPlayer(data: clip.data)
                     player.delegate = self
                     player.isMeteringEnabled = true
-                    if player.prepareToPlay() && player.play() {
+                    let prepared = player.prepareToPlay()
+                    if prepared && isInteractiveLiveStream && !fallbackText.isEmpty {
+                        duplexAudioHost?.updateAssistantEchoReference(activeEchoReference(for: fallbackText))
+                    }
+                    if prepared && player.play() {
                         activeAudioPlayer = player
                         beginPlayingChunk(fallbackText)
                         if isInteractiveLiveStream {
@@ -3350,9 +3461,6 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
             outputAudioLevel = 0.0
             meteringTask?.cancel()
             meteringTask = nil
-            if isInteractiveLiveStream {
-                LiveVoiceDiagnosticsLog.shared.record(.queue_drain, reason: .completed, queueDepth: 0)
-            }
             onFinishSpeaking?()
         }
     }
@@ -3377,15 +3485,11 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
     }
 
     private func beginPlayingChunk(_ text: String) {
-        if let start = liveTurnStartedAt {
-            LiveVoiceDiagnosticsLog.shared.record(.tts_first_audio, firstAudioMs: Int(Date().timeIntervalSince(start) * 1000))
-            liveTurnStartedAt = nil
-        }
         if playbackStartedAt == nil { playbackStartedAt = Date() }
         isActivelyPlayingAudio = true
         activePlayingChunkText = text
         // 未播放的后续段落不可能产生回声，避免把真实追问中的地名等过滤掉。
-        duplexAudioHost?.updateAssistantEchoReference(String(completedSpokenPrefix.suffix(48)) + text)
+        duplexAudioHost?.updateAssistantEchoReference(activeEchoReference(for: text))
     }
 
     private func updateRevealedText(chunk: String, progress: Double) {
@@ -3440,7 +3544,7 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
         return true
     }
 
-    private func enqueueSystemUtterance(_ text: String, locale: Locale, rateMultiplier: Float, queuedAt: Date = Date()) {
+    private func enqueueSystemUtterance(_ text: String, locale: Locale, rateMultiplier: Float) {
         let utterance = AVSpeechUtterance(string: text)
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveLocale = trimmed.count >= 3 ? LiveSpeechLanguageDetector.detect(text: trimmed).speechLocale : locale
@@ -3449,8 +3553,8 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * clamped
         utterance.preUtteranceDelay = 0.0
         utterance.postUtteranceDelay = 0.03
-        if isInteractiveLiveStream && expressiveConfig == nil {
-            systemEnqueuedAt[ObjectIdentifier(utterance)] = queuedAt
+        if isInteractiveLiveStream && activeUtteranceIds.isEmpty && !text.isEmpty {
+            duplexAudioHost?.updateAssistantEchoReference(activeEchoReference(for: text))
         }
         activeUtteranceIds.insert(ObjectIdentifier(utterance))
         synthesizer.speak(utterance)
@@ -3516,10 +3620,6 @@ final class NativeSpeechSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioP
             if self.isInteractiveLiveStream {
                 self.duplexAudioHost?.isExternalSpeakerPlaying = true
                 self.duplexAudioHost?.isExternalSpeakerDuckable = false
-            }
-            if let queuedAt = self.systemEnqueuedAt.removeValue(forKey: uid) {
-                LiveVoiceDiagnosticsLog.shared.record(.tts_ready, queueDepth: self.activeUtteranceIds.count,
-                    synthWaitMs: Int(Date().timeIntervalSince(queuedAt) * 1000))
             }
             self.beginPlayingChunk(text)
         }

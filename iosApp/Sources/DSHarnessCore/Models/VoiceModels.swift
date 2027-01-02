@@ -780,7 +780,6 @@ public struct LiveVoiceSettings: Codable, Sendable, Equatable {
     /// Subtle crystalline audio chimes on thinking start, live card ready, and session exit.
     public var playLiveChimes: Bool
     public var turnPace: VoiceTurnPace
-    public var diagnosticsEnabled: Bool
     public var bargeInSensitivity: VoiceBargeInSensitivity
 
     public init(
@@ -802,8 +801,7 @@ public struct LiveVoiceSettings: Codable, Sendable, Equatable {
         syncTextWithSpeech: Bool = true,
         playLiveChimes: Bool = true,
         bargeInSensitivity: VoiceBargeInSensitivity = .standard,
-        turnPace: VoiceTurnPace = .standard,
-        diagnosticsEnabled: Bool = false
+        turnPace: VoiceTurnPace = .standard
     ) {
         self.engine = engine
         self.customBaseURL = customBaseURL
@@ -823,7 +821,6 @@ public struct LiveVoiceSettings: Codable, Sendable, Equatable {
         self.syncTextWithSpeech = syncTextWithSpeech
         self.playLiveChimes = playLiveChimes
         self.turnPace = turnPace
-        self.diagnosticsEnabled = diagnosticsEnabled
         self.bargeInSensitivity = bargeInSensitivity
     }
 
@@ -847,7 +844,6 @@ public struct LiveVoiceSettings: Codable, Sendable, Equatable {
         syncTextWithSpeech = try c.decodeIfPresent(Bool.self, forKey: .syncTextWithSpeech) ?? true
         playLiveChimes = try c.decodeIfPresent(Bool.self, forKey: .playLiveChimes) ?? true
         turnPace = try c.decodeIfPresent(VoiceTurnPace.self, forKey: .turnPace) ?? .standard
-        diagnosticsEnabled = try c.decodeIfPresent(Bool.self, forKey: .diagnosticsEnabled) ?? false
         bargeInSensitivity = try c.decodeIfPresent(VoiceBargeInSensitivity.self, forKey: .bargeInSensitivity) ?? .standard
     }
 

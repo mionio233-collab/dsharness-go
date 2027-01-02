@@ -597,37 +597,6 @@ struct LiveVoiceSettingsView: View {
                     .padding(14)
                     .dshGlassCard(cornerRadius: 22, theme: store.visualTheme, intensity: store.glassIntensity)
 
-                    VStack(alignment: .leading, spacing: 10) {
-                        Toggle(store.t("本机匿名语音诊断"), isOn: Binding(
-                            get: { store.liveVoiceSettings.diagnosticsEnabled },
-                            set: { enabled in
-                                var next = store.liveVoiceSettings
-                                next.diagnosticsEnabled = enabled
-                                store.updateLiveVoiceSettings(next)
-                                LiveVoiceDiagnosticsLog.shared.enabled = enabled
-                            }
-                        ))
-                        .tint(accentColor)
-                        Text(store.t("仅在本机保留最近 500 条事件，不记录对话正文、录音、位置与密钥。"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        HStack {
-                            Button(store.t("复制诊断")) {
-                                UIPasteboard.general.string = LiveVoiceDiagnosticsLog.shared.exportJSONL()
-                                store.showToast(store.t("已复制诊断信息"))
-                            }
-                            Spacer()
-                            Button(store.t("清空诊断"), role: .destructive) {
-                                LiveVoiceDiagnosticsLog.shared.clear()
-                                store.showToast(store.t("诊断已清空"))
-                            }
-                        }
-                        .font(.subheadline)
-                        .buttonStyle(.borderless)
-                    }
-                    .padding(14)
-                    .dshGlassCard(cornerRadius: 22, theme: store.visualTheme, intensity: store.glassIntensity)
-
                     // 3. Expressive TTS Engine Configuration (SiliconFlow / Fish Speech / MiniMax / OpenAI / System)
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {

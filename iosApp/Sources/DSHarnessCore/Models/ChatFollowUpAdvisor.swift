@@ -882,11 +882,15 @@ public enum LiveVoiceBargeInFilter {
         "喂", "先", "那个", "我想", "请问", "嗯", "哈喽", "你好", "hey", "excuse", "hello", "sorry",
     ])
 
-    public static func normalizedSpeechTokens(_ text: String) -> String {
+    private static func speechText(_ text: String) -> String {
         let stripped = text.contains("<|")
             ? text.replacingOccurrences(of: #"<\|[^|]*\|>"#, with: "", options: .regularExpression)
             : text
-        return String(stripped.lowercased().filter { $0.isLetter || $0.isNumber })
+        return stripped.lowercased()
+    }
+
+    public static func normalizedSpeechTokens(_ text: String) -> String {
+        String(speechText(text).filter { $0.isLetter || $0.isNumber })
     }
 
     public static func isInterruptCommand(_ text: String) -> Bool {
@@ -938,57 +942,225 @@ public enum LiveVoiceBargeInFilter {
         return remainder.count >= 2 || speechKeywords.contains(remainder) ? rest : trimmed
     }
 
-    /// Returns `true` if `userPartial` is genuine human barge-in speech rather than loudspeaker echo of `assistantSpoken`.
-    public static func shouldTriggerBargeIn(
-        userPartial: String,
-        assistantSpoken: String
-    ) -> Bool {
-        let newWords = stripLeadingEcho(userText: userPartial, assistantSpoken: assistantSpoken)
-        guard hasRecognizedSpeech(newWords) else { return false }
-        let userNorm = normalizedSpeechTokens(newWords)
+    private static let digits: [Character: Int64] = [
+        "零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+        "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
+    ]
+    private static let units: [Character: Int64] = ["十": 10, "百": 100, "千": 1000, "万": 10000]
 
-        let assistantNorm = normalizedSpeechTokens(assistantSpoken)
-        let recentAssistant = assistantNorm.count > 80 ? String(assistantNorm.suffix(80)) : assistantNorm
+    private static func decimalDigits(_ run: String) -> String {
+        func literal() -> String {
+            run.map { ch in digits[ch].map { String($0) } ?? String(ch) }.joined()
+        }
+        guard run.contains(where: { units[$0] != nil }) else { return literal() }
 
-        // Check explicit interrupt words first (even a single CJK char like "停" or "等" when not echoed from recent assistant text!)
-        if speechKeywords.contains(userNorm) {
-            if !recentAssistant.isEmpty && recentAssistant.contains(userNorm) && userNorm.count <= 1 {
-                return false
+        // 万前后各限一个四位节，节内单位严格递减，避免畸形长串累乘溢出。
+        var high: Int64 = 0
+        var section: Int64 = 0
+        var place: Int64 = 10000
+        var pending: Int64?
+        var zero = false
+        for ch in run {
+            if let digit = digits[ch] {
+                guard pending == nil else { return literal() }
+                if digit == 0 {
+                    guard !zero, high + section > 0 else { return literal() }
+                    zero = true
+                } else {
+                    pending = digit
+                }
+            } else if ch == "万" {
+                guard high == 0, !zero || pending != nil else { return literal() }
+                high = (section + (pending ?? 0)) * 10000
+                guard high > 0 else { return literal() }
+                section = 0
+                place = 10000
+                pending = nil
+                zero = false
+            } else if let unit = units[ch] {
+                guard unit < place, pending != nil || (unit == 10 && section == 0 && !zero) else { return literal() }
+                section += (pending ?? 1) * unit
+                pending = nil
+                place = unit
+                zero = false
             }
-            return true
         }
+        guard !zero || pending != nil else { return literal() }
+        // 末尾省略单位时，“一百五”按 150 读，“一百零五”按 105 读。
+        return String(high + section + (pending ?? 0) * (zero ? 1 : place / 10))
+    }
 
-        // Require at least 2 alphanumeric/CJK chars for general partial speech to filter transient pops/clicks
-        guard userNorm.count >= 2 else { return false }
-
-        if assistantNorm.isEmpty {
-            return true
+    public static func echoComparableTokens(_ text: String) -> String {
+        var spoken = speechText(text)
+        for unit in ["℃", "°c", "摄氏度", "℉", "°f", "华氏度"] {
+            spoken = spoken.replacingOccurrences(of: unit, with: "度")
         }
+        spoken = spoken.replacingOccurrences(of: #"(\d+(?:\.\d+)?)%"#, with: "百分之$1", options: .regularExpression)
+        var result = ""
+        var run = ""
+        for ch in spoken {
+            if digits[ch] != nil || units[ch] != nil {
+                run.append(ch)
+            } else {
+                if !run.isEmpty {
+                    result += decimalDigits(run)
+                    run = ""
+                }
+                result.append(ch)
+            }
+        }
+        if !run.isEmpty { result += decimalDigits(run) }
+        let decimal = result.replacingOccurrences(of: #"(?<=[0-9])点(?=[0-9])"#, with: "", options: .regularExpression)
+        return String(decimal.filter { $0.isLetter || $0.isNumber })
+    }
 
-        // Direct substring match against assistant's spoken text => residual loudspeaker echo, ignore
-        if assistantNorm.contains(userNorm) {
+    public static func phoneticSyllables(_ text: String) -> [String] {
+        let comparable = echoComparableTokens(text)
+        guard comparable.unicodeScalars.contains(where: { (0x4E00...0x9FFF).contains($0.value) }) else { return [] }
+        let latin = NSMutableString(string: comparable)
+        CFStringTransform(latin, nil, kCFStringTransformToLatin, false)
+        CFStringTransform(latin, nil, kCFStringTransformStripDiacritics, false)
+        return latin.lowercased.split(whereSeparator: \.isWhitespace).compactMap { part in
+            let token = String(part.filter { $0.isASCII && ($0.isLetter || $0.isNumber) })
+            return token.isEmpty ? nil : token
+        }
+    }
+
+    private static func pairOverlap<T: Equatable>(_ user: [T], _ assistant: [T]) -> Double {
+        let pairs = zip(assistant, assistant.dropFirst())
+        let matched = zip(user, user.dropFirst()).count { pair in
+            pairs.contains { $0 == pair }
+        }
+        return Double(matched) / Double(user.count - 1)
+    }
+
+    // 数字归一化后系统可能把“查一下”转写成 cha1xia，逐位比对时恢复数字两侧的音节边界。
+    private static func positionalSyllables(_ syllables: [String]) -> [String] {
+        syllables.flatMap { token -> [String] in
+            guard token.contains(where: \.isNumber) else { return [token] }
+            return token.replacingOccurrences(of: #"([0-9]+)"#, with: " $1 ", options: .regularExpression)
+                .split(separator: " ").map(String.init)
+        }
+    }
+
+    private static func areSimilarSyllables(_ lhs: String, _ rhs: String) -> Bool {
+        if lhs == rhs { return true }
+        let minLen = min(lhs.count, rhs.count)
+        if minLen >= 2 && (lhs.hasPrefix(rhs) || rhs.hasPrefix(lhs)) { return true }
+        guard let lf = lhs.first, let rf = rhs.first, lf == rf, minLen >= 2, abs(lhs.count - rhs.count) <= 1 else {
             return false
         }
+        // 首字母相同且仅相差一个字符，例如 wo/wa、ni/nin、zhe/zhi。
+        let a = Array(lhs), b = Array(rhs)
+        if a.count == b.count {
+            return zip(a, b).count(where: !=) == 1
+        }
+        let shorter = a.count < b.count ? a : b
+        let longer = a.count < b.count ? b : a
+        var i = 0, j = 0, diffs = 0
+        while i < shorter.count && j < longer.count {
+            if shorter[i] == longer[j] {
+                i += 1
+            } else {
+                diffs += 1
+                if diffs > 1 { return false }
+            }
+            j += 1
+        }
+        return true
+    }
 
-        // Sliding overlap check: if >= 65% of 2-character bigrams in `userNorm` also appear in `assistantNorm`, treat as echo
-        let uChars = Array(userNorm)
-        if uChars.count >= 3 {
-            var matchedBigrams = 0
-            let totalBigrams = uChars.count - 1
-            for idx in 0..<totalBigrams {
-                let bigram = String(uChars[idx...(idx + 1)])
-                if assistantNorm.contains(bigram) {
-                    matchedBigrams += 1
-                }
-            }
-            // 三字回声常把首字听错（感叹词等），仅剩两个可比较的相邻字对。
-            let misheardLead = uChars.count == 3 && !uChars[1].isASCII && assistantNorm.dropFirst().contains(String(uChars.suffix(2)))
-            if misheardLead || Double(matchedBigrams) / Double(totalBigrams) >= 0.65 {
-                return false
-            }
+    private static func isEchoedPureStop(_ userText: String, assistantSpoken: String) -> Bool {
+        let uNorm = normalizedSpeechTokens(userText)
+        guard uNorm.count >= 2 else { return false }
+        let recent80 = String(echoComparableTokens(assistantSpoken).suffix(80))
+        return recent80.contains(echoComparableTokens(userText))
+    }
+
+    public static func isLikelyAssistantEcho(userText: String, assistantSpoken: String) -> Bool {
+        let user = userText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard hasRecognizedSpeech(user) else { return false }
+        let aComp = echoComparableTokens(assistantSpoken)
+        guard aComp.count >= 2 else { return false }
+        if isPureStopCommand(user) { return isEchoedPureStop(user, assistantSpoken: assistantSpoken) }
+
+        // 先比对完整转写，避免剥离前缀后丢失单位或同音字的上下文。
+        let fullUComp = echoComparableTokens(user)
+        if fullUComp.count >= 2 && aComp.contains(fullUComp) { return true }
+        let aSyl = phoneticSyllables(assistantSpoken)
+        let fullUSyl = phoneticSyllables(user)
+        if fullUSyl.count >= 3, aSyl.indices.contains(where: { aSyl[$0...].starts(with: fullUSyl) }) { return true }
+
+        let stripped = stripLeadingEcho(userText: user, assistantSpoken: assistantSpoken)
+        guard hasRecognizedSpeech(stripped) else { return true }
+        if stripped != user && isPureStopCommand(stripped) {
+            return isEchoedPureStop(stripped, assistantSpoken: assistantSpoken)
         }
 
-        return true
+        let sanitized = LiveUtteranceSanitizer.recognizedInput(stripped, interrupted: true)
+        let target = sanitized.replacesTurn ? sanitized.text : stripped
+        let uComp = echoComparableTokens(target)
+        guard uComp.count >= 2 else { return false }
+        if aComp.contains(uComp) { return true }
+        let uChars = Array(uComp)
+        let aChars = Array(aComp)
+        if sanitized.replacesTurn {
+            return uChars.count >= 4 && pairOverlap(uChars, aChars) >= 0.75
+        }
+        if uChars.count == 3, !uChars[1].isASCII,
+           let leadInitial = phoneticSyllables(String(uChars[0])).first?.first {
+            for idx in aChars.indices.dropFirst().dropLast()
+                where aChars[idx] == uChars[1] && aChars[idx + 1] == uChars[2] {
+                if phoneticSyllables(String(aChars[idx - 1])).first?.first == leadInitial { return true }
+            }
+        }
+        if uChars.count >= 4, pairOverlap(uChars, aChars) >= 0.65 { return true }
+
+        let uSyl = phoneticSyllables(target)
+        if uSyl.count >= 3, aSyl.indices.contains(where: { aSyl[$0...].starts(with: uSyl) }) { return true }
+        if uSyl.count >= 4 && pairOverlap(uSyl, aSyl) >= 0.65 { return true }
+        let userPositions = positionalSyllables(uSyl)
+        guard userPositions.count >= 5 else { return false }
+        let assistantPositions = positionalSyllables(aSyl)
+        if assistantPositions.count >= userPositions.count {
+            window: for start in 0...(assistantPositions.count - userPositions.count) {
+                var exactMatches = 0
+                for offset in userPositions.indices {
+                    let lhs = userPositions[offset], rhs = assistantPositions[start + offset]
+                    if lhs == rhs {
+                        exactMatches += 1
+                    } else if !areSimilarSyllables(lhs, rhs) {
+                        continue window
+                    }
+                }
+                if Double(exactMatches) / Double(userPositions.count) >= 0.80 { return true }
+            }
+        }
+        return false
+    }
+
+    public static func shouldTriggerBargeIn(
+        userPartial: String, assistantSpoken: String, playbackActive: Bool = false
+    ) -> Bool {
+        guard hasRecognizedSpeech(userPartial) else { return false }
+        if isPureStopCommand(userPartial) { return !isEchoedPureStop(userPartial, assistantSpoken: assistantSpoken) }
+        let assistantNorm = normalizedSpeechTokens(assistantSpoken)
+        if assistantNorm.isEmpty {
+            let uNorm = normalizedSpeechTokens(userPartial)
+            if playbackActive { return isInterruptCommand(userPartial) }
+            return speechKeywords.contains(uNorm) || uNorm.count >= 2
+        }
+        if isLikelyAssistantEcho(userText: userPartial, assistantSpoken: assistantSpoken) { return false }
+        let newWords = stripLeadingEcho(userText: userPartial, assistantSpoken: assistantSpoken)
+        guard hasRecognizedSpeech(newWords) else { return false }
+        if isPureStopCommand(newWords) { return !isEchoedPureStop(newWords, assistantSpoken: assistantSpoken) }
+        let userNorm = normalizedSpeechTokens(newWords)
+        let recentAssistant = assistantNorm.count > 80 ? String(assistantNorm.suffix(80)) : assistantNorm
+        if speechKeywords.contains(userNorm) {
+            return !(userNorm.count <= 1 && recentAssistant.contains(userNorm))
+        }
+        guard userNorm.count >= 2 else { return false }
+        return !isLikelyAssistantEcho(userText: newWords, assistantSpoken: assistantSpoken)
     }
 }
 
@@ -1548,90 +1720,5 @@ public enum LiveVoiceEndpointPolicy {
         if unfinished.contains(where: core.hasSuffix) { return max(baseSilenceSeconds, 1.20) }
         if speechDuration >= 0.60, let last = text.last, "？！?!".contains(last) { return min(baseSilenceSeconds, 0.65) }
         return baseSilenceSeconds
-    }
-}
-
-/// 事件和原因只接受固定枚举，导出时同样从强类型记录重新编码。
-@MainActor
-public final class LiveVoiceDiagnosticsLog {
-    public enum Event: String, Codable, Sendable {
-        case session_start, utterance_start, utterance_commit, utterance_merged, long_utterance_cap
-        case barge_in_ratio, barge_in_echo_reject, barge_in_confirmed, pure_stop
-        case stream_end, tts_enqueue, tts_ready, tts_first_audio, playback_stop, queue_drain
-    }
-    public enum Reason: String, Codable, Sendable {
-        case silence, text_settled, max_duration, ratio, content_echo, no_continuation, timeout
-        case pure_stop, interrupted, completed, recognition_final, cancelled
-    }
-    private struct Entry: Codable, Sendable {
-        let relMs, turnSeq: Int
-        let event: Event
-        let reason: Reason?
-        let charCount, utteranceMs, queueDepth, synthWaitMs, firstAudioMs: Int?
-    }
-
-    public static let shared = LiveVoiceDiagnosticsLog(fileURL: URL.cachesDirectory.appending(path: "live-voice-diagnostics.jsonl"))
-    public var enabled = false
-    public var entryCount: Int { lines.count }
-    private static let capacity = 500
-    private var lines: [String] = []
-    private var head = 0
-    private let fileURL: URL?
-    private let writer = DispatchQueue(label: "live.voice.diagnostics", qos: .utility)
-    private var start = ProcessInfo.processInfo.systemUptime
-    private var turn = 0
-
-    public init(fileURL: URL? = nil) {
-        self.fileURL = fileURL
-        if let fileURL, let data = try? Data(contentsOf: fileURL) {
-            let decoder = JSONDecoder()
-            lines = data.split(separator: 10).suffix(Self.capacity).compactMap {
-                (try? decoder.decode(Entry.self, from: $0)).map(Self.encode)
-            }
-        }
-    }
-
-    private static func encode(_ entry: Entry) -> String {
-        // 固定字段只有整数与枚举，缓存编码结果，避免每次打点重复编码整个缓冲区。
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        return String(decoding: try! encoder.encode(entry), as: UTF8.self) + "\n"
-    }
-
-    public func resetSessionClock() {
-        start = ProcessInfo.processInfo.systemUptime
-        turn = 0
-    }
-
-    public func record(_ event: Event, reason: Reason? = nil, charCount: Int? = nil, utteranceMs: Int? = nil,
-                       queueDepth: Int? = nil, synthWaitMs: Int? = nil, firstAudioMs: Int? = nil) {
-        guard enabled else { return }
-        if event == .utterance_start { turn += 1 }
-        let line = Self.encode(Entry(relMs: Int((ProcessInfo.processInfo.systemUptime - start) * 1000), turnSeq: turn,
-                                     event: event, reason: reason, charCount: charCount, utteranceMs: utteranceMs,
-                                     queueDepth: queueDepth, synthWaitMs: synthWaitMs, firstAudioMs: firstAudioMs))
-        if lines.count < Self.capacity {
-            lines.append(line)
-        } else {
-            lines[head] = line
-            head = (head + 1) % Self.capacity
-        }
-        if let fileURL {
-            writer.async { [lines, head] in
-                try? Self.jsonl(lines, head: head).write(to: fileURL, atomically: true, encoding: .utf8)
-            }
-        }
-    }
-
-    private nonisolated static func jsonl(_ lines: [String], head: Int) -> String {
-        lines[head...].joined() + lines[..<head].joined()
-    }
-
-    public func exportJSONL() -> String { Self.jsonl(lines, head: head) }
-
-    public func clear() {
-        lines.removeAll()
-        head = 0
-        if let fileURL { writer.sync { try? FileManager.default.removeItem(at: fileURL) } }
     }
 }
