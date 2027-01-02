@@ -226,7 +226,7 @@ App Store 版と TestFlight 版は各チャンネル経由で更新されます�
 ## インストールとソースコード
 
 - **そのまま使う**　[App Store](https://apps.apple.com/app/id6852107321)（買い切り）または [TestFlight パブリックベータ](https://testflight.apple.com/join/v1gJrgH4) から入手できます。App Store 版は中国本土以外で提供され、価格は各ストアに準じます。
-- **自分でビルドする**　[iOS v1.3.2 ソース](iosApp) と [Xcode ビルドガイド](iosApp/README.md) をご覧ください。[GitHub Releases](https://github.com/mionio233-collab/dsharness-go/releases) の未署名 IPA はご自身での署名が必要です。
+- **自分でビルドする**　[iOS v1.3.3 ソース](iosApp) と [Xcode ビルドガイド](iosApp/README.md) をご覧ください。[GitHub Releases](https://github.com/mionio233-collab/dsharness-go/releases) の未署名 IPA はご自身での署名が必要です。
 
 <sub>ページ内のスクリーンショットはすべて iPhone 実機の日本語 UI で撮影したものです（一部は関連領域のみ抜粋し、プライベートドメインをマスキング済み）。配布チャンネルにより更新タイミングや機能が異なる場合があります。</sub>
 

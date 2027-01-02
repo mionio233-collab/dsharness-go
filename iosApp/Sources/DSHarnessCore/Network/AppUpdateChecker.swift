@@ -39,7 +39,7 @@ public enum AppUpdateChecker {
 
     public static func checkLatest(
         repo: String = defaultRepo,
-        currentVersion: String = "1.3.2",
+        currentVersion: String = "1.3.3",
         session: URLSession = .shared
     ) async throws -> AppReleaseInfo {
         let cleanRepo = repo.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))

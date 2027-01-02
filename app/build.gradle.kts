@@ -32,8 +32,8 @@ android {
         applicationId = "io.github.hakunm.deepseekharness"
         minSdk = 31
         targetSdk = 36
-        versionCode = 10305
-        versionName = "1.3.2"
+        versionCode = 10313
+        versionName = "1.3.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
 

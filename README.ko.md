@@ -226,7 +226,7 @@ App Store 및 TestFlight 빌드는 각 배포 채널을 통해 업데이트됩�
 ## 설치 및 소스 코드
 
 - **바로 사용하기**　[App Store](https://apps.apple.com/app/id6852107321)(일회성 구매) 또는 [TestFlight 공개 베타](https://testflight.apple.com/join/v1gJrgH4)에서 설치하세요. App Store 버전은 중국 본토 외 지역에서 현지 스토어 가격으로 제공됩니다.
-- **직접 빌드하기**　[iOS v1.3.2 소스](iosApp)와 [Xcode 빌드 가이드](iosApp/README.md)를 참고하세요. [GitHub Releases](https://github.com/mionio233-collab/dsharness-go/releases)의 미서명 IPA는 직접 서명이 필요합니다.
+- **직접 빌드하기**　[iOS v1.3.3 소스](iosApp)와 [Xcode 빌드 가이드](iosApp/README.md)를 참고하세요. [GitHub Releases](https://github.com/mionio233-collab/dsharness-go/releases)의 미서명 IPA는 직접 서명이 필요합니다.
 
 <sub>이 페이지의 모든 앱 스크린샷은 iPhone 실기기의 한국어 UI에서 직접 촬영했으며, 일부 화면은 관련 영역만 발췌하고 개인 도메인을 마스킹했습니다. 배포 채널에 따라 기능과 업데이트 일정이 다를 수 있습니다.</sub>
 

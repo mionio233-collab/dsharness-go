@@ -550,7 +550,7 @@ final class LivePlaceSearchService {
         for host in hosts {
             guard let url = URL(string: "https://\(host)/api/rest_v1/page/summary/\(enc)") else { continue }
             var req = URLRequest(url: url)
-            req.setValue("DSHarnessGo/1.3.2 (https://dsharnessgo.top)", forHTTPHeaderField: "User-Agent")
+            req.setValue("DSHarnessGo/1.3.3 (https://dsharnessgo.top)", forHTTPHeaderField: "User-Agent")
             req.timeoutInterval = 1.6
             if let (data, resp) = try? await URLSession.shared.data(for: req),
                let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),

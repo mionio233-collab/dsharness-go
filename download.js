@@ -2,8 +2,8 @@
   'use strict';
 
   const config = Object.freeze({
-    // Android v1.3.2 正式签名包托管在 v1.3.2 标签下（含纯离线 SenseVoice 识别 + Kokoro/ZipVoice 端侧语音、120Hz 优化与分享图完整公式渲染）。
-    github: 'https://github.com/mionio233-collab/dsharness-go/releases/download/v1.3.2/DSHarness-Go-v1.3.2-arm64-v8a.apk',
+    // Android v1.3.3 正式签名包托管在 v1.3.3 标签下（含统一原生工具总线、5 大手机能力组、实时语音强双重防自回声与语义防拆句）。
+    github: 'https://github.com/mionio233-collab/dsharness-go/releases/download/v1.3.3/DSHarness-Go-v1.3.3-arm64-v8a.apk',
     china: '',
     countryApi: 'https://api.country.is/',
     timeoutMillis: 1800,

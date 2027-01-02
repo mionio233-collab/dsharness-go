@@ -1,4 +1,4 @@
-# DSHarness Go — iOS Client (v1.3.2 · Swift 6 + SwiftUI + Native Apple Liquid Glass)
+# DSHarness Go — iOS Client (v1.3.3 · Swift 6 + SwiftUI + Native Apple Liquid Glass)
 
 Native iOS 18+ / iOS 26+ client for **DSHarness Go**, engineered with Swift 6 strict concurrency, Apple's native Liquid Glass API (`.glassEffect()` + `GlassEffectContainer` on iOS 26+ with `.ultraThinMaterial` Fresnel fallback on iOS 18–25), Privacy Manifest (`PrivacyInfo.xcprivacy`), and full wire-protocol compatibility with Android `v1.1.0+`, `dsh-go-workspace@0.6.4-desktop.16`, and `dsh-go-plugins` (`schemaVersion = 2`).
 

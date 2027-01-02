@@ -226,7 +226,7 @@ App Store 與 TestFlight 透過各自管道更新。GitHub 建置保留 App 內�
 ## 安裝與原始碼
 
 - **直接使用**　於 [App Store](https://apps.apple.com/app/id6852107321) 買斷下載，或加入 [TestFlight 公測](https://testflight.apple.com/join/v1gJrgH4)。商店版於非中國大陸地區上架，價格依當地商店為準。
-- **自行建置**　參閱 [iOS v1.3.2 原始碼](iosApp) 與 [Xcode 建置指南](iosApp/README.md)。[GitHub Releases](https://github.com/mionio233-collab/dsharness-go/releases) 提供的未簽章 IPA 需自行簽章。
+- **自行建置**　參閱 [iOS v1.3.3 原始碼](iosApp) 與 [Xcode 建置指南](iosApp/README.md)。[GitHub Releases](https://github.com/mionio233-collab/dsharness-go/releases) 提供的未簽章 IPA 需自行簽章。
 
 <sub>本頁所有應用程式截圖皆取自 iPhone 真機繁體中文介面實拍，部分僅展示相關區域並已完成網域脫敏。各發行管道更新節奏不同，實際功能以已安裝版本為準。</sub>
 

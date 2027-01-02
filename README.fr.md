@@ -226,7 +226,7 @@ Les versions App Store et TestFlight se mettent à jour via leurs canaux respect
 ## Installation et code source
 
 - **Installer** via l’[App Store](https://apps.apple.com/app/id6852107321) (achat unique hors Chine continentale au tarif local) ou [rejoindre TestFlight](https://testflight.apple.com/join/v1gJrgH4).
-- **Compiler** depuis le [code source iOS v1.3.2](iosApp) avec le [guide Xcode](iosApp/README.md). Les fichiers IPA non signés sur [GitHub Releases](https://github.com/mionio233-collab/dsharness-go/releases) doivent être signés par vos soins.
+- **Compiler** depuis le [code source iOS v1.3.3](iosApp) avec le [guide Xcode](iosApp/README.md). Les fichiers IPA non signés sur [GitHub Releases](https://github.com/mionio233-collab/dsharness-go/releases) doivent être signés par vos soins.
 
 <sub>Toutes les captures d’écran de cette page ont été réalisées sur un iPhone réel en français ; certaines présentent des zones ciblées et masquent les domaines privés. Les fonctionnalités peuvent varier selon la version et le canal de distribution.</sub>
 
