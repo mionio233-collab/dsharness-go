@@ -1,6 +1,8 @@
 package io.github.hakunm.deepseekharness.voice
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -119,6 +121,15 @@ object LiveEmotionCue {
 
 /** Echo-aware barge-in filter & leading-echo stripper (full iOS `LiveVoiceBargeInFilter` parity). */
 object LiveVoiceBargeInFilter {
+    private val stopCommands = setOf(
+        "停", "停一下", "停下来", "先停一下", "好了停", "别说了", "不要说了", "不用说了",
+        "好了别说了", "打住", "闭嘴", "stop", "stop talking", "be quiet", "quiet",
+    )
+
+    fun isPureStopCommand(raw: String): Boolean =
+        raw.trim { it.isWhitespace() || it.category.name.endsWith("_PUNCTUATION") }.lowercase(Locale.ROOT) in stopCommands
+
+
     private val instantInterruptKeywords = setOf(
         "停", "等", "喂", "别", "换", "先", "打断", "停下", "等等", "不对", "不是", "好了", "够了", "闭嘴",
         "算了", "不用", "行了", "那个", "我想", "请问", "嗯", "别说", "暂停", "打住", "哈喽", "你好",
@@ -137,6 +148,11 @@ object LiveVoiceBargeInFilter {
         val trimmed = userText.trim()
         val assistantNorm = normalizedSpeechTokens(assistantSpoken)
         if (trimmed.isEmpty() || assistantNorm.length < 2) return trimmed
+
+        val trimmedNorm = normalizedSpeechTokens(trimmed)
+        val exactMultiCharEcho = trimmedNorm.length >= 2 && assistantNorm.contains(trimmedNorm)
+        if (!exactMultiCharEcho && (isPureStopCommand(trimmed) ||
+                LiveUtteranceSanitizer.recognizedInput(trimmed, interrupted = false) != trimmed)) return trimmed
 
         val normChars = mutableListOf<Char>()
         val normToOriginal = mutableListOf<Int>()
@@ -163,7 +179,7 @@ object LiveVoiceBargeInFilter {
         val restStart = normToOriginal[echoLen]
         val rest = trimmed.substring(restStart)
             .trim(' ', '\t', '\n', '\r', '，', ',', '。', '.', '！', '!', '？', '?', '、', '；', ';', '：', ':', '…')
-        return if (normalizedSpeechTokens(rest).length >= 2) rest else trimmed
+        return if (normalizedSpeechTokens(rest).length >= 2 || isPureStopCommand(rest)) rest else trimmed
     }
 
     fun shouldTriggerBargeIn(userPartial: String, assistantSpoken: String): Boolean {
@@ -171,6 +187,7 @@ object LiveVoiceBargeInFilter {
         if (userNorm.isEmpty()) return false
         val assistantNorm = normalizedSpeechTokens(assistantSpoken)
         val recentAssistant = if (assistantNorm.length > 80) assistantNorm.takeLast(80) else assistantNorm
+        if (isPureStopCommand(userPartial)) return !(userNorm.length >= 2 && recentAssistant.contains(userNorm))
         if (userNorm in instantInterruptKeywords) {
             if (recentAssistant.isNotEmpty() && recentAssistant.contains(userNorm) && userNorm.length <= 1) return false
             return true
@@ -568,17 +585,26 @@ object ExpressiveTtsClient {
         }
     }
 
-    private suspend fun executeWithRetry(request: Request): ByteArray {
+    @OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
+    internal suspend fun executeWithRetry(request: Request, http: OkHttpClient = this.http): ByteArray {
         var attempt = 0
         while (true) {
-            val (code, contentType, bodyBytes) = http.newCall(request).execute().use { resp ->
-                val ct = resp.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
-                val bytes = io.github.hakunm.deepseekharness.local.NetworkSafety.readBoundedBytes(
-                    resp,
-                    maxBytes = MAX_AUDIO_RESPONSE_BYTES,
-                    failOnExceed = true,
-                )
-                Triple(resp.code, ct, bytes)
+            val call = http.newCall(request)
+            // 在取消开始时中断阻塞读取，等待 Job 完成才取消会被 execute 卡住。
+            val cancellation = currentCoroutineContext().job.invokeOnCompletion(onCancelling = true) { cause ->
+                if (cause != null) call.cancel()
+            }
+            val (code, contentType, bodyBytes) = try {
+                call.execute().use { resp ->
+                    val bytes = io.github.hakunm.deepseekharness.local.NetworkSafety.readBoundedBytes(
+                        resp,
+                        maxBytes = MAX_AUDIO_RESPONSE_BYTES,
+                        failOnExceed = true,
+                    )
+                    Triple(resp.code, resp.header("Content-Type").orEmpty().lowercase(Locale.ROOT), bytes)
+                }
+            } finally {
+                cancellation.dispose()
             }
             if (code == 429 && attempt < 2) {
                 attempt++

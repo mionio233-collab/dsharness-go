@@ -1,6 +1,10 @@
 package io.github.hakunm.deepseekharness.ui.voice
 
 import android.Manifest
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import kotlinx.coroutines.CompletableDeferred
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -138,10 +142,70 @@ import io.github.hakunm.deepseekharness.voice.MapNavigationUriBuilder
 import io.github.hakunm.deepseekharness.voice.PlaceCardItem
 import io.github.hakunm.deepseekharness.voice.VoiceOrbPalette
 import io.github.hakunm.deepseekharness.voice.WeatherIconKind
+import io.github.hakunm.deepseekharness.local.LocalToolCall
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+internal fun describeVoiceApproval(call: LocalToolCall, expanded: Boolean = false): Pair<String, String?> {
+    val fallback = call.name to call.arguments
+    val args = runCatching { Json.parseToJsonElement(call.arguments) as? JsonObject }.getOrNull() ?: return fallback
+    fun value(key: String) = (args[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+    fun summary(vararg parts: String?) = parts.filterNotNull().joinToString(" · ").ifEmpty { null }
+    fun preview(key: String = "text") = value(key)?.let { if (!expanded && it.length > 80) it.take(80) + "…" else it }
+
+    return when (call.name) {
+        "phone_system_action" -> when (value("action")) {
+            "set_alarm" -> {
+                val hour = value("hour")?.padStart(2, '0') ?: return fallback
+                val minute = value("minute").orEmpty().padStart(2, '0')
+                "设置闹钟" to summary("$hour:$minute", value("message"))
+            }
+            "set_timer" -> {
+                val seconds = value("seconds")?.toIntOrNull() ?: return fallback
+                val duration = buildList {
+                    if (seconds >= 3600) add("${seconds / 3600} 小时")
+                    if (seconds / 60 % 60 != 0) add("${seconds / 60 % 60} 分钟")
+                    if (seconds % 60 != 0) add("${seconds % 60} 秒")
+                }.joinToString(" ")
+                "启动计时器" to summary(duration, value("message"))
+            }
+            "create_calendar_event" -> {
+                val format = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
+                fun time(key: String) = value(key)?.toLongOrNull()?.let { format.format(Instant.ofEpochMilli(it)) }
+                "创建日程" to summary(value("title"), value("location"),
+                    time("beginMillis")?.let { "开始 $it" }, time("endMillis")?.let { "结束 $it" },
+                    preview("description")?.let { "备注：$it" })
+            }
+            "navigate" -> "打开地图导航" to value("destination")?.let { "目的地：$it" }
+            "share_text" -> "调用系统分享" to summary(value("subject"), preview())
+            else -> fallback
+        }
+        "get_weather" -> "使用精确位置查询天气" to summary(value("city"), when (val day = value("day")) {
+            "today" -> "今天"
+            "tomorrow" -> "明天"
+            else -> day
+        })
+        "get_current_location" -> "读取精确街道与坐标" to null
+        "search_places" -> "使用精确位置搜索附近地点" to value("query")
+        "read_calendar_events" -> {
+            val range = value("end_iso")?.let { "至 $it" } ?: "${value("days_ahead") ?: "7"} 天"
+            "读取日历日程" to summary(value("start_iso"), range, "最多 20 条")
+        }
+        "search_contacts" -> "查询联系人姓名与号码" to value("query")?.let { "关键词：$it" }
+        "read_clipboard" -> "读取剪贴板文本" to null
+        "write_clipboard" -> "替换剪贴板文本" to preview()
+        else -> fallback
+    }
+}
 
 /**
  * Gemini-Parity Adaptive Light/Dark Full-Screen Live Real-Time Voice Experience.
@@ -162,9 +226,14 @@ fun LiveVoiceExperienceScreen(
     val context = LocalContext.current
     val settingsStore = remember(context) { LiveVoiceSettingsStore.get(context) }
     val settings by settingsStore.state.collectAsState()
-    val coarseLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val permissionsPending = remember { LivePermissionRequest() }
+    val nativeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        permissionsPending.finish()
+    }
     val engine = remember(context, local) {
-        AndroidLiveVoiceEngine(context, local) { coarseLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION) }
+        AndroidLiveVoiceEngine(context, local) { permissions ->
+            permissionsPending.request { nativeLauncher.launch(permissions) }
+        }
     }
     val dark = !DswTheme.colors.isLight
 
@@ -321,6 +390,8 @@ fun LiveVoiceExperienceScreen(
             isTemporaryChat = local.isTemporaryChat,
             syncTextWithSpeech = settings.syncTextWithSpeech,
             playLiveChimes = settings.playLiveChimes,
+            autoReadReplies = engine.autoReadReplies,
+            onToggleRead = { engine.toggleAutoRead() },
             showInlineInput = showInlineInput,
             onToggleSyncText = { settingsStore.update { it.copy(syncTextWithSpeech = !it.syncTextWithSpeech) } },
             onToggleChimes = { settingsStore.update { it.copy(playLiveChimes = !it.playLiveChimes) } },
@@ -553,8 +624,10 @@ fun LiveVoiceExperienceScreen(
                 }
             }
 
-            val bannerText = engine.errorMessage ?: engine.hintMessage
-            AnimatedVisibility(visible = !bannerText.isNullOrBlank() && !showSenseVoiceCard, enter = fadeIn(), exit = fadeOut()) {
+            val bannerText = engine.activeToolStatus ?: engine.errorMessage ?: engine.hintMessage
+            val showBanner = !showSenseVoiceCard || engine.activeToolStatus != null ||
+                engine.errorMessage != null || engine.hintMessage?.contains("不支持工具") == true
+            AnimatedVisibility(visible = showBanner && !bannerText.isNullOrBlank() && engine.pendingApproval == null, enter = fadeIn(), exit = fadeOut()) {
                 Surface(
                     onClick = { showInlineInput = true },
                     shape = RoundedCornerShape(18.dp),
@@ -591,6 +664,41 @@ fun LiveVoiceExperienceScreen(
                 )
             }
 
+            engine.pendingApproval?.let { pending ->
+                var expanded by remember(pending.token) { mutableStateOf(false) }
+                val (title, compact) = remember(pending.token) { describeVoiceApproval(pending.call) }
+                val full = remember(pending.token) {
+                    when (pending.call.name) {
+                        "write_clipboard", "phone_system_action" -> describeVoiceApproval(pending.call, expanded = true).second
+                        else -> compact
+                    }
+                }
+                val summary = if (expanded) full else compact
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (dark) Color(0xED202832) else Color.White.copy(alpha = 0.94f),
+                    border = BorderStroke(0.75.dp, DswTheme.colors.borderL2),
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        Text("允许$title？", fontSize = 14.sp, color = DswTheme.colors.labelPrimary)
+                        if (!summary.isNullOrBlank()) {
+                            Text(summary, fontSize = 12.sp, color = DswTheme.colors.labelSecondary,
+                                modifier = Modifier.heightIn(max = if (expanded) 180.dp else 86.dp)
+                                    .verticalScroll(rememberScrollState()))
+                        }
+                        if (full != compact) {
+                            TextButton(onClick = { expanded = !expanded }) {
+                                Text(if (expanded) "收起" else "展开全部")
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            TextButton(onClick = { engine.resolveApproval(false, token = pending.token) }) { Text("拒绝") }
+                            TextButton(onClick = { engine.resolveApproval(true, token = pending.token) }) { Text("允许本次") }
+                            TextButton(onClick = { engine.resolveApproval(true, automatic = true, token = pending.token) }) { Text("允许并切为自动") }
+                        }
+                    }
+                }
+            }
             LiveBottomAuroraCapsule(
                 dark = dark,
                 phase = engine.phase,
@@ -787,6 +895,8 @@ private fun LiveTopFloatingBar(
     isTemporaryChat: Boolean,
     syncTextWithSpeech: Boolean,
     playLiveChimes: Boolean,
+    autoReadReplies: Boolean,
+    onToggleRead: () -> Unit,
     showInlineInput: Boolean,
     onToggleSyncText: () -> Unit,
     onToggleChimes: () -> Unit,
@@ -897,6 +1007,10 @@ private fun LiveTopFloatingBar(
                     DropdownMenuItem(
                         text = { Text(if (syncTextWithSpeech) "✓ 音画同步逐字显现" else "音画同步逐字显现") },
                         onClick = { quickMenuOpen = false; onToggleSyncText() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (autoReadReplies) "✓ 自动朗读回复" else "自动朗读回复") },
+                        onClick = { quickMenuOpen = false; onToggleRead() },
                     )
                     DropdownMenuItem(
                         text = { Text(if (playLiveChimes) "✓ 状态谐波提示音" else "状态谐波提示音") },
@@ -1859,5 +1973,28 @@ private fun CapsuleIconBtn(
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = null, modifier = Modifier.size(21.dp), tint = tint)
+    }
+}
+
+internal class LivePermissionRequest {
+    private var permissionResult: CompletableDeferred<Unit>? = null
+
+    suspend fun request(launch: () -> Unit) {
+        permissionResult?.await()
+        val result = CompletableDeferred<Unit>()
+        permissionResult = result
+        try {
+            launch()
+        } catch (failure: Exception) {
+            finish()
+            throw failure
+        }
+        result.await()
+    }
+
+    fun finish() {
+        val pending = permissionResult ?: return
+        permissionResult = null
+        pending.complete(Unit)
     }
 }

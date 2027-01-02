@@ -102,6 +102,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import android.content.Intent
+import io.github.hakunm.deepseekharness.voice.VoiceTurnPace
 
 /**
  * Full Real-Time Live Voice Settings section:
@@ -773,6 +775,28 @@ fun LiveVoiceSettingsSection(modifier: Modifier = Modifier) {
 
             HorizontalDivider(color = colors.borderL2)
 
+            Text("断句节奏", color = colors.labelPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                VoiceTurnPace.entries.forEach { pace ->
+                    val selected = settings.turnPace == pace
+                    Surface(
+                        onClick = { store.update { it.copy(turnPace = pace) } },
+                        modifier = Modifier.weight(1f),
+                        shape = CircleShape,
+                        color = if (selected) colors.accent else colors.bgLayer1,
+                        border = BorderStroke(0.75.dp, if (selected) colors.accent else colors.borderL2),
+                    ) {
+                        Text(
+                            "${pace.labelZh} " + String.format(Locale.US, "%.2fs", pace.silenceMs / 1000.0),
+                            modifier = Modifier.padding(vertical = 9.dp),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            color = if (selected) Color.White else colors.labelPrimary,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+            }
+
             Text("打断灵敏度（Barge-in）", color = colors.labelPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 VoiceBargeInSensitivity.entries.forEach { sens ->
@@ -809,6 +833,31 @@ fun LiveVoiceSettingsSection(modifier: Modifier = Modifier) {
                 checked = settings.playLiveChimes,
                 onCheckedChange = { enabled -> store.update { it.copy(playLiveChimes = enabled) } },
             )
+            HorizontalDivider(color = colors.borderL2)
+            LiveVoiceToggleRow(
+                title = "本机匿名语音诊断",
+                subtitle = "仅在本机保留最近 500 条事件和耗时，不含正文、录音、定位或密钥。",
+                checked = settings.diagnosticsEnabled,
+                onCheckedChange = { enabled -> store.update { it.copy(diagnosticsEnabled = enabled) } },
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = {
+                    val data = store.diagnostics.exportJsonl()
+                    if (data.isBlank()) {
+                        android.widget.Toast.makeText(context, "暂无诊断记录", android.widget.Toast.LENGTH_SHORT).show()
+                    } else {
+                        val share = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, data)
+                        }
+                        context.startActivity(Intent.createChooser(share, "分享匿名语音诊断"))
+                    }
+                }) { Text("导出分享") }
+                TextButton(onClick = {
+                    store.diagnostics.clear()
+                    android.widget.Toast.makeText(context, "已清空诊断记录", android.widget.Toast.LENGTH_SHORT).show()
+                }) { Text("清空记录") }
+            }
         }
     }
 

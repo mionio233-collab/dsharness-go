@@ -71,11 +71,30 @@ object LiveUtteranceSanitizer {
         "不要再说了", "别再说了", "不要说了", "不用说了", "别说了", "停一下", "停下来", "等一下", "等等", "打住", "闭嘴",
         "好了", "行了", "算了", "够了", "停", "喂",
         "okay stop talking", "ok stop talking", "stop talking", "never mind", "nevermind", "hold on",
-        "wait a second", "wait a minute", "wait", "stop",
+        "wait a second", "wait a minute", "wait", "stop", "be quiet", "quiet",
         "もういいから", "もういいよ", "もういい", "ちょっと待って", "待って", "止めて", "やめて",
     ).sortedByDescending { it.length }
 
-    private val trimChars = charArrayOf(' ', '\t', '\n', '\r', '，', ',', '。', '！', '!', '、', '；', ';', '：', ':')
+    private val trimChars = charArrayOf(' ', '\t', '\n', '\r', '，', ',', '。', '！', '!', '、', '；', ';', '：', ':', '.', '?', '？')
+
+    private fun hasBoundary(prefix: String, next: Char): Boolean = when (prefix) {
+        "stop", "quiet" -> next in trimChars && !next.isWhitespace()
+        "停", "喂" -> next in trimChars || next.isWhitespace()
+        else -> !prefix.first().isLowerCase() || next in trimChars || next.isWhitespace()
+    }
+
+    fun recognizedInput(raw: String, interrupted: Boolean): String {
+        val text = raw.trim()
+        val stop = leadingPreambles.firstOrNull {
+            text.startsWith(it, ignoreCase = true) && text.length > it.length && hasBoundary(it, text[it.length]) &&
+                LiveVoiceBargeInFilter.isPureStopCommand(it)
+        }
+        if (stop != null) {
+            val question = text.drop(stop.length).trimStart { it in trimChars || it.isWhitespace() }
+            if (question.any { it.isLetterOrDigit() }) return question
+        }
+        return if (interrupted) stripInterruptPreamble(text) else text
+    }
 
     fun stripInterruptPreamble(raw: String): String {
         var s = raw.trim()
@@ -86,7 +105,9 @@ object LiveUtteranceSanitizer {
             val lower = s.lowercase(Locale.ROOT)
             for (pre in leadingPreambles) {
                 if (lower.startsWith(pre) && s.length > pre.length) {
-                    val next = s.substring(pre.length).trim(*trimChars)
+                    if (pre == "wait" && lower.startsWith("wait for ")) continue
+                    if (!hasBoundary(pre, s[pre.length])) continue
+                    val next = s.substring(pre.length).trimStart { it in trimChars || it.isWhitespace() }
                     if (next.length >= 2) {
                         s = next
                         changed = true

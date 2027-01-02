@@ -103,7 +103,7 @@ internal class OpenAiAssembler(private val progress: (LocalMessage) -> Unit) : S
         val tools = calls.values.map {
             require(it.id.isNotEmpty() && it.name.isNotEmpty()) { "Incomplete tool call; tools were not executed" }
             val arguments = it.args.toString().ifEmpty { "{}" }
-            require(Json.parseToJsonElement(arguments) is JsonObject) { "Invalid tool arguments; tools were not executed" }
+            requireToolArgumentsObject(arguments)
             LocalToolCall(it.id.toString(), it.name.toString(), arguments)
         }
         require(content.isNotEmpty() || reasoning.isNotEmpty() || tools.isNotEmpty()) { "Empty completion" }

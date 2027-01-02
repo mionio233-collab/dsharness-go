@@ -19,6 +19,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,9 +34,9 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.sqrt
 import kotlin.math.tanh
 
@@ -475,8 +477,8 @@ internal class AdaptivePcmUtteranceVad(
     private val frameSamples: Int = 640, // 40ms
     private val preRollFrames: Int = 8, // 320ms pre-roll
     private val onsetFrames: Int = 3, // 120ms speech confirmation
-    private val silenceEndFrames: Int = 21, // 840ms trailing silence -> endpoint
-    private val maxUtteranceSeconds: Int = 25,
+    private val pace: VoiceTurnPace = VoiceTurnPace.STANDARD,
+    private val maxUtteranceSeconds: Int = LiveVoiceEndpointPolicy.MAX_UTTERANCE_SECONDS,
 ) {
     private val preRoll = ArrayDeque<FloatArray>(preRollFrames + 1)
     private val speechFrames = ArrayList<FloatArray>()
@@ -487,7 +489,20 @@ internal class AdaptivePcmUtteranceVad(
     private var inSpeech = false
     private val maxFrames = (maxUtteranceSeconds * sampleRate) / frameSamples
 
+    data class Utterance(val samples: FloatArray, val reason: VoiceReason, val durationMs: Long)
     val isSpeaking: Boolean get() = inSpeech
+    val isCandidateOrSpeaking: Boolean get() = inSpeech || consecutiveSpeech > 0
+    val silenceFrames get() = consecutiveSilence
+    private val hasEnoughSpeech get() = voicedFramesInUtterance >= 6
+    val shouldPreview get() = inSpeech && consecutiveSilence >= 5 && hasEnoughSpeech // 静音 200 ms
+    val frameMs = frameSamples * 1000L / sampleRate
+    private var leadingFrames = 0
+
+    fun snapshot(count: Int = speechFrames.size): FloatArray {
+        val out = FloatArray(count * frameSamples)
+        for (i in 0 until count) speechFrames[i].copyInto(out, i * frameSamples)
+        return out
+    }
 
     fun reset() {
         preRoll.clear()
@@ -502,14 +517,16 @@ internal class AdaptivePcmUtteranceVad(
      * Feeds one normalized `FloatArray` frame (`-1f..1f`).
      * Returns `(normalizedEnergy 0..1, completedUtteranceOrNull)`.
      */
-    fun processFrame(frame: FloatArray): Pair<Float, FloatArray?> {
+    fun processFrame(
+        frame: FloatArray, activeText: String = "", previewPending: Boolean = false,
+    ): Pair<Float, Utterance?> {
         var sumSq = 0.0
         for (s in frame) sumSq += s * s
         val rms = sqrt(sumSq / frame.size.coerceAtLeast(1)).toFloat()
         val energy = ((rms - 0.004f) / 0.14f).coerceIn(0f, 1f)
 
         val speechThreshold = max(noiseFloor * 2.5f, 0.018f).coerceAtMost(0.085f)
-        val isVoice = rms >= speechThreshold
+        val isVoice = rms >= if (inSpeech) speechThreshold * 0.65f else speechThreshold
 
         if (!inSpeech) {
             if (!isVoice) {
@@ -527,6 +544,7 @@ internal class AdaptivePcmUtteranceVad(
                     voicedFramesInUtterance = consecutiveSpeech
                     speechFrames.clear()
                     speechFrames.addAll(preRoll)
+                    leadingFrames = speechFrames.size - onsetFrames
                     preRoll.clear()
                 }
             }
@@ -542,27 +560,20 @@ internal class AdaptivePcmUtteranceVad(
             consecutiveSilence++
         }
 
+        val durationMs = (speechFrames.size - leadingFrames - consecutiveSilence) * frameMs
+        val silenceMs = if (previewPending) maxOf(pace.silenceMs, 1200L)
+            else LiveVoiceEndpointPolicy.effectiveSilenceMs(pace.silenceMs, activeText, durationMs)
+        val silenceEndFrames = (silenceMs + frameMs - 1) / frameMs
         val reachedSilence = consecutiveSilence >= silenceEndFrames
-        val reachedCap = speechFrames.size >= maxFrames
+        val reachedCap = speechFrames.size - leadingFrames >= maxFrames
         if (reachedSilence || reachedCap) {
-            val voicedFrames = voicedFramesInUtterance
             // Trim excess trailing silence (keep 200ms tail for natural decay)
             val trimTail = if (reachedSilence) (consecutiveSilence - 5).coerceAtLeast(0) else 0
             val keepCount = (speechFrames.size - trimTail).coerceAtLeast(1)
-            val totalSamples = keepCount * frameSamples
-            val out = FloatArray(totalSamples)
-            var offset = 0
-            for (i in 0 until keepCount) {
-                val f = speechFrames[i]
-                val copyLen = min(f.size, out.size - offset)
-                if (copyLen > 0) {
-                    f.copyInto(out, destinationOffset = offset, startIndex = 0, endIndex = copyLen)
-                    offset += copyLen
-                }
-            }
+            val reason = if (reachedCap) VoiceReason.max_duration else VoiceReason.silence
+            // 至少 240 ms 有声帧，过滤点击和敲击。
+            val valid = if (hasEnoughSpeech) Utterance(snapshot(keepCount), reason, durationMs) else null
             reset()
-            // Require at least 240ms (6 frames) of actual voiced speech to ignore short clicks/knocks
-            val valid = if (voicedFrames >= 6 && offset >= sampleRate / 4) out.copyOf(offset) else null
             return energy to valid
         }
 
@@ -616,55 +627,100 @@ internal object PcmMicrophoneHelper {
 
     /** Runs continuous hands-free VAD loop until coroutine is cancelled, calling [onUtterance] on every complete sentence. */
     suspend fun runContinuousVadLoop(
+        context: Context,
+        pace: VoiceTurnPace,
+        initialAudio: FloatArray? = null,
         preferCommunication: Boolean = true,
         onReady: () -> Unit,
         onEnergy: (Float) -> Unit,
         onSpeechStateChange: (Boolean) -> Unit,
-        onUtterance: suspend (FloatArray) -> Unit,
+        onUtterance: (String, VoiceReason, Long) -> Unit,
         onError: (String) -> Unit,
     ) = withContext(Dispatchers.IO) {
         val recorder = create16kRecorder(preferCommunication)
         if (recorder == null) {
-            onError("无法初始化麦克风录音，请检查麦克风权限")
+            withContext(Dispatchers.Main.immediate) { onError("无法初始化麦克风录音，请检查麦克风权限") }
             return@withContext
         }
         val (aec, ns) = attachAudioEffects(recorder.audioSessionId)
-        val vad = AdaptivePcmUtteranceVad()
+        val vad = AdaptivePcmUtteranceVad(pace = pace)
+        var preview: Deferred<String>? = null
         val shortBuf = ShortArray(640) // 40ms @ 16kHz
         val floatBuf = FloatArray(640)
-        var lastSpeaking = false
+        var lastVoiceActive = false
+        val previewInFlight = AtomicBoolean(false)
+
+        fun startPreview() {
+            if (!previewInFlight.compareAndSet(false, true)) return
+            val audio = vad.snapshot()
+            // 即使启动前被取消也要进入 finally，阻塞解码返回前不放行下一次预识别。
+            @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+            preview = async(start = kotlinx.coroutines.CoroutineStart.ATOMIC) {
+                try {
+                    OnDeviceSenseVoiceRecognizer.transcribe(context, audio)?.text.orEmpty()
+                } finally {
+                    previewInFlight.set(false)
+                }
+            }
+        }
 
         try {
             recorder.startRecording()
-            onReady()
+            withContext(Dispatchers.Main.immediate) { onReady() }
+            var initialOffset = 0
             while (isActive) {
-                val read = recorder.read(shortBuf, 0, shortBuf.size)
-                if (read <= 0) {
+                val read = if (initialAudio != null && initialOffset + 640 <= initialAudio.size) {
+                    initialAudio.copyInto(floatBuf, 0, initialOffset, initialOffset + 640)
+                    initialOffset += 640
+                    640
+                } else {
+                    val count = recorder.read(shortBuf, 0, shortBuf.size)
+                    for (i in 0 until count) floatBuf[i] = shortBuf[i] / 32768f
+                    count
+                }
+                if (read < 0) {
+                    withContext(Dispatchers.Main.immediate) { onError("麦克风收音中断，请重新开始聆听") }
+                    break
+                }
+                if (read == 0) {
                     delay(15L)
                     continue
                 }
-                for (i in 0 until read) {
-                    floatBuf[i] = shortBuf[i] / 32768f
-                }
                 val slice = if (read == floatBuf.size) floatBuf else floatBuf.copyOf(read)
-                val (energy, utterance) = vad.processFrame(slice)
-                onEnergy(energy)
-                if (vad.isSpeaking != lastSpeaking) {
-                    lastSpeaking = vad.isSpeaking
-                    onSpeechStateChange(lastSpeaking)
+                // 解码器刚释放时，先补发再判句尾，避免这一帧按普通阈值早切。
+                val waitingForDecoder = preview == null && previewInFlight.get() && vad.shouldPreview
+                if (!waitingForDecoder && preview == null && vad.shouldPreview) startPreview()
+                val text = preview?.takeIf { it.isCompleted }?.await()
+                val previewPending = (preview != null && text == null) || waitingForDecoder
+                val (energy, utterance) = vad.processFrame(slice, text.orEmpty(), previewPending = previewPending)
+                // 句尾静音期间预识别，续说即作废。未续说时直接复用，录音线程无需阻塞等待。
+                if ((utterance == null && vad.silenceFrames == 0) || utterance?.reason == VoiceReason.max_duration) {
+                    preview?.cancel()
+                    preview = null
+                } else if (vad.shouldPreview && preview == null) {
+                    startPreview()
+                }
+                withContext(Dispatchers.Main.immediate) {
+                    // 有效句尾同样会重置 VAD，门控须保留到转写提交。
+                    if (utterance == null && vad.isCandidateOrSpeaking != lastVoiceActive) {
+                        lastVoiceActive = vad.isCandidateOrSpeaking
+                        onSpeechStateChange(lastVoiceActive)
+                    }
+                    onEnergy(energy)
                 }
                 if (utterance != null) {
-                    lastSpeaking = false
-                    onSpeechStateChange(false)
-                    onUtterance(utterance)
-                    // Break after delivering one utterance so LiveVoiceEngine transitions to THINKING/SPEAKING cleanly!
+                    runCatching { recorder.stop() }
+                    val result = preview?.await() ?: OnDeviceSenseVoiceRecognizer.transcribe(context, utterance.samples)?.text.orEmpty()
+                    withContext(Dispatchers.Main.immediate) {
+                        onUtterance(result, utterance.reason, utterance.durationMs)
+                    }
                     break
                 }
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            onError("麦克风收音异常：${e.message ?: e.javaClass.simpleName}")
+            withContext(Dispatchers.Main.immediate) { onError("麦克风收音异常：${e.message ?: e.javaClass.simpleName}") }
         } finally {
             runCatching { recorder.stop() }
             runCatching { aec?.release() }

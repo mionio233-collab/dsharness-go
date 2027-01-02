@@ -24,6 +24,7 @@ import io.github.hakunm.deepseekharness.local.resolveContextLimit
 import io.github.hakunm.deepseekharness.local.reasoningEfforts
 import io.github.hakunm.deepseekharness.local.LocalProviderStore
 import io.github.hakunm.deepseekharness.local.LocalToolCall
+import io.github.hakunm.deepseekharness.local.toolsJson
 import io.github.hakunm.deepseekharness.local.LocalToolRegistry
 import io.github.hakunm.deepseekharness.local.ImageGenerationTool
 import io.github.hakunm.deepseekharness.local.generate
@@ -458,13 +459,20 @@ class LocalModeController(
 
     internal var requestNativePermission: (suspend (Array<String>) -> Unit)? = null
 
-    private suspend fun executeNative(call: LocalToolCall, tool: DeviceNativeTool): String {
+    internal suspend fun executeNative(
+        call: LocalToolCall,
+        tool: DeviceNativeTool,
+        confirm: suspend (LocalToolCall) -> Boolean = ::awaitApproval,
+        requestPermission: (suspend (Array<String>) -> Unit)? = requestNativePermission,
+        onBeforeExecute: () -> Unit = {},
+    ): String {
         val prepared = try { tool.prepare(call.arguments) } catch (e: IllegalArgumentException) {
             return "error: 参数或设置无效，${e.message}"
         }
         if (!permission.allows(call.name, prepared.preciseRead)) return "error: 当前权限禁止此操作"
+        onBeforeExecute()
         val approved = permission.needsConfirmation(call.name, prepared.preciseRead)
-        if (approved && !awaitApproval(call)) return "error: 用户拒绝了此操作"
+        if (approved && !confirm(call)) return "error: 用户拒绝了此操作"
         fun stillAllowed() = permission.allows(call.name, prepared.preciseRead) &&
             (approved || !permission.needsConfirmation(call.name, prepared.preciseRead))
         if (!stillAllowed()) return "error: 权限已变更"
@@ -478,7 +486,7 @@ class LocalModeController(
                     return "error: 定位设置已更改"
                 if (required == android.Manifest.permission.ACCESS_COARSE_LOCATION && !settings.allowsDeviceLocation)
                     return "error: 定位已关闭"
-                requestNativePermission?.invoke(io.github.hakunm.deepseekharness.local.runtimePermissions(required))
+                requestPermission?.invoke(io.github.hakunm.deepseekharness.local.runtimePermissions(required))
                 if (!stillAllowed()) return "error: 权限已变更"
             }
             prepared.run()
@@ -1088,6 +1096,12 @@ class LocalModeController(
     var pendingUpgradeTool by mutableStateOf<String?>(null)
         private set
 
+    internal fun promoteWorkspaceWriteToAuto() {
+        if (permission != LocalPermission.WorkspaceWrite) return
+        permission = LocalPermission.Auto
+        prefs.edit().putString(KEY_PERMISSION, permission.name).apply()
+    }
+
     fun updatePermission(value: LocalPermission) {
         running.values.toList().forEach { it.cancel() }
         io.github.hakunm.deepseekharness.local.ChatExecution.slots.ids().forEach { io.github.hakunm.deepseekharness.local.ChatExecution.cancel(it) }
@@ -1476,9 +1490,7 @@ class LocalModeController(
                     val videoTool = multimodalSettings.resolveVideo()?.takeIf { LocalTaskScope.videoTool in offeredNames }
                         ?.let { io.github.hakunm.deepseekharness.local.VideoGenerationTool(mediaClient, it, context) { p -> videoProgress = p } }
                     val offeredTools = offered + listOfNotNull(imageTool, musicTool, videoTool)
-                    val schemas = offeredTools.joinToString(",", "[", "]") {
-                        """{"type":"function","function":{"name":"${it.name}","description":${kotlinx.serialization.json.JsonPrimitive(it.description)},"parameters":${it.parametersJson}}}"""
-                    }
+                    val schemas = offeredTools.toolsJson()
                     val workspaceManifest = kotlinx.coroutines.withContext(Dispatchers.IO) {
                         tools.buildWorkspaceSummary(maxEntries = 60, maxDepth = 2)
                     }

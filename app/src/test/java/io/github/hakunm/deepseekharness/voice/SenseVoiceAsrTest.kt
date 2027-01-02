@@ -103,18 +103,18 @@ class SenseVoiceAsrTest {
         }
         assertTrue(vad.isSpeaking)
 
-        // 3. 1000ms trailing silence (25 frames) -> should trigger endpoint at frame 20 (~840ms)
+        // 标准 900 ms 向上取整至 23 帧。
         var emittedAtFrame = -1
         for (f in 0 until 25) {
             val (_, out) = vad.processFrame(quietFrame)
             if (out != null) {
-                emitted = out
+                emitted = out.samples
                 emittedAtFrame = f
                 break
             }
         }
         val audio = requireNotNull(emitted) { "Expected VAD to emit utterance after trailing silence" }
-        assertTrue("Expected emit around frame 20, got $emittedAtFrame", emittedAtFrame in 19..22)
+        assertEquals(22, emittedAtFrame)
         // Includes pre-roll (320ms) + speech (600ms) + 200ms tail >= 1.0s (16_000 samples)
         assertTrue(
             "Expected pre-roll + speech + tail >= 16000 samples, got ${audio.size}",

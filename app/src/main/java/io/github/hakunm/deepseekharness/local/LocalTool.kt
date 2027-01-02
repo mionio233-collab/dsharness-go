@@ -3,6 +3,7 @@ package io.github.hakunm.deepseekharness.local
 import android.graphics.BitmapFactory
 import io.github.hakunm.deepseekharness.voice.AndroidLivePlaceService
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -29,6 +30,11 @@ interface LocalTool {
     val description: String
     val parametersJson: String
     suspend fun execute(argumentsJson: String): String
+}
+
+/** 供 OpenAI 兼容协议使用的 tools 数组（不含实际实现）。 */
+internal fun List<LocalTool>.toolsJson(): String = joinToString(",", "[", "]") { tool ->
+    """{"type":"function","function":{"name":${JsonPrimitive(tool.name)},"description":${JsonPrimitive(tool.description)},"parameters":${tool.parametersJson}}}"""
 }
 
 /**
@@ -94,10 +100,7 @@ class LocalToolRegistry @JvmOverloads constructor(
         }.getOrNull()
     }
 
-    /** 供 OpenAI 兼容协议使用的 tools 数组（不含实际实现）。 */
-    fun toolsJson(): String = tools.joinToString(",", "[", "]") { tool ->
-        """{"type":"function","function":{"name":"${tool.name}","description":"${tool.description}","parameters":${tool.parametersJson}}}"""
-    }
+    fun toolsJson(): String = tools.toolsJson()
 
     /**
      * 生成当前绑定工作区的实时目录摘要（最多 2 层、默认 60 项），用于注入系统提示词，
